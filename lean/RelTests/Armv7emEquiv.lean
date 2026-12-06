@@ -134,13 +134,13 @@ private def emptyFp : TokFp32 := fun _ => []
 
 private theorem specPerm_le_loans (s : Armv7em.State) :
     ((Sig32.spec sigInitPair emptyTokEnv).perm (fun _ => 0, emptyFp) s).le loans := by
-  have readEq : Sig32.readRegions sigInitPair (fun _ => 0) emptyFp = loans.rd := rfl
-  have writeEq : Sig32.writeRegions sigInitPair (fun _ => 0) emptyFp = loans.wr := rfl
+  have readEq : Shared.SigW.readRegions sigInitPair (fun _ => 0) emptyFp = loans.rd := rfl
+  have writeEq : Shared.SigW.writeRegions sigInitPair (fun _ => 0) emptyFp = loans.wr := rfl
   constructor
   · intro x hx
     rcases hx with ⟨r, hr, hmem⟩
-    change r ∈ Sig32.readRegions sigInitPair (fun _ => 0) emptyFp ++
-      (Sig32.writeRegions sigInitPair (fun _ => 0) emptyFp ++ [Armv7em.Spec.stackRegion s 0]) at hr
+    change r ∈ Shared.SigW.readRegions sigInitPair (fun _ => 0) emptyFp ++
+      (Shared.SigW.writeRegions sigInitPair (fun _ => 0) emptyFp ++ [Armv7em.Spec.stackRegion s 0]) at hr
     rw [readEq, writeEq, ← List.append_assoc, List.mem_append] at hr
     rcases hr with hr | hr
     · exact ⟨r, hr, hmem⟩
@@ -149,7 +149,7 @@ private theorem specPerm_le_loans (s : Armv7em.State) :
       simp [Armv7em.Spec.stackRegion, Shared.Region.mem] at hmem
   · intro x hx
     rcases hx with ⟨r, hr, hmem⟩
-    change r ∈ Sig32.writeRegions sigInitPair (fun _ => 0) emptyFp ++
+    change r ∈ Shared.SigW.writeRegions sigInitPair (fun _ => 0) emptyFp ++
       [Armv7em.Spec.stackRegion s 0] at hr
     rw [writeEq, List.mem_append] at hr
     rcases hr with hr | hr

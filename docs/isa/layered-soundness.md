@@ -98,6 +98,7 @@ inductive MOp (w : Nat) (R X : Type) where
   | guard    (c : CExp w R)                         -- the ISA faults unless c (e.g. C2 SP alignment)
   | opaque   (x : X) (ds : List R) (srcs : List R)  -- exact: ds := (I.opSem x) (values of srcs, flags, aux)
   | sys                                             -- hand the state to the ISA's environment
+  | ite      (c : CExp w R) (t e : List (MOp w R X)) -- state-dependent execution (decision 4, §7)
 
 structure Access where
   bytes : Nat          -- 1, 2, 4, 8, 16
@@ -108,7 +109,7 @@ structure Access where
 
 `MState w R A` has registers `R → BitVec w`, the byte memory `BitVec w → Byte`, flags, pc and an
 ISA-local component `aux : A` (ITSTATE, the exit status, the trace of the environment), so that
-`view` can be a bijection onto the ISA state.
+`view` is injective (decision 5, §7).
 
 The concrete semantics is **deterministic and exact**:
 
@@ -135,8 +136,7 @@ structure IsaLowering (w : Nat) where
   I      : OpSem w R X A
   view   : State → MState w R A
   unview : MState w R A → State
-  view_unview : ∀ m, view (unview m) = m
-  unview_view : ∀ s, unview (view s) = s          -- view is a bijection
+  unview_view : ∀ s, unview (view s) = s          -- view injective (decision 5, §7)
   exec   : Instr → State → Option State          -- the ISA's own (trusted) semantics
   lower  : Instr → Option (List (MOp w R X))
   /-- (1) exact, both directions, success and failure: the ISA step *is* the lowered run. -/
@@ -368,7 +368,15 @@ rejected after a step. A step that cannot meet these is not merged into the bran
 3. **Decided: order** M1 (memory primitives) → M2–M4 (access, bit-vector, capability
    primitives) → M5 (RV64 onto `Core.Reach`/`Core.Rank`, shared driver) → M6 lowering, Armv7em
    first, then AArch64, then RV64 → M7 ABI/calls → M8 relational side (Armv7em, AArch64 through
-   the lowering; RV64 onto `Rel.Gen`).
+. **Decided (M6 interface): state-dependent execution.** `lower` sees only the instruction,
+   but some instructions behave by state (IT-block conditional execution, the ISA's own fault
+   checks). `MOp` has `ite c t e`; the condition is computed by an `opaque` operation into a
+   temporary register of the lowering. No new condition forms over `aux`.
+5. **Decided (M6 interface): `view` is injective, not onto.** Temporaries of the lowering are
+   registers of `MState` that the ISA state does not have, so `view` cannot be a bijection.
+   `IsaLowering` keeps `unview_view` (left inverse); `view_unview` is dropped. A run's final
+   state is in the image of `view` by `lower_exact` itself (the lowering clears its
+   temporaries), and `exec_of_run_ok`, `exec_none_iff`, `safe_iff` need only `unview_view`.
 
 ## Appendix A. Progress
 
@@ -386,3 +394,7 @@ the QEMU differential test and the axiom audits passing.
 | M3a | done | (this) | `NoCompiler/Shared/BV.lean`: `HasIntW n` with `iff_sub`, `iff_emod`, `congr`, `of_eq`, `toNat_eq`, `word_eq`, `of_toNat`, `of_var`, `add`, `sub`, `smul`, `shl`, `ofInt`, `zero`, proved once; RV64 `HasInt` (`Word.lean`) and ARMv7E-M `HasInt32` lemmas are one-line instances |
 | merge | done | 14c2c39b, fe9a4544 | origin/main (#74 squashed, #85) merged; conflicts resolved as main plus the refactor delta since ac378b2c. Two #85 uses of pre-M1/M2 names (`readLE_lt`, `unfold Dom.mem`) fixed in fe9a4544; they broke the Lean build and with it CI core, typed-smoke and rust-typed on 14c2c39b |
 | M3b | done | (this) | `NoCompiler/Shared/Flags.lean`: `awc w` (ASL `AddWithCarry` over `BitVec (w+1)`); AArch64 `AddWithCarry64/32` are `awc 64/32` by `rfl`; ARMv7E-M `addWithCarry` has its result and carry (`addWithCarry_res`, `addWithCarry_c`). Result, C, Z and N ≠ V after add/sub proved once (`awc_add/sub/res`, `sub_c`, `add_c`, `sub_z`, `add_z`, `sub_nv`, `add_nv`, `toInt_not`); the 22 AArch64 32/64-bit copies in `Values.lean` and the ARMv7E-M flag arithmetic in `condFact_sound` are one-line instances. ARMv7E-M overflow (V) bridge left for M6 (`setFlags`) |
+| M5 (1–2) | merged | dad2560d, 841bb77c | by the M5 agent (refactor/m5-rv64-reach): RV64 Reach/ReachP are Core.Reach/Core.ReachP, RV64 termination on Core.Rank (LexN removed); merged with main #88 in 841bb77c |
+| M4a | done | (this) | `NoCompiler/Shared/Cap.lean`: `TokDefW w`, `CapW.bytesRegion/regions/fp/fieldHolds k/valid k/Separated`, `SigW.pool/readRegions/writeRegions`, and the width-free `Cap.exclusive`, `Borrow.exitCap`, `Sig.entryCaps/exitCaps/fresh` (moved from `Typed/Sem`, same names); lemmas `fieldHolds_congr`, `valid_congr`, `fp_F_congr`, `valid_F_congr`, `fp_token` once. `Typed/Sem`: `TokDef = TokDefW 64`, its definitions equal `CapW` at `w = 64, k = 8` by `rfl` (`*_eq`); the RV64/AArch64 `field_congr`, `Cap.valid_congr`, `Cap.fp_F_congr`, `Cap.valid_F_congr`, `Cap.fp_token` are one-line instances. `Armv7em/Sem`: its own 32-bit copies (`TokDef32`, `bytesCapRegion32`, `capRegions32`, `capFp32`, `capExclusive32`, `fieldHolds32`, `Separated32`, `Sig32.entryCaps/exitCaps/pool/fresh/readRegions/writeRegions`) deleted, uses are `CapW`/`SigW` at `w = 32, k = 4`; `capValid32` kept by name for `Sound/Main` (M5 owns it), `capValid32_eq` by `rfl`. Trusted base: `Shared/Cap.lean` replaces the duplicated text (docs/isa/trust.md). M4b (later, after M5 leaves `Typed/Sound`): the 64-bit names become aliases and generic `Pre`/`Post` over the machine view (with M7) |
+| M5 (3) | merged | 64016495, 0c1d82d5 | by the M5 agent: shared program-point driver `Core/Driver.lean` (`Core.Reach.points`, `Core.ReachP.points`), used by RV64 `Fn.run`, AArch64 and ARMv7E-M `check_sound*`. M5 complete |
+| M6a (interface) | done | (this) | `NoCompiler/Shared/MOp.lean`: `VExp`/`CExp`/`FlagExp`, `Access`, `MOp` (with `ite`, decision 4), `MState` (`aux`), `Out`, `Ev`, `OpSem`, the exact run `MOp.run` with access trace (`run_cons`, `run_append`), `IsaLowering` (`lower_exact`, `lower_access`, `lower_sys`; `view` injective, decision 5) and its consequences once: `exec_of_run_ok`, `exec_none_iff`, `exec_view`, `safe_iff`. `Shared/Flags`: `awc_v` and `awcFlags_eq` (the micro-operations' flags are `awc`). `Shared/Cap`: `Region.NoWrap`, `mem_iff_of_noWrap`, `bytesRegion_noWrap` (review item 7). No ISA instance yet |

@@ -434,7 +434,7 @@ theorem Holds.writeMem_cap {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
     (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
     (h : Holds f E S s ι) {a : Addr32} {val w : Nat}
     (hperm : ∀ j < w, ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0).writable (a + BitVec.ofNat 32 j))
-    (hdisj : ∃ b ∈ f.sig.borrow, ∀ j < w, capFp32 E.ιp E.F b.cap (a + BitVec.ofNat 32 j)) :
+    (hdisj : ∃ b ∈ f.sig.borrow, ∀ j < w, Shared.CapW.fp E.ιp E.F b.cap (a + BitVec.ofNat 32 j)) :
     Holds f E S (s.setMem (writeLE s.mem a val w)) ι where
   live := h.live
   it := h.it
@@ -1293,7 +1293,7 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
     · have := ent_sound hpreOk ι hH
       unfold Constr.holds at this ⊢; rwa [hθ_constr] at this
     · intro cap hcap
-      unfold Sig32.entryCaps at hcap
+      unfold Typed.Sig.entryCaps at hcap
       rw [hsigG.noTake, List.append_nil] at hcap
       obtain ⟨b, hbm, rfl⟩ := List.mem_map.1 hcap
       obtain ⟨bcg, hkind, hflds, hhp, hgrd, hb0, hl0, hsum, _⟩ := hborrowCover b hbm
@@ -1303,7 +1303,7 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
       refine ⟨hb0, hl0, hsum, fun _ hf => ?_, fun h => ?_⟩
       · rw [hflds] at hf; cases hf
       · rw [hhp] at h; cases h
-    · unfold Separated32 Sig32.entryCaps
+    · unfold Shared.CapW.Separated Typed.Sig.entryCaps
       rw [hsigG.noTake, List.append_nil]
       intro i j hi hj hij hexcl x hfp1 hfp2
       simp only [List.length_map] at hi hj
@@ -1317,16 +1317,16 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
       obtain ⟨bcj, hkj, _, _, hgj, hb0j, hl0j, hsumj, _⟩ := hborrowCover _ (List.getElem_mem hj)
       rw [hki] at hsep
       have hrw : bci.mode = .rw := by
-        unfold capExclusive32 at hexcl; rw [hki] at hexcl; simpa using hexcl
+        unfold Typed.Cap.exclusive at hexcl; rw [hki] at hexcl; simpa using hexcl
       simp only [hrw, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, List.all_eq_true] at hsep
       have hsep2 := hsep _ hbjMem
       have hneB : (i == j) = false := beq_false_of_ne hij
       simp only [hneB, Bool.false_eq_true, ↓reduceIte, hkj, Bool.or_eq_true] at hsep2
       have hxi : bci.base.eval ιg ≤ (x.toNat : Int) ∧ (x.toNat : Int) < bci.base.eval ιg + bci.len.eval ιg := by
-        unfold capFp32 capRegions32 at hfp1
+        unfold Shared.CapW.fp Shared.CapW.regions at hfp1
         rw [hki] at hfp1
         simp only [hgi, Constr.holds, Constr.eval, ↓reduceIte, List.mem_singleton,
-          exists_eq_left, Shared.Region.mem, bytesCapRegion32] at hfp1
+          exists_eq_left, Shared.Region.mem, Shared.CapW.bytesRegion, Shared.Region.ofInt] at hfp1
         have hbn : (BitVec.ofInt 32 (bci.base.eval ιg)).toNat = (bci.base.eval ιg).toNat := by
           rw [BitVec.toNat_ofInt]; by_cases htop : bci.base.eval ιg = 2 ^ 32
           · exfalso; omega
@@ -1335,10 +1335,10 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
         rw [BitVec.toNat_sub, hbn] at hfp1
         omega
       have hxj : bcj.base.eval ιg ≤ (x.toNat : Int) ∧ (x.toNat : Int) < bcj.base.eval ιg + bcj.len.eval ιg := by
-        unfold capFp32 capRegions32 at hfp2
+        unfold Shared.CapW.fp Shared.CapW.regions at hfp2
         rw [hkj] at hfp2
         simp only [hgj, Constr.eval, ↓reduceIte, List.mem_singleton,
-          exists_eq_left, Shared.Region.mem, bytesCapRegion32] at hfp2
+          exists_eq_left, Shared.Region.mem, Shared.CapW.bytesRegion, Shared.Region.ofInt] at hfp2
         have hbn : (BitVec.ofInt 32 (bcj.base.eval ιg)).toNat = (bcj.base.eval ιg).toNat := by
           rw [BitVec.toNat_ofInt]; by_cases htop : bcj.base.eval ιg = 2 ^ 32
           · exfalso; omega
@@ -1354,16 +1354,16 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
         simp only [Constr.holds, Constr.eval, IExpr.eval_add, decide_eq_true_eq, hθ_eval] at he
         omega
     · intro cap hcap x hfp hst
-      unfold Sig32.entryCaps at hcap
+      unfold Typed.Sig.entryCaps at hcap
       rw [hsigG.noTake, List.append_nil] at hcap
       obtain ⟨b, hbm, rfl⟩ := List.mem_map.1 hcap
       obtain ⟨bcg, hkind, _, _, hgrd, hb0, hl0, hsum, bf, hbfm, bcf, hbfKind, _, _, hbfGrd, _, hle1, hle2⟩ :=
         hborrowCover b hbm
-      have hfpCaller : capFp32 E.ιp E.F bf.cap x := by
-        unfold capFp32 capRegions32 at hfp ⊢
+      have hfpCaller : Shared.CapW.fp E.ιp E.F bf.cap x := by
+        unfold Shared.CapW.fp Shared.CapW.regions at hfp ⊢
         rw [hkind] at hfp; rw [hbfKind]
         simp only [hgrd, hbfGrd, Constr.eval, ↓reduceIte, List.mem_singleton,
-          exists_eq_left, Shared.Region.mem, bytesCapRegion32] at hfp ⊢
+          exists_eq_left, Shared.Region.mem, Shared.CapW.bytesRegion, Shared.Region.ofInt] at hfp ⊢
         have hbfValid := hpre.2.2.1 bf.cap (List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩))
         unfold capValid32 at hbfValid; rw [hbfKind] at hbfValid
         obtain ⟨hbf0, hbl0, hbfSum, _⟩ := hbfValid (by simp [hbfGrd, Constr.holds, Constr.eval])
@@ -1406,17 +1406,17 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
       rw [BitVec.toNat_sub, BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hσgLt] at hst
       rw [BitVec.toNat_sub, BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hfLt]
       omega
-    have hCapInCaller : ∀ b ∈ σg.borrow, ∀ x, capFp32 ιg E.F b.cap x →
-        ∃ bf ∈ f.sig.borrow, capFp32 E.ιp E.F bf.cap x ∧
-          (capExclusive32 b.cap = true → capExclusive32 bf.cap = true) := by
+    have hCapInCaller : ∀ b ∈ σg.borrow, ∀ x, Shared.CapW.fp ιg E.F b.cap x →
+        ∃ bf ∈ f.sig.borrow, Shared.CapW.fp E.ιp E.F bf.cap x ∧
+          (Typed.Cap.exclusive b.cap = true → Typed.Cap.exclusive bf.cap = true) := by
       intro b hbm x hfp
       obtain ⟨bcg, hkind, _, _, hgrd, hb0, hl0, hsum, bf, hbfm, bcf, hbfKind, _, _, hbfGrd, hmode, hle1, hle2⟩ :=
         hborrowCover b hbm
-      have hfpCaller : capFp32 E.ιp E.F bf.cap x := by
-        unfold capFp32 capRegions32 at hfp ⊢
+      have hfpCaller : Shared.CapW.fp E.ιp E.F bf.cap x := by
+        unfold Shared.CapW.fp Shared.CapW.regions at hfp ⊢
         rw [hkind] at hfp; rw [hbfKind]
         simp only [hgrd, hbfGrd, Constr.eval, ↓reduceIte, List.mem_singleton,
-          exists_eq_left, Shared.Region.mem, bytesCapRegion32] at hfp ⊢
+          exists_eq_left, Shared.Region.mem, Shared.CapW.bytesRegion, Shared.Region.ofInt] at hfp ⊢
         have hbfValid := hpre.2.2.1 bf.cap (List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩))
         unfold capValid32 at hbfValid; rw [hbfKind] at hbfValid
         obtain ⟨hbf0, hbl0, hbfSum, _⟩ := hbfValid (by simp [hbfGrd, Constr.holds, Constr.eval])
@@ -1433,7 +1433,7 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
         rw [BitVec.toNat_sub, hbn2]
         omega
       refine ⟨bf, hbfm, hfpCaller, fun hexcl => ?_⟩
-      unfold capExclusive32 at hexcl ⊢
+      unfold Typed.Cap.exclusive at hexcl ⊢
       rw [hkind] at hexcl; rw [hbfKind]
       have : bcg.mode = .rw := by simpa using hexcl
       rcases hmode with hro | hrw
@@ -1445,21 +1445,21 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
       obtain ⟨r, hr, hxr⟩ := hx
       simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hr
       rcases hr with hr | (hr | rfl)
-      · unfold Sig32.readRegions Sig32.entryCaps at hr
+      · unfold Shared.SigW.readRegions Typed.Sig.entryCaps at hr
         rw [hsigG.noTake, List.append_nil] at hr
         obtain ⟨c, hc, hrc⟩ := List.mem_flatMap.1 hr
         simp only [List.mem_filter, List.mem_map] at hc
         obtain ⟨⟨b, hbm, rfl⟩, _⟩ := hc
         obtain ⟨bf, hbfm, hfpC, _⟩ := hCapInCaller b hbm x ⟨r, hrc, hxr⟩
         obtain ⟨rf, hrf, hxrf⟩ := hfpC
-        by_cases hex : capExclusive32 bf.cap
+        by_cases hex : Typed.Cap.exclusive bf.cap
         · refine ⟨rf, List.mem_append_right _ (List.mem_append_left _ ?_), hxrf⟩
-          unfold Sig32.writeRegions Sig32.entryCaps
+          unfold Shared.SigW.writeRegions Typed.Sig.entryCaps
           exact List.mem_flatMap.2 ⟨bf.cap, List.mem_filter.2 ⟨List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩), hex⟩, hrf⟩
         · refine ⟨rf, List.mem_append_left _ ?_, hxrf⟩
-          unfold Sig32.readRegions Sig32.entryCaps
+          unfold Shared.SigW.readRegions Typed.Sig.entryCaps
           exact List.mem_flatMap.2 ⟨bf.cap, List.mem_filter.2 ⟨List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩), by simp [hex]⟩, hrf⟩
-      · unfold Sig32.writeRegions Sig32.entryCaps at hr
+      · unfold Shared.SigW.writeRegions Typed.Sig.entryCaps at hr
         rw [hsigG.noTake, List.append_nil] at hr
         obtain ⟨c, hc, hrc⟩ := List.mem_flatMap.1 hr
         simp only [List.mem_filter, List.mem_map] at hc
@@ -1467,7 +1467,7 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
         obtain ⟨bf, hbfm, hfpC, hexC⟩ := hCapInCaller b hbm x ⟨r, hrc, hxr⟩
         obtain ⟨rf, hrf, hxrf⟩ := hfpC
         refine ⟨rf, List.mem_append_right _ (List.mem_append_left _ ?_), hxrf⟩
-        unfold Sig32.writeRegions Sig32.entryCaps
+        unfold Shared.SigW.writeRegions Typed.Sig.entryCaps
         exact List.mem_flatMap.2 ⟨bf.cap, List.mem_filter.2 ⟨List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩), hexC hex⟩, hrf⟩
       · exact ⟨Spec.stackRegion E.s0 f.sig.stack, List.mem_append_right _ (List.mem_append_right _ (List.mem_cons_self ..)), hStackSub x hxr⟩
     · intro x hx
@@ -1475,7 +1475,7 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
       obtain ⟨r, hr, hxr⟩ := hx
       simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hr
       rcases hr with hr | rfl
-      · unfold Sig32.writeRegions Sig32.entryCaps at hr
+      · unfold Shared.SigW.writeRegions Typed.Sig.entryCaps at hr
         rw [hsigG.noTake, List.append_nil] at hr
         obtain ⟨c, hc, hrc⟩ := List.mem_flatMap.1 hr
         simp only [List.mem_filter, List.mem_map] at hc
@@ -1483,7 +1483,7 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
         obtain ⟨bf, hbfm, hfpC, hexC⟩ := hCapInCaller b hbm x ⟨r, hrc, hxr⟩
         obtain ⟨rf, hrf, hxrf⟩ := hfpC
         refine ⟨rf, List.mem_append_left _ ?_, hxrf⟩
-        unfold Sig32.writeRegions Sig32.entryCaps
+        unfold Shared.SigW.writeRegions Typed.Sig.entryCaps
         exact List.mem_flatMap.2 ⟨bf.cap, List.mem_filter.2 ⟨List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩), hexC hex⟩, hrf⟩
       · exact ⟨Spec.stackRegion E.s0 f.sig.stack, List.mem_append_right _ (List.mem_cons_self ..), hStackSub x hxr⟩
   refine Armv7em.reach_of_call
@@ -1661,19 +1661,19 @@ theorem applyCall_sound {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
         obtain ⟨r, hr, hxr⟩ := hw
         simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hr
         rcases hr with hr | rfl
-        · unfold Sig32.writeRegions Sig32.entryCaps at hr
+        · unfold Shared.SigW.writeRegions Typed.Sig.entryCaps at hr
           rw [hsigG.noTake, List.append_nil] at hr
           obtain ⟨cap, hcap, hrc⟩ := List.mem_flatMap.1 hr
           simp only [List.mem_filter, List.mem_map] at hcap
           obtain ⟨⟨b, hbm, rfl⟩, _⟩ := hcap
           obtain ⟨bcg, hkind, _, _, hgrd, hb0, hl0, hsum, bf, hbfm, bcf, hbfKind, _, _, hbfGrd, _, hle1, hle2⟩ :=
             hborrowCover b hbm
-          have hfpC : capFp32 E.ιp E.F bf.cap ((E.s0.reg Reg4.sp + BitVec.ofInt 32 p.1) + BitVec.ofNat 32 j) := by
-            have hfpG : capFp32 ιg E.F b.cap ((E.s0.reg Reg4.sp + BitVec.ofInt 32 p.1) + BitVec.ofNat 32 j) := ⟨r, hrc, hxr⟩
-            unfold capFp32 capRegions32 at hfpG ⊢
+          have hfpC : Shared.CapW.fp E.ιp E.F bf.cap ((E.s0.reg Reg4.sp + BitVec.ofInt 32 p.1) + BitVec.ofNat 32 j) := by
+            have hfpG : Shared.CapW.fp ιg E.F b.cap ((E.s0.reg Reg4.sp + BitVec.ofInt 32 p.1) + BitVec.ofNat 32 j) := ⟨r, hrc, hxr⟩
+            unfold Shared.CapW.fp Shared.CapW.regions at hfpG ⊢
             rw [hkind] at hfpG; rw [hbfKind]
             simp only [hgrd, hbfGrd, Constr.eval, ↓reduceIte, List.mem_singleton,
-              exists_eq_left, Shared.Region.mem, bytesCapRegion32] at hfpG ⊢
+              exists_eq_left, Shared.Region.mem, Shared.CapW.bytesRegion, Shared.Region.ofInt] at hfpG ⊢
             have hbfValid := hpre.2.2.1 bf.cap (List.mem_append_left _ (List.mem_map.2 ⟨bf, hbfm, rfl⟩))
             unfold capValid32 at hbfValid; rw [hbfKind] at hbfValid
             obtain ⟨hbf0, hbl0, hbfSum, _⟩ := hbfValid (by simp [hbfGrd, Constr.holds, Constr.eval])

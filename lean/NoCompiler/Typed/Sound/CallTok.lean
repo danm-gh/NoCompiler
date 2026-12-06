@@ -60,23 +60,14 @@ theorem Fn.lent_holder {S : STy} {g : Sig} {θ : Subst} {ls : List (BytesCap × 
 
 /-- A capability depends on the token footprints only through its own token's. -/
 theorem Cap.fp_F_congr {c : Cap} {F F' : TokFp} (h : ∀ t, c.kind = .token t → F t = F' t)
-    (ι : Val) (x : Word) : c.fp ι F x ↔ c.fp ι F' x := by
-  unfold Cap.fp Cap.regions
-  cases hk : c.kind with
-  | bytes b => simp
-  | token t => simp [h t hk]
+    (ι : Val) (x : Word) : c.fp ι F x ↔ c.fp ι F' x :=
+  Shared.CapW.fp_F_congr h ι x
 
 theorem Cap.valid_F_congr {T : TokEnv} {c : Cap} {F F' : TokFp}
     (h : ∀ t, c.kind = .token t → F t = F' t)
     (hH : ∀ b, c.kind = .bytes b → b.heap = true → F heapTok = F' heapTok) (ι : Val) (m : Word → Byte) :
-    c.valid T ι F m ↔ c.valid T ι F' m := by
-  unfold Cap.valid
-  cases hk : c.kind with
-  | bytes b =>
-    by_cases hh : b.heap = true
-    · simp [hH b hk hh]
-    · simp [hh]
-  | token t => simp [h t hk]
+    c.valid T ι F m ↔ c.valid T ι F' m :=
+  Shared.CapW.valid_F_congr (k := 8) h hH ι m
 
 /-- The token footprints after a call: the callee's for the tokens it was lent. -/
 def callF (g : Sig) (Ft Fg : TokFp) : TokFp := fun t =>

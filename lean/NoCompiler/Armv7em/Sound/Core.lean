@@ -763,12 +763,13 @@ theorem retOk_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D : Do
       simpa [Constr.eval_subst] using hp
     · -- Exit caps: same as entry borrows (no outFields, no give, no take)
       intro c hc
-      unfold Sig32.exitCaps at hc
+      unfold Typed.Sig.exitCaps at hc
       rw [sf.sigF.noGive, List.append_nil] at hc
       obtain ⟨b, hbm, rfl⟩ := List.mem_map.1 hc
       obtain ⟨hof, bc, hkind, hbf, hbh, hbg⟩ := sf.sigF.borrowOk b hbm
       have hvalid := hpre.2.2.1 b.cap (List.mem_append_left _ (List.mem_map.2 ⟨b, hbm, rfl⟩))
       unfold capValid32 at hvalid ⊢
+      unfold Borrow.exitCap
       rw [hkind] at hvalid ⊢
       dsimp only
       intro _
@@ -785,10 +786,10 @@ theorem retOk_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D : Do
       refine ⟨hbe.symm ▸ hb0, hle.symm ▸ hl0, by omega, ?_, ?_⟩
       · intro fl hfl; rw [hof] at hfl; cases hfl
       · intro hhp; rw [hbh] at hhp; cases hhp
-    · -- Separated32 exitCaps: borrows unchanged, params unchanged
+    · -- Shared.CapW.Separated exitCaps: borrows unchanged, params unchanged
       have hsep := hpre.2.2.2.1
-      unfold Sig32.entryCaps at hsep
-      unfold Sig32.exitCaps
+      unfold Typed.Sig.entryCaps at hsep
+      unfold Typed.Sig.exitCaps Borrow.exitCap
       rw [sf.sigF.noTake, List.append_nil] at hsep
       rw [sf.sigF.noGive, List.append_nil]
       have hιp : ∀ x ∈ f.sig.params, ι' x = E.ιp x := fun x hx => by
@@ -811,12 +812,12 @@ theorem retOk_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D : Do
           | .bytes x => { guard := b.cap.guard, kind := .bytes { x with fields := b.outFields } }
           | .token _ => b.cap) = f.sig.borrow.map (·.cap) :=
         List.map_congr_left hcapEq
-      suffices hsep' : Separated32 ι' E.F (f.sig.borrow.map (·.cap)) by
+      suffices hsep' : Shared.CapW.Separated ι' E.F (f.sig.borrow.map (·.cap)) by
         rw [← hmapEq] at hsep'; exact hsep'
       intro i j hi hj hne hex x hxi hxj
       have hfpEq : ∀ (k : Nat) (hk : k < (f.sig.borrow.map (·.cap)).length),
-          capFp32 ι' E.F (f.sig.borrow.map (·.cap))[k] x ↔
-          capFp32 E.ιp E.F (f.sig.borrow.map (·.cap))[k] x := by
+          Shared.CapW.fp ι' E.F (f.sig.borrow.map (·.cap))[k] x ↔
+          Shared.CapW.fp E.ιp E.F (f.sig.borrow.map (·.cap))[k] x := by
         intro k hk
         have hkb : k < f.sig.borrow.length := by simpa using hk
         have hbm : f.sig.borrow[k] ∈ f.sig.borrow := List.getElem_mem hkb
@@ -826,11 +827,11 @@ theorem retOk_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D : Do
           IExpr.eval_congr_vars bc.base fun y hy => hιp y (hvars y (by simp [capVars, hkind, hy]))
         have hle : bc.len.eval ι' = bc.len.eval E.ιp :=
           IExpr.eval_congr_vars bc.len fun y hy => hιp y (hvars y (by simp [capVars, hkind, hy]))
-        simp [capFp32, capRegions32, bytesCapRegion32, hkind, hbg, hbe, hle, Constr.eval]
+        simp [Shared.CapW.fp, Shared.CapW.regions, Shared.CapW.bytesRegion, Shared.Region.ofInt, hkind, hbg, hbe, hle, Constr.eval]
       exact hsep i j hi hj hne hex x ((hfpEq i hi).1 hxi) ((hfpEq j hj).1 hxj)
     · -- fresh is empty (no tokens, no give)
       intro c hc
-      unfold Sig32.fresh at hc
+      unfold Typed.Sig.fresh at hc
       rw [sf.sigF.noGive, List.append_nil] at hc
       have ⟨hm, htok⟩ := List.mem_filter.1 hc
       obtain ⟨b, hbm, rfl⟩ := List.mem_map.1 hm
@@ -886,8 +887,8 @@ theorem capCovers_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D 
     (hc : f.capCovers S ea width align needWrite = true) :
     aligned32 a align ∧
     (∃ b ∈ f.sig.borrow,
-      (∀ i, i < width → capFp32 E.ιp E.F b.cap (a + BitVec.ofNat 32 i)) ∧
-      (needWrite = true → capExclusive32 b.cap = true)) ∧
+      (∀ i, i < width → Shared.CapW.fp E.ιp E.F b.cap (a + BitVec.ofNat 32 i)) ∧
+      (needWrite = true → Typed.Cap.exclusive b.cap = true)) ∧
     (if needWrite then ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0).canWrite a width
      else ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0).canRead a width) := by
   have hH := baseFacts_hold sf he rfl hpre h
@@ -930,42 +931,42 @@ theorem capCovers_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D 
         simp only [Constr.holds, Constr.eval, decide_eq_true_eq] at hd
         rw [← hea, ← Int.natCast_emod] at hd
         unfold aligned32; exact_mod_cast hd
-    have hcov : (bytesCapRegion32 E.ιp bc).covers a width :=
+    have hcov : (Shared.CapW.bytesRegion 32 E.ιp bc).covers a width :=
       Shared.Region.ofInt_covers hb0 hl0 hsum (by omega) (by omega)
-    have hfp : ∀ i, i < width → capFp32 E.ιp E.F b.cap (a + BitVec.ofNat 32 i) := fun i hi => by
-      refine ⟨bytesCapRegion32 E.ιp bc, ?_, Shared.Region.covers_mem_add hcov i hi⟩
-      simp [capRegions32, hbg, hkind, Constr.eval]
+    have hfp : ∀ i, i < width → Shared.CapW.fp E.ιp E.F b.cap (a + BitVec.ofNat 32 i) := fun i hi => by
+      refine ⟨Shared.CapW.bytesRegion 32 E.ιp bc, ?_, Shared.Region.covers_mem_add hcov i hi⟩
+      simp [Shared.CapW.regions, hbg, hkind, Constr.eval]
     have hperm : if needWrite then ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0).canWrite a width
         else ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0).canRead a width := by
       cases needWrite with
       | true =>
         have hrw : bc.mode = .rw := hmode.resolve_left (by simp)
         intro i hi
-        refine ⟨bytesCapRegion32 E.ιp bc, ?_, Shared.Region.covers_mem_add hcov i hi⟩
-        simp only [Spec.perm, Sig32.spec, Sig32.writeRegions, Sig32.entryCaps, List.mem_append]
+        refine ⟨Shared.CapW.bytesRegion 32 E.ιp bc, ?_, Shared.Region.covers_mem_add hcov i hi⟩
+        simp only [Spec.perm, Sig32.spec, Shared.SigW.writeRegions, Typed.Sig.entryCaps, List.mem_append]
         left
         refine List.mem_flatMap.2 ⟨b.cap, List.mem_filter.2 ⟨List.mem_append_left _ (List.mem_map.2 ⟨b, hbm, rfl⟩), ?_⟩, ?_⟩
-        · simp [capExclusive32, hkind, hrw]
-        · simp [capRegions32, hbg, hkind, Constr.eval]
+        · simp [Typed.Cap.exclusive, hkind, hrw]
+        · simp [Shared.CapW.regions, hbg, hkind, Constr.eval]
       | false =>
         intro i hi
-        refine ⟨bytesCapRegion32 E.ιp bc, ?_, Shared.Region.covers_mem_add hcov i hi⟩
-        simp only [Spec.perm, Sig32.spec, Sig32.readRegions, Sig32.writeRegions, Sig32.entryCaps, List.mem_append]
+        refine ⟨Shared.CapW.bytesRegion 32 E.ιp bc, ?_, Shared.Region.covers_mem_add hcov i hi⟩
+        simp only [Spec.perm, Sig32.spec, Shared.SigW.readRegions, Shared.SigW.writeRegions, Typed.Sig.entryCaps, List.mem_append]
         cases hcm : bc.mode with
         | ro =>
           left
           refine List.mem_flatMap.2 ⟨b.cap, List.mem_filter.2 ⟨List.mem_append_left _ (List.mem_map.2 ⟨b, hbm, rfl⟩), ?_⟩, ?_⟩
-          · simp [capExclusive32, hkind, hcm]
-          · simp [capRegions32, hbg, hkind, Constr.eval]
+          · simp [Typed.Cap.exclusive, hkind, hcm]
+          · simp [Shared.CapW.regions, hbg, hkind, Constr.eval]
         | rw =>
           right; left
           refine List.mem_flatMap.2 ⟨b.cap, List.mem_filter.2 ⟨List.mem_append_left _ (List.mem_map.2 ⟨b, hbm, rfl⟩), ?_⟩, ?_⟩
-          · simp [capExclusive32, hkind, hcm]
-          · simp [capRegions32, hbg, hkind, Constr.eval]
-    have hexcl : needWrite = true → capExclusive32 b.cap = true := by
+          · simp [Typed.Cap.exclusive, hkind, hcm]
+          · simp [Shared.CapW.regions, hbg, hkind, Constr.eval]
+    have hexcl : needWrite = true → Typed.Cap.exclusive b.cap = true := by
       intro hnw
       have hrw : bc.mode = .rw := hmode.resolve_left (by simp [hnw])
-      simp [capExclusive32, hkind, hrw]
+      simp [Typed.Cap.exclusive, hkind, hrw]
     exact ⟨hAlign, ⟨b, hbm, hfp, hexcl⟩, hperm⟩
 
 theorem memAccessOk_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D : Dom32}
@@ -1063,7 +1064,7 @@ theorem read32_writeLE_disj {m : Addr32 → Byte} {a b : Addr32} {v : Nat} {w : 
 
 theorem cap_write_disj_slot {f : Fn} {E : Env32} {a : Addr32} {w : Nat} {c : Int}
     (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
-    (hb : ∃ b ∈ f.sig.borrow, ∀ j < w, capFp32 E.ιp E.F b.cap (a + BitVec.ofNat 32 j))
+    (hb : ∃ b ∈ f.sig.borrow, ∀ j < w, Shared.CapW.fp E.ιp E.F b.cap (a + BitVec.ofNat 32 j))
     (hc1 : -(Int.ofNat f.sig.stack) ≤ c) (hc2 : c + 4 ≤ 0) :
     ∀ i < 4, ∀ j < w, (E.s0.reg Reg4.sp + BitVec.ofInt 32 c) + BitVec.ofNat 32 i ≠ a + BitVec.ofNat 32 j := by
   obtain ⟨b, hbm, hfp⟩ := hb

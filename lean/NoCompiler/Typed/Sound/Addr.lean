@@ -50,44 +50,13 @@ export Shared (add_ofNat_add)
 theorem field_congr {ι : Val} {b : BytesCap} {fd : Field} {m m' : Word → Byte}
     (h0 : 0 ≤ b.base.eval ι) (h1 : 0 ≤ b.len.eval ι) (h2 : b.base.eval ι + b.len.eval ι ≤ 2 ^ 64)
     (hf : Cap.Field.holds ι m b fd) (hm : ∀ x, (b.region ι).mem x → m x = m' x) :
-    Cap.Field.holds ι m' b fd := by
-  unfold Cap.Field.holds at hf ⊢
-  split at hf
-  · rename_i hby
-    rw [if_pos hby]
-    obtain ⟨k1, k2⟩ := hf
-    refine ⟨k1, ?_⟩
-    have hA := toNat_ofInt_of (a := b.base.eval ι + fd.off) (by omega) (by omega)
-    rw [← hm _ (by rw [region_mem_iff h0 h1 h2]; omega)]; exact k2
-  rename_i hby
-  rw [if_neg hby]
-  obtain ⟨k1, k2, k3⟩ := hf
-  refine ⟨k1, k2, ?_⟩
-  have hA := toNat_ofInt_of (a := b.base.eval ι + fd.off) (by omega) (by omega)
-  have : read64 m' (BitVec.ofInt 64 (b.base.eval ι + fd.off)) =
-      read64 m (BitVec.ofInt 64 (b.base.eval ι + fd.off)) := by
-    refine (read64_congr fun j hj => ?_).symm
-    apply hm
-    rw [region_mem_iff h0 h1 h2]
-    have := toNat_add_ofNat (A := BitVec.ofInt 64 (b.base.eval ι + fd.off)) (i := j) (by omega)
-    omega
-  rw [this]; exact k3
+    Cap.Field.holds ι m' b fd :=
+  Shared.CapW.fieldHolds_congr (k := 8) (by decide) h0 h1 h2 hf hm
 
 /-- Validity depends on memory only in the footprint. -/
 theorem Cap.valid_congr {T : TokEnv} {ι : Val} {F : TokFp} {c : Cap} {m m' : Word → Byte}
-    (hv : c.valid T ι F m) (hm : ∀ x, c.fp ι F x → m x = m' x) : c.valid T ι F m' := by
-  unfold Cap.valid at *
-  intro hg
-  have hv := hv hg
-  have hg' : c.guard.eval ι = true := hg
-  split at hv
-  · rename_i b hk
-    obtain ⟨h0, h1, h2, hf, hu⟩ := hv
-    refine ⟨h0, h1, h2, fun fd hfd => field_congr h0 h1 h2 (hf fd hfd) (fun x hx => hm x ?_), hu⟩
-    unfold Cap.fp Cap.regions; rw [if_pos hg', hk]; exact ⟨_, List.mem_singleton_self _, hx⟩
-  · rename_i t hk
-    refine (T t).local_ _ _ _ (fun x hx => hm x ?_) hv
-    unfold Cap.fp Cap.regions; rw [if_pos hg', hk]; exact hx
+    (hv : c.valid T ι F m) (hm : ∀ x, c.fp ι F x → m x = m' x) : c.valid T ι F m' :=
+  Shared.CapW.valid_congr (k := 8) (by decide) hv hm
 
 /-- The integer a loaded word stands for: signed for the sign-extending loads. -/
 def ldInt (op : LdOp) (v : Word) : Int :=

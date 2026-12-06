@@ -1,4 +1,5 @@
 import Arm64.Trusted.ISA.Eval
+import NoCompiler.Shared.MOp
 
 /-!
 Layer 1 of `docs/isa/layered-soundness.md`: `AddWithCarry` and the NZCV flags, for a width `w`.
@@ -164,5 +165,60 @@ theorem sub_nv (w : Nat) (hw : 0 < w) (x y : BitVec w) :
 theorem add_nv (w : Nat) (hw : 0 < w) (x y : BitVec w) :
     ((awc w x y false).2.n != (awc w x y false).2.v) = decide (x.toInt + y.toInt < 0) := by
   rw [awc_nv w hw]; simp
+
+
+private theorem dec_eq_not {p q : Prop} [Decidable p] [Decidable q] (h : decide p = !decide q) :
+    p ↔ ¬q := by
+  by_cases hp : p <;> by_cases hq : q <;> simp_all
+
+/-- V: the result, read signed, is not the signed sum (`w ≥ 1`). -/
+theorem awc_v (w : Nat) (hw : 0 < w) (x y : BitVec w) (c : Bool) :
+    (awc w x y c).2.v = decide ((awc w x y c).1.toInt ≠ x.toInt + y.toInt + (c.toNat : Int)) := by
+  have hnv := awc_nv w hw x y c
+  have hn : (awc w x y c).2.n = (awc w x y c).1.msb := rfl
+  rw [hn, BitVec.msb_eq_toInt] at hnv
+  have ht := awc_toNat w x y c
+  have he : 2 ^ w = 2 * 2 ^ (w - 1) := by
+    rw [← Nat.pow_succ', Nat.succ_eq_add_one, Nat.sub_add_cancel hw]
+  have hx := x.isLt; have hy := y.isLt; have hr := (awc w x y c).1.isLt
+  have hc : c.toNat ≤ 1 := Bool.toNat_le c
+  rw [BitVec.toInt_eq_toNat_cond] at hnv ⊢
+  rw [BitVec.toInt_eq_toNat_cond x, BitVec.toInt_eq_toNat_cond y] at hnv ⊢
+  revert hnv
+  generalize (awc w x y c).2.v = V
+  generalize (awc w x y c).1.toNat = RN at *
+  generalize x.toNat = XN at *
+  generalize y.toNat = YN at *
+  generalize c.toNat = C at *
+  generalize 2 ^ (w - 1) = H at *
+  generalize 2 ^ w = N at *
+  subst he
+  have hmod : (XN + YN + C) % (2 * H) = if XN + YN + C < 2 * H then XN + YN + C else XN + YN + C - 2 * H := by
+    split
+    · exact Nat.mod_eq_of_lt (by assumption)
+    · rw [Nat.mod_eq_sub_mod (by omega), Nat.mod_eq_of_lt (by omega)]
+  rw [hmod] at ht
+  have hR : (RN = XN + YN + C ∧ XN + YN + C < 2 * H) ∨ (RN + 2 * H = XN + YN + C ∧ 2 * H ≤ XN + YN + C) := by
+    split at ht <;> omega
+  clear ht hmod
+  intro hnv
+  push_cast at hnv ⊢
+  by_cases h1 : 2 * RN < 2 * H <;> by_cases h2 : 2 * XN < 2 * H <;> by_cases h3 : 2 * YN < 2 * H <;>
+    simp only [h1, h2, h3, ite_true, ite_false] at hnv ⊢ <;> cases V <;> simp at hnv ⊢
+  all_goals first | omega | (have := dec_eq_not hnv; omega)
+
+/-- The micro-operations' `awcFlags` (`Shared/MOp`) is `awc`'s NZCV. -/
+theorem awcFlags_eq (w : Nat) (hw : 0 < w) (x y : BitVec w) (cin : Bool) (f : Flags) :
+    awcFlags x y cin f =
+      ⟨(awc w x y cin).2.n, (awc w x y cin).2.z, (awc w x y cin).2.c, (awc w x y cin).2.v, f.q⟩ := by
+  have hres : BitVec.ofNat w (x.toNat + y.toNat + (if cin then 1 else 0)) = (awc w x y cin).1 := by
+    apply BitVec.eq_of_toNat_eq
+    rw [awc_toNat, BitVec.toNat_ofNat]; cases cin <;> rfl
+  have hc : ((if cin then 1 else 0) : Nat) = cin.toNat := by cases cin <;> rfl
+  unfold awcFlags
+  simp only [hc] at hres ⊢
+  rw [hres]
+  rw [awc_c, awc_v w hw, awc_z]
+  rfl
 
 end NoCompiler.Shared
