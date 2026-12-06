@@ -258,11 +258,13 @@ theorem agree_of_obs {X : Cert} {V W : Reg → Bool} (ho : outsAll X = true) (hz
 /-- **A region segment from certificates**: a replaced leaf function whose typed and rel checks
     are accepted (`regionChecks`, `TableOk`) and which fits the context table (`regionFits`)
     gives the segment `relSim`'s `hreg` asks for at its entry. -/
-theorem regionSeg (T : Typed.TokEnv) {fL fR : Typed.Fn} {X : Cert}
+theorem regionSegD (T : Typed.TokEnv) {fL fR : Typed.Fn} {X : Cert}
     (hc : regionChecks cL cR fL fR X = true) (ht : TableOk X.table) (hf : regionFits C fL fR X = true)
     {l r : State} (inv : Inv C l r) (hpc : l.pc = fL.entry) (hin : inDom C.domL l) :
-    ∃ DL DR : State → Prop, DL l ∧ (∀ u, DL u → inDom C.domL u) ∧ (∀ u, DR u → inDom C.domR u) ∧
-      ∀ l', Core.Run (stepOf cL) DL l l' → ∃ r', Core.Run (stepOf cR) DR r r' ∧ Inv C l' r' := by
+    ∃ DR : State → Prop, inDom [(fL.entry, 4 * fL.size)] l ∧
+      (∀ u, inDom [(fL.entry, 4 * fL.size)] u → inDom C.domL u) ∧ (∀ u, DR u → inDom C.domR u) ∧
+      ∀ l', Core.Run (stepOf cL) (inDom [(fL.entry, 4 * fL.size)]) l l' →
+        ∃ r', Core.Run (stepOf cR) DR r r' ∧ Inv C l' r' := by
   simp only [regionChecks, Bool.and_eq_true, List.isEmpty_iff, Bool.not_eq_true'] at hc
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hcL, hcR⟩, hnL⟩, hnR⟩, hpL'⟩, hpR'⟩, hck⟩, hpre⟩, hu⟩, hw⟩, hmf⟩ := hc
   simp only [regionFits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hf
@@ -295,7 +297,7 @@ theorem regionSeg (T : Typed.TokEnv) {fL fR : Typed.Fn} {X : Cert}
   have totL := exec_top ((Typed.Fn.check_sound_leaf fL cL T hcL hnL hpL') a l heL hpa)
   have hin0 : Shared.Dom.mem [(fL.entry, 4 * fL.size)] fL.entry := by
     simp [Shared.Dom.mem]; omega
-  refine ⟨inDom [(fL.entry, 4 * fL.size)], inDom [(fR.entry, 4 * fR.size)],
+  refine ⟨inDom [(fR.entry, 4 * fR.size)],
     ⟨by rw [hpc]; exact hin0, hex⟩, domSub_sound hsubL, domSub_sound hsubR, fun l' run => ?_⟩
   obtain ⟨r', hr', hob⟩ := rr.matchRun ⟨heL, ⟨a, hpa⟩, heRe, zt⟩
     (totL.mono fun _ _ => trivial) l' run
@@ -313,5 +315,14 @@ theorem regionSeg (T : Typed.TokEnv) {fL fR : Typed.Fn} {X : Cert}
     · rw [show Reg.ra = 1 from rfl, hral] at hpc'
       rw [hpc']; exact hretOk
     · exact absurd hx hne
+
+/-- `regionSegD` in the form of `relSim`'s region hypothesis. -/
+theorem regionSeg (T : Typed.TokEnv) {fL fR : Typed.Fn} {X : Cert}
+    (hc : regionChecks cL cR fL fR X = true) (ht : TableOk X.table) (hf : regionFits C fL fR X = true)
+    {l r : State} (inv : Inv C l r) (hpc : l.pc = fL.entry) (hin : inDom C.domL l) :
+    ∃ DL DR : State → Prop, DL l ∧ (∀ u, DL u → inDom C.domL u) ∧ (∀ u, DR u → inDom C.domR u) ∧
+      ∀ l', Core.Run (stepOf cL) DL l l' → ∃ r', Core.Run (stepOf cR) DR r r' ∧ Inv C l' r' :=
+  let ⟨DR, h⟩ := regionSegD T hc ht hf inv hpc hin
+  ⟨_, DR, h⟩
 
 end NoCompiler.Rel.ReplaceCtxRV64
