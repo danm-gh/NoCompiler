@@ -52,19 +52,6 @@ theorem regJump_eq {e : VExp 64 LReg} {rs : Reg} {off : BitVec 12} (h : regJump 
 
 /-! ### Micro-operation states -/
 
-theorem setReg_tmp_tmp (m : MState 64 LReg RV64.Lower.Aux) (v w : Word) :
-    (m.setReg none v).setReg none w = m.setReg none w := by
-  simp only [MState.setReg]
-  congr 1
-  funext r
-  by_cases h : r = none <;> simp [h]
-
-theorem view_setReg_tmp_zero (s : State) : (RV64.Lower.view s).setReg none 0 = RV64.Lower.view s := by
-  simp only [MState.setReg, RV64.Lower.view]
-  congr 1
-  funext r
-  cases r <;> simp
-
 theorem setReg_ra_tmp (s : State) (v w : Word) :
     ((RV64.Lower.view s).setReg none v).setReg (some 1) w =
       (RV64.Lower.view (s.setReg 1 w)).setReg none v := by
@@ -126,7 +113,7 @@ theorem sound {P : Perm}
             have ht0 : t = s.pc := by rw [hjn] at ht; exact ht
             subst hv0; subst ht0
             refine ⟨_, [], rfl, ⟨hpc, _, s.pc, htgt rs off tg htg, by simp [OptHas, hjn], ?_⟩, by simp⟩
-            simp only [hlk, after_still, Bool.false_eq_true, ite_false, setReg_tmp_tmp]
+            simp only [hlk, after_still, Bool.false_eq_true, ite_false, MState.setReg_setReg_same]
             congr 2
             rw [regJump_eq hr]
             simp [VExp.eval, BinOp.eval, view_setReg_tmp_reg]
@@ -137,7 +124,7 @@ theorem sound {P : Perm}
             subst he
             cases hs
             refine ⟨_, [], rfl, ⟨hpc, 0, t, by simp [OptHas], ht, ?_⟩, by simp⟩
-            simp only [VExp.eval, setReg_tmp_tmp]
+            simp only [VExp.eval, MState.setReg_setReg_same]
           · rw [if_neg he] at hs; cases hs
       | some r =>
         change linkStep q r e = some q' at hs
@@ -243,7 +230,7 @@ theorem flow_sound {P : Perm} {i : Instr} {post : LQ → Bool}
   have hq0 : Holds s0 s { pc := s.pc } (RV64.Lower.view s) :=
     ⟨rfl, 0, s.pc, rfl, rfl, by
       show _ = (RV64.Lower.view (s.setPc s.pc)).setReg none 0
-      rw [setPc_self, view_setReg_tmp_zero]⟩
+      rw [setPc_self, RV64.Lower.view_tmp_zero]⟩
   obtain ⟨s', q', hok, hx, ⟨_, v, t, hv, ht, hm⟩, hpost⟩ :=
     Generic.Transfer.checkInstruction_sound RV64.Lower.isa (transfer tgt) (sound (P := P) htgt) hq0 h
   simp only [Bool.and_eq_true, Option.isNone_iff_eq_none] at hpost
@@ -251,7 +238,7 @@ theorem flow_sound {P : Perm} {i : Instr} {post : LQ → Bool}
   rw [htmp] at hv
   simp only [OptHas] at hv
   subst hv
-  rw [view_setReg_tmp_zero] at hm
+  rw [RV64.Lower.view_tmp_zero] at hm
   have hm' : RV64.Lower.view s' = RV64.Lower.view (after s q'.linked t) := hm
   have hs' : s' = after s q'.linked t := by
     rw [← RV64.Lower.unview_view s', hm', RV64.Lower.unview_view]

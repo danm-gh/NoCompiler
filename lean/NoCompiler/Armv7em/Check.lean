@@ -1,3 +1,4 @@
+import NoCompiler.Generic.Typed
 import NoCompiler.Armv7em.Sem
 import NoCompiler.Armv7em.BranchTransfer
 import NoCompiler.Generic.Affine
@@ -31,9 +32,8 @@ structure Flags32 where
   deriving DecidableEq, Repr
 
 /-- Abstract state at a program point. -/
-structure Ty where
-  regs : List (Reg4 × IExpr)
-  facts : List Constr := []
+structure Ty extends Generic.Typed.Ty Reg4 where
+  facts := []
   flags : Option Flags32 := none
   it : BitVec 8 := 0#8
   /-- 4-byte aligned stack slots at `sp₀ + c` (`-stack ≤ c < 0`, `4 ∣ c`) holding `int32(e)`. -/

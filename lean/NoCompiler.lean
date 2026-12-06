@@ -83,6 +83,7 @@ import NoCompiler.Rel.LinkedData
 import NoCompiler.Rel.Runtime.Memcpy
 import NoCompiler.Rel.ImageStep
 import NoCompiler.Rel.RV64Mixed
+import NoCompiler.Rel.RV64MixedLower
 import NoCompiler.Rel.RV64MixedProcess
 import NoCompiler.Rel.RV64MixedRelocate
 import NoCompiler.A64.Rel.CallEntry
@@ -133,4 +134,5 @@ import NoCompiler.Armv7em.Check
 import NoCompiler.Armv7em.CallProof
 import NoCompiler.Armv7em.Sound.Main
 import NoCompiler.Armv7em.Rel.Main
+import NoCompiler.Armv7em.Rel.TypedView
 import NoCompiler.Deployment.L2

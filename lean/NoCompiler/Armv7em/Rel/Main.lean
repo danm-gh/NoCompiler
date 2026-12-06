@@ -47,18 +47,18 @@ def Pre (prof : Profile) (X : Cert) (s : State) : Prop :=
 def obsOf (X : Cert) : Obs :=
   ⟨X.outs.filterMap fun r => if h : r.val < 15 then some ⟨r.val, by omega⟩ else none, X.zone⟩
 
-private theorem zeroExtend_inj32 {x y : Word32} (h : x.zeroExtend 64 = y.zeroExtend 64) : x = y := by
+theorem zeroExtend_inj32 {x y : Word32} (h : x.zeroExtend 64 = y.zeroExtend 64) : x = y := by
   have := congrArg (BitVec.truncate 32) h
   simpa [truncate_zeroExtend_eq] using this
 
 private theorem pow32_lt_pow64 : (2 ^ 32 : Nat) < 2 ^ 64 := by decide
 
-private theorem regN_reg4 (s : State) (r : Reg4) (hr : r.val < 15) :
+theorem regN_reg4 (s : State) (r : Reg4) (hr : r.val < 15) :
     regN s r.val = (s.reg r).zeroExtend 64 := by
   have hne : r ≠ Reg4.pc := fun e => by subst e; simp at hr
   simp only [regN, hr, ↓reduceDIte, State.reg, hne, ↓reduceIte]
 
-private theorem inD_eq_mach (prof : Profile) (D : Dom32) :
+theorem inD_eq_mach (prof : Profile) (D : Dom32) :
     InD D = (mach prof).inD D := by
   funext s
   apply propext
@@ -72,7 +72,7 @@ private theorem inD_eq_mach (prof : Profile) (D : Dom32) :
   · intro ⟨⟨_, hm⟩, hl⟩
     exact ⟨by simpa [mach, truncate_zeroExtend_eq] using hm, hl⟩
 
-private theorem returnPc_eq (lr : Word32) :
+theorem returnPc_eq (lr : Word32) :
     (retPc32 (lr.zeroExtend 64)).truncate 32 = returnPc lr := by
   unfold retPc32 returnPc
   have hm1 : (0xFFFFFFFE#32 : Word32) = ~~~(1#32) := by decide

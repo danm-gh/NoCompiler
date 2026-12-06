@@ -231,4 +231,80 @@ example : jtKnownB { CK with jt := fun q => if q == 0x1112c then [eF, 0x11120] e
 example : jtKnownB { CK with ra := fun _ => none } cLk = false := by
   decide +kernel
 
+/-! ## H-miss discharged: a load with a known base (PC-relative, after `auipc`)
+
+`main`: `addi sp, sp, -16; sd ra, 8(sp); jal ra, f; auipc a5, 0; ld a4, 4(a5); addi sp, sp, 16;
+ret` (same length, `f` at `0x1113c` with `ReplaceTwo`'s certificates). The row at the `ld` knows
+`a5 = 0x1112c` (`CtxCert.kvx`, shown by the `auipc` row), so the load reads `[0x11130, 0x11138)`,
+outside the replaced bytes `[0x1113c, 0x11144)`: H-miss by `missHyp_of_all`. -/
+
+def cLm : Code := ⟨0x11120#64, #[0xff010113#32, 0x00113423#32, 0x014000ef#32, 0x00000797#32,
+  0x0047b703#32, 0x01010113#32, 0x00008067#32, 0x00151513#32, 0x00008067#32]⟩
+def cRm : Code := ⟨0x11120#64, #[0xff010113#32, 0x00113423#32, 0x014000ef#32, 0x00000797#32,
+  0x0047b703#32, 0x01010113#32, 0x00008067#32, 0x00a50533#32, 0x00008067#32]⟩
+
+/-- The replaced code bytes `[0x1113c, 0x11144)`. -/
+def zbF (x : Word) : Bool := decide (0x1113c ≤ x.toNat ∧ x.toNat < 0x11144)
+
+def CM : CtxCertU where
+  pcs := (List.range 6).map fun k => 0x11120 + BitVec.ofNat 64 (4 * k)
+  agr := fun _ _ => true
+  ra := fun q => if q == eF then some 0x1112c else none
+  kvx := fun q => if q == 0x11130 then [(15, 0x1112c)] else []
+  entry := fun q => q == eF || q == 0x11138
+  domL := [(0x11120, 28), (0x1113c, 8)]
+  domR := [(0x11120, 28), (0x1113c, 8)]
+  dyns := [0x11138]
+
+theorem ctx_okM : ctxOkU CM cLm cRm = true := by decide +kernel
+
+theorem main_okM : mainOkU CM cLm cRm rs [] [] 0x11120 = true := by decide +kernel
+
+theorem miss_okM : CM.pcs.all (loadMissB zbF CM cLm) = true := by decide +kernel
+
+theorem entriesM : ∀ q, CM.entry q = true → (∃ x ∈ rs, x.1.entry = q) ∨ q ∈ CM.dyns := by
+  intro q hq
+  simp only [CM, Bool.or_eq_true, beq_iff_eq] at hq
+  rcases hq with h | h <;> subst h
+  · exact .inl ⟨_, List.mem_cons_self, rfl⟩
+  · exact .inr List.mem_cons_self
+
+theorem det_RM : Core.Det (stepOf cRm) (inDom CM.domR) :=
+  RelTests.ReplaceRV64Facts.det_of (RelTests.ReplaceRV64Facts.noEcallB_sound (by decide +kernel))
+
+/-- **In-place replacement with H-miss, H-jt, H-fp and H-sys discharged**: the remaining
+    hypotheses are H-total, H-entry and H-dyn (`main`'s `ret`). -/
+theorem replace_known_load (T : Typed.TokEnv) {s0 r0 : State} (hs0 : s0.pc = 0x11120)
+    (ag0 : ReplaceCongrRV64.AgZ (fun x => zbF x = true) s0 r0)
+    (htot : Core.Exec (stepOf cLm) (inDom CM.domL) (fun _ => True) s0)
+    (hentry : EntryHyp stepOf CM cLm rs T s0) (hdyn : DynHyp stepOf CM cLm s0) :
+    Core.TotalRefine (stepOf cLm) (stepOf cRm) (inDom CM.domL) (inDom CM.domR)
+      (InvZ CM (fun x => zbF x = true) (ReachedK stepOf CM cLm s0)) s0 r0 :=
+  wholeRefineZM machOf ctx_okM main_okM tables entriesM det_RM T hs0 ag0 htot hentry
+    (fun _ _ _ _ _ _ h _ => absurd rfl h) (missHyp_of_all miss_okM) (fpHyp_of_noFp no_fp)
+    (sysHyp_of_noEcall (by decide +kernel)) hdyn
+
+#print axioms replace_known_load
+
+/-- `ld a4, 12(a5)`: reads `[0x11138, 0x11140)`, which meets the replaced bytes. -/
+def cLm12 : Code := ⟨0x11120#64, #[0xff010113#32, 0x00113423#32, 0x014000ef#32, 0x00000797#32,
+  0x00c7b703#32, 0x01010113#32, 0x00008067#32, 0x00151513#32, 0x00008067#32]⟩
+
+example : CM.pcs.all (loadMissB zbF CM cLm12) = false := by decide +kernel
+
+/-- No known base at the load: not discharged. -/
+def CM0 : CtxCertU := { CM with kvx := fun _ => [] }
+
+example : CM0.pcs.all (loadMissB zbF CM0 cLm) = false := by decide +kernel
+
+/-- A wrong known base: the `auipc` row does not establish it. -/
+def CMw : CtxCertU := { CM with kvx := fun q => if q == 0x11130 then [(15, 0x11128)] else [] }
+
+example : ctxOkU CMw cLm cRm = false := by decide +kernel
+
+/-- A known value at `f`'s return site (a landing point, where nothing may be claimed). -/
+def CMr : CtxCertU := { CM with kvx := fun q => if q == 0x1112c then [(15, 0)] else [] }
+
+example : mainOkU CMr cLm cRm rs [] [] 0x11120 = false := by decide +kernel
+
 end RelTests.ReplaceUntypedCtx

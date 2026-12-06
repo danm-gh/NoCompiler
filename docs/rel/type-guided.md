@@ -115,6 +115,33 @@ query per fact, against the type at that point, by `decide`/`native_decide` like
 today), then the ordinary relational check with the facts in the path. No per-function proof, no
 specification: the facts are a checked input of the standard pipeline.
 
+### 2.4 Per-ISA adapters (as built)
+
+What each instruction set's typed checker contributes is two things; everything else is shared
+(`Rel/TypeView.lean`, `Rel/TypeGuided.lean`):
+
+| | AArch64 | RV64 | Thumb-2 |
+|---|---|---|---|
+| view of a point type (`TyView`, width) | `A64.Rel.tyView`, 64 | `Rel.styView`, 64 | `Armv7em.Rel.tyView`, 32 |
+| view at a pc | `A64.Rel.viewAt` | (`Rel.uniCheck`, cut pcs) | `Armv7em.Rel.viewAt` |
+| the view holds at reachable states (`Gen.PointsHold`) | `A64.Rel.points_of_typed` (from `reach_at`) | `Rel.reach_inv` + `styView_holds` | open (see below) |
+
+Shared: `TyView.entails` and its soundness (one Presburger query), `Gen.viewCheck`/`Gen.uniOkG`
+(each cut's unary facts against the views at its two pcs), `Gen.uniFromG_of_points` (the
+cut-facts premise from both sides' `PointsHold`), `Gen.checkWithU` and its soundness.
+
+* `TyView.width`: `int(e)` is `e` modulo `2^width`. Thumb-2 registers are 32-bit and held
+  zero-extended by the relational checker, so the Thumb view has width 32.
+* RV64's runtime path (`Rel.check`/`checkV` with `Cut.uniFacts`, `Cert.uniOkWith`) is unchanged;
+  its entailment `styEntails` is now the shared query on `styView`, the same query as before.
+* Thumb-2: `checkU`/`checkUV` and their soundness under `PreU` (the certificate's entry facts and
+  `Gen.UniFromG`) are in `Armv7em/Rel/TypedView.lean`. Discharging `UniFromG` needs the per-pc
+  invariant at reachable states, which `point_sound` (stated with `Core.Reach`) does not expose;
+  for leaf functions it is a one-step lemma from the same case split (open; coord.md).
+* The adapters are meant to disappear when the typed checkers share one point type and point
+  invariant (D, docs/isa/typed-shared.md): `view` becomes that type's view and `PointsHold` its
+  invariant; nothing downstream changes.
+
 ## 3. Strategies
 
 ### 3.1 P0 type-directed path pruning (milestone 2)
