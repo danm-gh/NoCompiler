@@ -71,6 +71,17 @@ example : moveFlags (.clz Reg4.r0 Reg4.r0) { lowHalf with regs := fun _ => 1 } =
 example : moveFlags (.clz Reg4.r0 Reg4.r0) lowHalf =
     some (some (0#32, false, false, true)) := by decide +kernel
 
+private def halfAccumulate (acc : Word32) (q : Bool) :=
+  let s := { lowHalf with
+    flagQ := q
+    regs := fun r => if r = Reg4.r0 then acc else if r = Reg4.r1 then 2 else 3 }
+  (Lower.lower (.smlaxy Reg4.r0 Reg4.r1 Reg4.r2 Reg4.r0 false false)).map fun ops =>
+    (MOp.run Lower.sem ops (Lower.view s)).1.toOption.map fun t => (t.reg (some Reg4.r0), t.flags.q)
+
+example : halfAccumulate 4 false = some (some (10#32, false)) := by decide +kernel
+example : halfAccumulate 4 true = some (some (10#32, true)) := by decide +kernel
+example : halfAccumulate 0x7fffffff false = some (some (0x80000005#32, true)) := by decide +kernel
+
 example : moveFlags (.cmpImm Reg4.r0 0xabcd5678 2) lowHalf =
     some (some (0xabcd5678#32, false, true, true)) := by decide +kernel
 

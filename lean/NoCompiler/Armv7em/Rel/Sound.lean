@@ -1184,6 +1184,12 @@ private theorem flowStep_sound {prof : Profile} {ρ : Env}
     have h := rep_subFlags32 hq (flowWord_sound hq hs ha) (flowWord_sound hq hs hb)
     simpa only [Shared.VExp.eval, BitVec.not_not, Lower.addWithCarry_flags, Lower.unview,
       State.setNZCV] using h
+  · simp only [Option.some.injEq] at habs
+    subst q'
+    simp only [Shared.MOp.step, Lower.sem, Shared.MState.setRegs,
+      Prod.mk.injEq, Shared.Out.ok.injEq] at hrun
+    obtain ⟨rfl, _⟩ := hrun
+    exact ⟨hq, rfl⟩
   · rename_i it
     simp only [Option.some.injEq] at habs
     subst q'

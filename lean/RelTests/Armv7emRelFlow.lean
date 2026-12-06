@@ -518,6 +518,15 @@ example : (match conditionalLeadingZeros with
     | .fork _ yes no => yes.pc == some 0x1004 && no.pc == some 0x1004
     | _ => false) = true := by decide +kernel
 
+private def halfwordMultiplyAccumulate (acc : Word) : NoCompiler.Rel.Res :=
+  let σ := NoCompiler.Rel.Gen.set operands 0 (.lit acc)
+  outsideSym .withDsp NoCompiler.Rel.Tm.ld 0x1000 0x1004 0
+    (.smlaxy Reg4.r0 Reg4.r1 Reg4.r2 Reg4.r0 false false) σ
+
+example : resultReg Reg4.r0 (halfwordMultiplyAccumulate 4) = some 25 := by decide +kernel
+example : resultReg Reg4.r0 (halfwordMultiplyAccumulate 0x7fffffff) =
+    some 0x80000014 := by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
 

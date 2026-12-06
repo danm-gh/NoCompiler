@@ -550,6 +550,8 @@ def flowStep (ld : LdOp → Tm → Tm → Tm) (σ : Side) (scratch : Option Tm) 
     (flowWord σ scratch x).bind fun a => (flowWord σ scratch y).map fun b => addFlags32 σ a b
   | .setFlags (.awc x y .tt) =>
     (flowWord σ scratch x).bind fun a => (flowWord σ scratch (.not y)).map fun b => subFlags32 σ a b
+  -- Without destinations a data operation can only update the untracked Q flag.
+  | .opaque (.data _) [] _ => some σ
   | .opaque (.setIT bits) [] [] => some (setIT σ bits)
   | .opaque .advanceIT [] [] =>
     let it := itOf σ
@@ -727,7 +729,7 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
     else legacy ()
   | .tstImm .. | .cmpImm .. | .cmnImm ..
   | .tstReg .. | .cmpReg .. | .cmnReg ..
-  | .bfc .. | .bfi .. | .extend .. | .div .. | .rev .. | .smulxy .. | .padd16 .. | .bl .. | .blx .. =>
+  | .bfc .. | .bfi .. | .extend .. | .div .. | .rev .. | .smulxy .. | .smlaxy .. | .padd16 .. | .bl .. | .blx .. =>
     fullViaLowering prof ld i σ
   | .shiftReg .. | .adcReg .. | .sbcReg .. | .bfx .. | .clz .. => nestedViaLowering prof ld i σ
   | i =>
@@ -742,7 +744,7 @@ def itLowered (i : Instr) : Bool :=
   match i with
   | .nop .. | .adr .. | .tstImm .. | .cmpImm .. | .cmnImm ..
   | .tstReg .. | .cmpReg .. | .cmnReg ..
-  | .bfc .. | .bfi .. | .extend .. | .div .. | .rev .. | .smulxy .. | .padd16 .. | .bl .. | .blx .. => true
+  | .bfc .. | .bfi .. | .extend .. | .div .. | .rev .. | .smulxy .. | .smlaxy .. | .padd16 .. | .bl .. | .blx .. => true
   | _ => plainData i
 
 def itNested : Instr → Bool
