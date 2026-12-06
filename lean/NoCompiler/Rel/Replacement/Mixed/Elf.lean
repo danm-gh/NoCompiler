@@ -290,6 +290,21 @@ def initM (elf : Elf) (input : Linux.Input) (choice : LinuxRV64.Choice) (fp : No
     RV64Mixed.State :=
   { integer := LinuxRV64.initial elf input choice, fp := fp }
 
+/-- **The code image is loaded**: each byte of `img` is in the process's memory at `img.base + i`
+    (`Rel.LinkedData.LoadedBytes s.integer.mem img.base img.bytes`). -/
+def ImageLoaded (img : RV64Mixed.Image) (s : RV64Mixed.State) : Prop :=
+  ∀ i (h : i < img.bytes.size), s.integer.mem (img.base + BitVec.ofNat 64 i) = img.bytes[i]
+
+/-- The Linux loader loads an image whose bytes are the ELF's at their addresses. -/
+theorem imageLoaded_of {elf : Elf} {img : RV64Mixed.Image} {input : Linux.Input}
+    {ch : LinuxRV64.Choice} {fp : NoCompiler.Reg → Word}
+    (hb : ∀ i, i < img.bytes.size → elf.byte (img.base + BitVec.ofNat 64 i) = img.bytes[i]?) :
+    ImageLoaded img (initM elf input ch fp) := by
+  intro i h
+  show (elf.byte _).getD _ = _
+  rw [hb i h, Array.getElem?_eq_getElem h]
+  rfl
+
 /-- Coupled handoffs of two files with the same bytes outside the zone `Z`, the same entry and the
     same auxiliary vector start in mixed states equal but for memory in `Z`. -/
 theorem agm_initial {elfL elfR : Elf} {inL inR : Linux.Input} {chL chR : LinuxRV64.Choice}
