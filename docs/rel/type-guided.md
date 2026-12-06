@@ -271,3 +271,142 @@ target is `Rel.Gen` for all three ISAs.
    `results/full-1*.jsonl`) is not touched.
 2. Open: placement of the per-pc assume hook in `Rel.Gen` (D keeps the driver; spec sent in
    coord.md, G 13:3x).
+3. Loops and arithmetic (user, 2026-12-06): no feature specific to one program. Both are extensions
+   of what exists (§8), chosen from the F3 failure classes; person's requant and ConvPerChannel are
+   acceptance tests only.
+
+## 8. Loops and non-linear arithmetic: extending the existing inference
+
+The loop inference exists (Rust proposer `prove.rs`/`infer.rs`, Lean `Rel/Infer.lean`). It puts cut
+points at loop heads (`loopCands`) and samples both sides. It then solves affine invariants over the
+cut variables (`invOf`), prunes facts with Houdini, and tries the alignments 1:1, 2:1 and 1:2. The
+checker (`Rel/Check.lean`, `Rel.Gen`) decides each path condition and output equality with
+`decArithWith`: linear forms modulo 2^64, then a Presburger refutation with checked certificates.
+The work below extends these parts. It adds nothing keyed to a program.
+
+### 8.1 F3 failure classes (frozen run, `results/full-1*.jsonl`, read-only)
+
+219 equivalent pairs, 110 proved in some mode. The loop and arithmetic classes, native automatic:
+
+| Class | Pairs (rv64 / a64) | What fails (`why`) | Extension |
+|---|---|---|---|
+| unrolling ×4 | `c1-loops-unroll4` (1/1) | "no alignment of the loops fits the sample runs": only 1:1, 2:1, 1:2 are tried | 8.2 k:1 |
+| loop count changes | `fuse`, `fission`, `fuse-bad` (3/2; a64 times out) | no alignment: one loop against two | 8.3 |
+| closed form | `gauss` (1/1) | no alignment: a loop against no loop; the sum is `n(n−1)/2` | 8.4 |
+| strength reduction, LICM | `ivsr`, `licm` (2/2) | cut invariant fails: `a1 * v202`, `a2 * a2 + 1` are products of cut variables | 8.4 |
+| unrolling ×2, end pointer | `unroll2`, `unroll2-nopre`, `endptr` (3/1) | the exit paths do not align ("one side returns while the other reaches a cut") | 8.2 |
+| loop spill | `regalloc-loopspill` (1/1) | stack slot not in the cut's memory relation | 8.3 (memory part) |
+| division by a constant | `udiv7`, `sdiv4` (2/2) | `divu(x,7)` vs `mulhu`-and-shift; `div(x,4)` vs bias-and-shift | 8.5 |
+| high product | `mulh` (1/1) | `mulh` vs `mulhu` minus corrections | 8.5 |
+| 32-bit operations, saturation | `addw`, `madd32`, `satadd` (0/3) | a64 only (the rv64 pairs pass) | 8.5 |
+
+Not in scope here (coverage, other owners): bit identities (`andnot`, `abs`), SIMD, `crc32`,
+`clz`, table lookups, calls, `-O0` stack frames.
+
+The requant pair also had a tool bug: a backward branch that is not a loop was treated as a loop
+head. That is fixed in both proposers. The Rust side keeps a back edge only if its target reaches
+the branch inside the function (`infer.rs` `reaches`). Lean `loopCands` applies the same test
+(`reachesIn`).
+
+### 8.2 k:1 alignment and exit alignment
+
+* **Ratios from samples.** For each pair of loop heads, the samples give per-run head visit
+  counts `vL`, `vR`. Candidate ratios are the ones that hold on every sample: `vL = k·vR + c` or
+  `vR = k·vL + c` with small `c` (a peeled remainder). This replaces the fixed list
+  `[(1,1),(2,1),(1,2)]`. The checker already takes `kL`, `kR` per cut, so nothing changes in Lean.
+* **Remainder loops.** An unrolled loop followed by a remainder loop gets two cuts on the same left
+  head: one with ratio k:1 against the unrolled head, and one 1:1 against the remainder head. The
+  cut is selected by the right-side pc it is paired with. The checker's cut list allows this
+  already; the proposer has to emit it.
+* **Exit alignment.** For `unroll2` and `endptr`, the reject is "left returns while right reaches a
+  cut". The fix is a cut fact that bounds the trip counts against each other (`2·iR ≤ n`), derived
+  from the samples like the affine invariants (`invOf` on the visit counters).
+
+Measure: `c1-loops-{unroll2,unroll2-nopre,unroll4,endptr}` × 2 ISAs (7 pairs today).
+
+### 8.3 Loop fusion and fission (different numbers of loops)
+
+One loop on one side covers two loops on the other side. The cut relates the left head of loop 1
+to the right fused head, then the left head of loop 2 to the same right head on a second visit
+sequence. Two things are needed:
+
+* **Phase cuts.** The same right head is paired with different left heads in phases. The phase
+  is fixed by the left pc, and the right head's visit counter is a cut variable. This is a Rust
+  proposal change only, if the checker's per-cut visit counts suffice. The first step checks
+  that on `fuse`/`fission`.
+* **Range memory relations.** While loop 1 runs, the right side has already written array `b` up
+  to `i`; the left side writes it later. The invariant is "for `j < i`, `b_R[j] = f(a[j])`, and
+  `b_L` is untouched". It is a quantified memory relation, and `Rel/RegionPair.lean` already has
+  region-indexed rules (`count`, `memory before`). The proposer would take the region and the
+  per-element function from the samples (the store addresses are affine in the counter, the
+  values are terms over the loads). This is the larger item; it also covers `loopspill`, a stack
+  slot of the memory relation.
+
+Measure: `c1-loops-{fuse,fission}` and `regalloc-loopspill` × 2 ISAs (6 pairs), with
+`fuse-bad` kept as the negative.
+
+### 8.4 Non-affine invariants
+
+`ivsr` and `licm` need invariants that multiply a cut variable by an invariant value
+(`p = base + i·stride`, `t = a2·a2`). `gauss` needs `2·s = i·(i−1)`. The extensions:
+
+* **Candidates.** `invOf` solves over monomials of degree ≤ 2 in the cut variables and the
+  loop-invariant registers, not over the variables alone. It is the same linear solve on a larger
+  basis.
+* **Checking.** The products are `mul` atoms. After a step, `(i+1)·s` has to meet `i·s + s`, so
+  `norm` distributes a product over a sum when one factor is a linear form. That needs a lemma in
+  `NormSound`, a ring identity on words. Equal products then cancel as atoms, and the linear and
+  Presburger procedures need no change. For `gauss`, a loop against straight-line code is a cut
+  with ratio k:0: the right side does not move and its value is a closed form of `n`. That is
+  the same check with `kR = 0`.
+
+Measure: `c1-loops-{ivsr,licm,gauss}` × 2 ISAs (6 pairs).
+
+### 8.5 Non-linear arithmetic on the kernel route (built: `Rel/Arith.lean`)
+
+`bv_decide` ends in `ofReduceBool`, so it is not available on the kernel route. The kernel route
+therefore extends the Presburger encoding. A second query, `refuteQueryX`, adds facts for atoms
+the linear encoding leaves opaque. Each fact is proved once, in `extX_holds`:
+
+| Atom | Fact |
+|---|---|
+| `srai u n`, `srli u n`, `sraiw`, `sraw u k`, `srliw` (n ≥ 1) | quotient by `2^n` rounded down: `2^n·q ≤ u ≤ 2^n·q + 2^n − 1` (signed, unsigned, or on the low 32 bits) |
+| 32-bit operations (`w32`), `sraiw` | result in `[−2^31, 2^31)` |
+| `mul a b` | if both are 32-bit signed: `(−2^31)(2^31−1) ≤ a·b ≤ 2^62`, and `a·b ≤ 2^62 − 2^31` unless both are `−2^31`, where it is exactly `2^62` |
+| `andn u k` (`~k = 2^m − 1`) | `u` modulo `2^m` |
+| `ite c a b`, `b2w c` (from `min`/`max`, `slt`) | one case per value of `c` |
+| `or`/`xor` zero tests | `u ∣ v = 0` ⇔ both zero; `u ⊕ v = 0` ⇔ `u = v` |
+
+The query is tried only when the linear one fails and such an atom occurs (`needX`). When the
+goal has such atoms, it also gets the whole path, because relevance follows only the operands'
+top-level atoms. Table entries refuted this way are marked (`xMark`), and `refCheck` checks
+them against the extended query.
+
+**Shift by a variable amount** is not Presburger. When the path bounds the amount's variable to
+at most 65 values, `decSplit` decides each value apart. The bounds come from the path's
+constants, shown by the same decision. In each case the variable is replaced by the constant and
+the terms are normalised, so the shifts become shifts by constants. Every possible case must
+give the same answer; a case whose path normalises to a false literal is impossible. The
+soundness proofs are `decSplit_sound` (`substVar_eval`, `norm_B`) and `decArithWith_sound`.
+
+**Packed values** (two 16-bit lanes in one register, as in a pair dot product) use the same
+facts: a lane is `and`/`srli`/`srai` of the register. These are the mask and quotient facts
+above, so `(x >> 16) & 0xffff` and `x & 0xffff` are integers with `x = 2^16·hi + lo`. The open
+item is a multiply of two packed registers; the product facts only cover 32-bit operands. It is
+handled when an acceptance test needs it, not by a rule for one shape.
+
+Measure: F3 arithmetic classes on the kernel stage (`udiv7`, `sdiv4`, `mulh`, `addw`, `madd32`,
+`satadd` × 2 ISAs). Acceptance: person requant (`rq_{orig,cand}.s`, A's scratch) with `--kernel`.
+`udiv7` needs `mulhu` facts (the high half of a 128-bit product); that is the next atom, with the
+same shape of fact as `mul`.
+
+### 8.6 Order
+
+1. 8.5: the kernel route for non-linear arithmetic (built; requant acceptance pending).
+2. Check whether ConvPerChannel's two-channel form fits the existing 2:1 alignment. Then 8.2
+   (ratios from samples, exit alignment).
+3. 8.4 (degree-2 candidates, distributing `norm`).
+4. 8.3 (phase cuts, range memory relations).
+
+Each step reports the F3 class counts before and after (native and kernel), `subset-small`
+unchanged, and the labelled negatives rejected.

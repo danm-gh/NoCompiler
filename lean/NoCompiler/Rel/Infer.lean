@@ -464,14 +464,25 @@ def orderByUse (tbl : RefTable) (run : (List (Tm × Bool) → Bool) → Bool) : 
   let sorted := (used.qsort (fun a b => use.getD a.2 0 > use.getD b.2 0)).toList.map (·.1)
   if run (refutesV sorted) then sorted else tbl
 
+/-- A table entry refuting `L`: certificates for the linear query, else for the extended one
+    (the entry marked `xMark`), each cut down to the steps its contradiction uses (`pruneCerts`):
+    the kernel replays a step in time linear in the steps before it. -/
+def proveRef (L : List (Tm × Bool)) : Option (List (Tm × Bool) × List Typed.Cert) :=
+  let q := refuteQuery L
+  match Typed.Search.prove q with
+  | some cs => some (L, Typed.STy.pruneCerts q cs)
+  | none =>
+    if needX L then
+      let qx := refuteQueryX L
+      (Typed.Search.prove qx).map fun cs => (xMark :: L, Typed.STy.pruneCerts qx cs)
+    else none
+
 /-- The certificate with the refutations it needs, so the kernel searches nothing. -/
 def withTable (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (X : Cert) : Cert :=
   let ls := subsumeRefs ((refutations cL DL eL cR DR eR X).2.map shrinkRef)
   -- each certificate cut down to the steps its contradiction uses (`pruneCerts`, kept only if
   -- the query still checks): the kernel replays a step in time linear in the steps before it
-  let tbl := ls.filterMap (fun L =>
-    let q := refuteQuery L
-    (Typed.Search.prove q).map fun cs => (L, Typed.STy.pruneCerts q cs))
+  let tbl := ls.filterMap proveRef
   { X with table := orderByUse tbl (fun ref => checkWith (decArithWith ref) cL DL eL cR DR eR X),
            search := false }
 

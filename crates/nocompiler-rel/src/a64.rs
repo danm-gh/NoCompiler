@@ -198,7 +198,7 @@ fn prove_cert(
         thms += &format!("\ndef cert : Cert := {main}\n\n");
         for k in 0..ents.len() {
             thms += &format!(
-                "theorem tab_{k} : (refuteQuery ref_{k}.1).check ref_{k}.2 = true := by decide +kernel\n"
+                "theorem tab_{k} : refCheck ref_{k}.1 ref_{k}.2 = true := by decide +kernel\n"
             );
         }
         let tab = if ents.is_empty() {

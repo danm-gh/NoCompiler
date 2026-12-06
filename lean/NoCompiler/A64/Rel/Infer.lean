@@ -238,9 +238,7 @@ def withTable (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Wo
   let ls := subsumeRefs ((refutations cL DL eL cR DR eR X).2.map shrinkRef)
   -- each certificate cut down to the steps its contradiction uses (`pruneCerts`, kept only if
   -- the query still checks): the kernel replays a step in time linear in the steps before it
-  let tbl := ls.filterMap (fun L =>
-    let q := refuteQuery L
-    (Typed.Search.prove q).map fun cs => (L, Typed.STy.pruneCerts q cs))
+  let tbl := ls.filterMap proveRef
   { X with table := orderByUse tbl
              (fun ref => Rel.Gen.checkWith isa (decArithWith ref) keep cL DL eL cR DR eR X),
            search := false }
