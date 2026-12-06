@@ -1,0 +1,357 @@
+# Negative tests (tests/negative/README.md). Run: cargo run --release -p nocompiler-negatives
+#
+# label: semantic-negative (must always be rejected) | unsupported (rejected today, may be accepted
+# once proved sound) | positive (control: must be accepted) | pending (planned, not runnable yet).
+# `run` is a command ({bin} = target/release), from the repository root or `cwd`; accepted means
+# exit `accept_exit` (default 0) and, with `accept_json`, those fields in its last JSON line.
+# `lean` names a RelTests/TypedTests module whose kernel `example`s state the rejections.
+
+timeout = 300
+
+# ---------------------------------------------------------------------------------------------
+# RV64 replacement, `nocompiler verify ORIG NEW` (fixtures: tests/negative/identity, from
+# crates/nocompiler-rel/tests/verify.sh; identity: a1 := a0, observed registers a0, a1).
+
+[[case]]
+id = "verify-rv64-shorter"
+label = "positive"
+what = "the candidate drops a nop"
+run = ["{bin}/nocompiler", "verify", "tests/negative/identity/original.s", "tests/negative/identity/shorter.s"]
+
+[[case]]
+id = "verify-rv64-changed-a0"
+label = "semantic-negative"
+plan = "§4 composition: clobbered caller-used registers"
+what = "the candidate writes a0 := 1 (an observed register)"
+run = ["{bin}/nocompiler", "verify", "tests/negative/identity/original.s", "tests/negative/identity/changed-a0.s"]
+
+[[case]]
+id = "verify-rv64-changed-a1"
+label = "semantic-negative"
+what = "the candidate returns a1 := 1 instead of a0"
+run = ["{bin}/nocompiler", "verify", "tests/negative/identity/original.s", "tests/negative/identity/changed-a1.s"]
+
+[[case]]
+id = "verify-rv64-stronger-pre"
+label = "semantic-negative"
+plan = "§4 composition: a changed signature without contract refinement"
+what = "the candidate's contract requires 1 ≤ n where the original accepts 0 ≤ n"
+run = ["{bin}/nocompiler", "verify", "tests/negative/identity/original.s", "tests/negative/identity/stronger.s"]
+
+[[case]]
+id = "verify-rv64-partial"
+label = "semantic-negative"
+plan = "§4 composition: a changed signature without contract refinement"
+what = "the candidate's contract is partial (gives up the termination guarantee)"
+run = ["{bin}/nocompiler", "verify", "tests/negative/identity/original.s", "tests/negative/identity/partial.s"]
+
+[[case]]
+id = "verify-rv64-nonterminating"
+label = "semantic-negative"
+plan = "§4 composition: a non-terminating candidate"
+what = "the candidate jumps back to its entry instead of returning"
+run = ["{bin}/nocompiler", "verify", "tests/negative/identity/original.s", "tests/negative/identity/loop.s"]
+
+[[case]]
+id = "verify-rv64-larger"
+label = "semantic-negative"
+what = "in-place replacement: the candidate (one more nop) does not fit the original's region"
+run = ["{bin}/nocompiler", "verify", "tests/negative/identity/original.s", "tests/negative/identity/larger.s"]
+
+[[case]]
+id = "verify-rv64-wrong-size"
+label = "semantic-negative"
+what = "the candidate's symbol size leaves its ret outside the function region"
+run = ["{bin}/nocompiler", "verify", "tests/negative/identity/original.s", "tests/negative/identity/wrong-size.s"]
+
+[[case]]
+id = "verify-rv64-wrong-sum"
+label = "semantic-negative"
+what = "examples/rel/sum.s against sum_wrong.s (a different result)"
+run = ["{bin}/nocompiler", "verify", "examples/rel/sum.s", "examples/rel/sum_wrong.s"]
+
+[[case]]
+id = "verify-rv64-stronger-post"
+label = "unsupported"
+what = "the candidate's contract promises more (out a1: int(n)); a valid refinement verify does not accept yet"
+run = ["{bin}/nocompiler", "verify", "tests/negative/identity/original.s", "tests/negative/identity/changed-contract.s"]
+
+[[case]]
+id = "verify-aarch64"
+label = "unsupported"
+what = "verify on AArch64 (P1-B milestone 5)"
+run = ["{bin}/nocompiler", "verify", "examples/rel/a64/sum.s", "examples/rel/a64/sum_idx.s"]
+
+# ---------------------------------------------------------------------------------------------
+# RV64 zone toy (tests/negative/zone-toy, from archive/2026-12-06/person/tests-p1
+# lean/RelTests/WalkZoneToy and crates/nocompiler-rel/tests/walk-neg.sh): f′ moves a spill slot.
+# Equivalence alone may accept a variant; the joint result (typed: both memory safe) must not.
+
+[[case]]
+id = "zone-typed-candidate"
+label = "positive"
+what = "the candidate f′ type-checks"
+run = ["{bin}/nocompiler-typed", "check", "tests/negative/zone-toy/fr.s"]
+
+[[case]]
+id = "zone-typed-program"
+label = "positive"
+what = "the program (main calls f twice) type-checks"
+run = ["{bin}/nocompiler-typed", "check", "tests/negative/zone-toy/p.s"]
+
+[[case]]
+id = "zone-typed-clobbered-callee-saved"
+label = "semantic-negative"
+plan = "§4 composition: clobbered callee-saved registers"
+what = "f′ uses s1 without saving it"
+run = ["{bin}/nocompiler-typed", "check", "tests/negative/zone-toy/clobs.s"]
+
+[[case]]
+id = "zone-typed-nonterminating"
+label = "semantic-negative"
+plan = "§4 composition: a non-terminating candidate"
+what = "f′ spins instead of returning"
+run = ["{bin}/nocompiler-typed", "check", "tests/negative/zone-toy/loop.s"]
+
+[[case]]
+id = "zone-typed-out-of-bounds"
+label = "semantic-negative"
+plan = "§4 composition: an observably equal but out-of-bounds candidate"
+what = "f′ reads 8 bytes past its borrow (the value is unused)"
+run = ["{bin}/nocompiler-typed", "check", "tests/negative/zone-toy/oob.s"]
+
+[[case]]
+id = "zone-typed-call-precondition"
+label = "semantic-negative"
+plan = "§4 composition: an unmet call precondition"
+what = "main's second call passes a pointer off the borrowed region"
+run = ["{bin}/nocompiler-typed", "check", "tests/negative/zone-toy/pre.s"]
+
+[[case]]
+id = "zone-prove-candidate"
+label = "positive"
+what = "f ~ f′: equivalent and both typed"
+run = ["{bin}/nocompiler-rel", "prove", "tests/negative/zone-toy/fl.s", "tests/negative/zone-toy/fr.s", "--zone", "16", "--entry-zone", "16"]
+accept_json = { verdict = "accept", typed = true }
+
+[[case]]
+id = "zone-prove-out-of-bounds"
+label = "semantic-negative"
+plan = "§4 composition: an observably equal but out-of-bounds candidate"
+what = "f ~ oob f′: equal observations, but the candidate is not memory safe"
+run = ["{bin}/nocompiler-rel", "prove", "tests/negative/zone-toy/fl.s", "tests/negative/zone-toy/oob.s", "--zone", "16", "--entry-zone", "16"]
+accept_json = { verdict = "accept", typed = true }
+
+[[case]]
+id = "zone-prove-clobbered-callee-saved"
+label = "semantic-negative"
+plan = "§4 composition: clobbered callee-saved registers"
+what = "f ~ f′ with s1 clobbered: not a valid joint (typed) result"
+run = ["{bin}/nocompiler-rel", "prove", "tests/negative/zone-toy/fl.s", "tests/negative/zone-toy/clobs.s", "--zone", "16", "--entry-zone", "16"]
+accept_json = { verdict = "accept", typed = true }
+
+[[case]]
+id = "zone-prove-nonterminating"
+label = "semantic-negative"
+plan = "§4 composition: a non-terminating candidate"
+what = "f ~ spinning f′"
+run = ["{bin}/nocompiler-rel", "prove", "tests/negative/zone-toy/fl.s", "tests/negative/zone-toy/loop.s", "--zone", "16", "--entry-zone", "16"]
+accept_json = { verdict = "accept" }
+
+# ---------------------------------------------------------------------------------------------
+# AArch64 rel checker (examples/rel/a64, from crates/nocompiler-rel/tests/a64.sh).
+
+[[case]]
+id = "a64-prove-sum-idx"
+label = "positive"
+what = "sum ~ sum_idx (pointer walk against index)"
+cwd = "examples/rel/a64"
+run = ["{bin}/nocompiler-rel", "prove", "sum.s:sum", "sum_idx.s:sum"]
+accept_json = { verdict = "accept" }
+
+[[case]]
+id = "a64-prove-sum-wrong"
+label = "semantic-negative"
+what = "sum ~ sum_wrong"
+cwd = "examples/rel/a64"
+run = ["{bin}/nocompiler-rel", "prove", "sum.s:sum", "sum_wrong.s:sum"]
+accept_json = { verdict = "accept" }
+
+[[case]]
+id = "a64-prove-const-outs-empty"
+label = "semantic-negative"
+what = "x0 = 1 against x0 = 2 with --outs '' (review-a64-trusted-base M1: outputs must not be hidden)"
+cwd = "examples/rel/a64"
+run = ["{bin}/nocompiler-rel", "prove", "const1.s:cst", "const2.s:cst", "--outs", ""]
+accept_json = { verdict = "accept" }
+
+[[case]]
+id = "a64-prove-fp-same-ops"
+label = "positive"
+what = "axpy3 at -mcpu=cortex-a53 ~ -O2 (same floating-point operations)"
+cwd = "examples/rel/a64/neon"
+run = ["{bin}/nocompiler-rel", "prove", "fp_a53.s:axpy3", "fp_O2.s:axpy3", "--outs", ""]
+accept_json = { verdict = "accept" }
+
+[[case]]
+id = "a64-prove-fp-contract"
+label = "semantic-negative"
+what = "FMA contraction (different rounding) against separate multiply and add"
+cwd = "examples/rel/a64/neon"
+run = ["{bin}/nocompiler-rel", "prove", "fp_contract.s:axpy3", "fp_O2.s:axpy3", "--outs", ""]
+accept_json = { verdict = "accept" }
+
+[[case]]
+id = "a64-prove-fp-swap"
+label = "semantic-negative"
+what = "floating-point operands swapped"
+cwd = "examples/rel/a64/neon"
+run = ["{bin}/nocompiler-rel", "prove", "fp_swap.s:axpy3", "fp_O2.s:axpy3", "--outs", ""]
+accept_json = { verdict = "accept" }
+
+# ---------------------------------------------------------------------------------------------
+# Thumb-2 image proofs (fixtures/armv7em; crates/nocompiler-cli/tests/skeleton.rs).
+# copy_pair at 0x800000c: ldrd (32-bit), strd (32-bit), bx lr (16-bit).
+
+[[case]]
+id = "thumb-image-copy-pair"
+label = "positive"
+what = "image proof of copy_pair from its first instruction"
+run = ["{bin}/nocompiler", "safe", "image-proof", "fixtures/armv7em/kernels-cortex-m4.elf", "--start", "0x800000c", "--end", "0x8000016"]
+
+[[case]]
+id = "thumb-image-start-mid-instruction"
+label = "semantic-negative"
+plan = "§4 binding: a jump into the middle of an instruction (P1-C0 2: start addresses only at instruction boundaries)"
+what = "image proof starting at the second halfword of ldrd (0x800000e)"
+run = ["{bin}/nocompiler", "safe", "image-proof", "fixtures/armv7em/kernels-cortex-m4.elf", "--start", "0x800000e", "--end", "0x8000016"]
+xfail = "accepted on main 1717c3ae; fixed by D's fix/thumb-image-boundaries (b7e9e35c): remove this xfail with that PR"
+
+[[case]]
+id = "thumb-image-end-mid-instruction"
+label = "semantic-negative"
+what = "image proof whose range ends inside the 32-bit ldrd"
+run = ["{bin}/nocompiler", "safe", "image-proof", "fixtures/armv7em/kernels-cortex-m4.elf", "--start", "0x800000c", "--end", "0x800000e"]
+
+[[case]]
+id = "thumb-image-odd-start"
+label = "semantic-negative"
+what = "image proof starting at an odd address (the Thumb bit set)"
+run = ["{bin}/nocompiler", "safe", "image-proof", "fixtures/armv7em/kernels-cortex-m4.elf", "--start", "0x800000d", "--end", "0x8000016"]
+
+# ---------------------------------------------------------------------------------------------
+# Kernel rejections in Lean modules (built by CI's `lake build`).
+
+[[case]]
+id = "lean-call-contract"
+label = "semantic-negative"
+plan = "§4 tables and calls: an unmet call precondition, a wrong callee frame"
+what = "Core.CallContract boundaries differing in one field (entry, permission, frame) are rejected"
+lean = "RelTests.CallProofNegative"
+
+[[case]]
+id = "lean-deployment-fixtures"
+label = "semantic-negative"
+plan = "§4 binding: an old proof on a changed ELF; changed segment permissions"
+what = "codeCheck fails for a changed code word; overlapping or executable-writable mappings fail mappingsOk"
+lean = "RelTests.DeploymentFixtures"
+
+[[case]]
+id = "lean-a64-typed-audit"
+label = "semantic-negative"
+what = "wrong variants of an AArch64 record (read-only buffer stored to, …) fail Fn.check"
+lean = "TypedTests.A64Audit"
+
+# ---------------------------------------------------------------------------------------------
+# Planned (plan v4 §4 and the P0 review): not runnable yet.
+
+[[case]]
+id = "walk-changed-unchanged-code"
+label = "pending"
+plan = "§4 composition: a changed instruction in unchanged code"
+what = "the candidate ELF changes one instruction of main (walk-neg-cchg.elf)"
+blocked_on = "P1-A whole-program composition (A); archived form: archive/2026-12-06/person/tests-p1 walk-neg.sh, RelTests/WalkNeg.lean"
+
+[[case]]
+id = "walk-caller-used-register"
+label = "pending"
+plan = "§4 composition: clobbered caller-used registers"
+what = "the caller reads a register the candidate leaves different (walk-neg-cuse-*.elf)"
+blocked_on = "P1-A whole-program composition (A); archive walk-neg.sh"
+
+[[case]]
+id = "walk-read-in-zone"
+label = "pending"
+plan = "§4 composition: a later read of a stack-zone value"
+what = "the caller reads the stack zone the candidate changed (walk-neg-zread-*.elf)"
+blocked_on = "P1-A whole-program composition (A); archive walk-neg.sh"
+
+[[case]]
+id = "walk-indirect-jump"
+label = "pending"
+plan = "§4 composition: an unproven indirect target"
+what = "an indirect jump without proved targets (walk-neg-jr-*.elf)"
+blocked_on = "P1-A whole-program composition (A); archive walk-neg.sh"
+
+[[case]]
+id = "walk-other-binary"
+label = "pending"
+plan = "§4 binding: a reused unchanged-code proof on another binary"
+what = "the original's proof against a binary with the code one word higher (walk-neg-shift.elf)"
+blocked_on = "P1-B code-image binding (B milestone 4) and P1-A"
+
+[[case]]
+id = "elf-et-rel"
+label = "pending"
+plan = "§4 binding: an ET_REL input"
+what = "a relocatable object given as the image"
+blocked_on = "P1-C0 1 (D, Thumb) and P1-B ELF parsing (B milestone 3)"
+
+[[case]]
+id = "elf-changed-rodata"
+label = "pending"
+plan = "§4 binding: changed .rodata; a different entry point; changed segment permissions"
+what = "ELF pairs equal in the region but different outside it"
+blocked_on = "P1-B verify at L2 (B milestone 5)"
+
+[[case]]
+id = "elf-load-from-changed-code"
+label = "pending"
+plan = "§4 binding: a load from changed code"
+what = "unchanged code loads a byte of the replaced region"
+blocked_on = "P1-B verify at L2 (B milestone 5)"
+
+[[case]]
+id = "isa-a64-flags-clobbered"
+label = "pending"
+plan = "§4 ISA state: AArch64 flags clobbered"
+what = "the candidate leaves NZCV different where the caller reads it"
+blocked_on = "P0 state relation with flags (A) and an AArch64 composition (A)"
+
+[[case]]
+id = "isa-thumb-itstate"
+label = "pending"
+plan = "§4 ISA state: Thumb-2 ITSTATE clobbered; an instruction without lowering; 32-bit wrap"
+what = "Thumb state beyond registers and 32-bit address wrap"
+blocked_on = "P1-C0 3 / M6b (D)"
+
+[[case]]
+id = "tables-calls"
+label = "pending"
+plan = "§4 tables and calls (wrong constant, mutated polynomial, read without check, table changed after check, out-of-range index, callee memory, non-terminating callee)"
+what = "table and callee-contract negatives"
+blocked_on = "P1-D after F3 (C)"
+
+[[case]]
+id = "p0-exit-where-original-loops"
+label = "pending"
+plan = "P0 review 1: TotalRefine vacuous when the original does not terminate"
+what = "original loops, candidate exits 42 (both deterministic): must not be accepted as a replacement"
+blocked_on = "P0 definitions (A): TotalRefine / trace equivalence"
+
+[[case]]
+id = "p0-faulting-access-memsafe"
+label = "pending"
+plan = "P0 review 4: MemSafe vacuous on a fault"
+what = "an out-of-bounds access that faults must not count as memory safe"
+blocked_on = "P0 definitions (A) and Shared MOp access events (D)"

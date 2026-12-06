@@ -108,6 +108,17 @@ jobs:
           CARGO_PROFILE_RELEASE_LTO: "false"
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
           REL_MEM: 4G
+      # tests/negative/cases.toml: semantic negatives must be rejected, positive controls
+      # accepted (tests/negative/README.md). Lean cases are the modules `lake build` built above.
+      - name: Negative tests
+        run: |
+          cargo test --locked --release -p nocompiler-negatives
+          cargo build --locked --release -p nocompiler-cli -p nocompiler-rel -p nocompiler-typed -p nocompiler-negatives
+          target/release/nocompiler-negatives
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
+          REL_MEM: 4G
 
   # Tests and lints build the release profile, with overflow checks and debug assertions
   # switched on (CONTRIBUTING.md): an overflowing `-` panics here instead of wrapping quietly.
