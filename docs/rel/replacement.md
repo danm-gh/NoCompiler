@@ -979,7 +979,9 @@ streamed into a checker, which tested each hypothesis of `person_l4_full` on tha
 **H-call fails as first stated.** requant has 18 auipc+jalr call sites. `PersonHyps.callSites`
 listed 12 of them, and 214,272 entries in the run come from the other six (0x8f468, 0x8f614,
 0x8f71c, 0x8f80c, 0x8f8e8, 0x931c0). With 12 sites, H-call is false and `person_l4_full` is
-vacuous. The list goes to 18 (J), and the trace is rerun with them.
+vacuous. The list goes to 18 (J). The rerun with all 18 sites is clean: every one of the
+463,108 entries into requant comes from one of the 18, and `sp` is 16-aligned at all of them.
+With 18 sites, every hypothesis of `person_l4_full` holds on the real run.
 
 This is evidence for one run under one emulator, not a proof. The F/D results of `unmodeledStep`
 are qemu's.
