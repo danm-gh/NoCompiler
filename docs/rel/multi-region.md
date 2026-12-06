@@ -148,13 +148,15 @@ The entry is `verify`:
 
 ```
 nocompiler-rel verify ORIG.elf:F1,F2 C1.s,C2.s [--region-proof F1=Module.theorem]
-    [--name NAME] [--lean DIR] [--keep DIR] [--build] [--overwrite]
+    [--name NAME] [--lean DIR] [--keep DIR] [--no-build] [--overwrite]
 ```
 
-The candidates are given in the order of the functions. No separate subcommand exists. With more
-than one function, `verify` calls `l4multi::MultiSpec::generate` (crates/nocompiler-rel/src/l4multi.rs,
+The candidates are given in the order of the functions. No separate subcommand exists. The
+modules are built unless `--no-build` (`--build` is accepted and ignored). With more than one
+function, or one function with `--region-proof`, `verify` calls `l4multi::MultiSpec::generate` (crates/nocompiler-rel/src/l4multi.rs,
 templates `l4multi/*.lean.in`) and prints its report: the theorem `L4Gen.<NAME>.Main.l4_contracts`,
-and per region its module, range, call sites, prechecks and proof (`checker` or the theorem). The
+and per region its module, range, call sites, prechecks and proof (`checker` or the theorem), with
+`level` and `assumptions` as in [relational.md](../typed/relational.md#replacement-proofs-verify). The
 library form of a region is `START:END:CAND.s[:FN]` or `FUNC:CAND.s[:FN]`, optionally followed by
 `@Module.theorem`. The generator:
 
