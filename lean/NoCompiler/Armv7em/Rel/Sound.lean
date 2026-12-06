@@ -1513,7 +1513,7 @@ private theorem nestedViaLowering_sound {prof : Profile} {ρ : Env}
   have hr : FlowHolds prof ρ { side := σ } (Lower.view s) :=
     ⟨by simpa only [Lower.unview_view] using hrep, (fun h => by cases h), by simp [AlignedWords]⟩
   have h := Generic.Rel.symWithin_sound (Lower.isa prof) (symbolicFlow ld)
-    (symbolicFlow_sound prof ρ ld hld) joinFlow_sound 64 4 (s := s) (t := t) (i := i) hr hex
+    (symbolicFlow_sound prof ρ ld hld) joinFlow_sound 64 (nestedBudget i) (s := s) (t := t) (i := i) hr hex
   exact Generic.Rel.Result.covers_finish (mach prof) finishFlow_sound h
 
 private theorem onStuck_sound {prof : Profile} {ρ : Env} {t : State}

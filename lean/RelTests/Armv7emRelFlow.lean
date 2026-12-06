@@ -554,6 +554,26 @@ example : (match saturated false 3 (.var 1) with
     | .fork _ yes _ => resultReg Reg4.r1 (.next yes) == some 7
     | _ => false) = true := by decide +kernel
 
+private def saturatedArithmetic (sub dbl : Bool) (left right : NoCompiler.Rel.Tm) :
+    NoCompiler.Rel.Res :=
+  let σ := NoCompiler.Rel.Gen.set (NoCompiler.Rel.Gen.set operands 1 left) 2 right
+  outsideSym .withDsp NoCompiler.Rel.Tm.ld 0x1000 0x1004 0
+    (.qaddsub sub dbl Reg4.r2 Reg4.r1 Reg4.r2) σ
+
+example : resultReg Reg4.r2 (saturatedArithmetic false false (.lit 0x7fffffff) (.lit 1)) =
+    some 0x7fffffff := by decide +kernel
+example : resultReg Reg4.r2 (saturatedArithmetic false false (.lit 0x80000000) (.lit 0xffffffff)) =
+    some 0x80000000 := by decide +kernel
+example : resultReg Reg4.r2 (saturatedArithmetic true false (.lit 0x80000000) (.lit 1)) =
+    some 0x80000000 := by decide +kernel
+example : resultReg Reg4.r2 (saturatedArithmetic true true (.lit 0) (.lit 0x40000000)) =
+    some 0x80000001 := by decide +kernel
+example : resultReg Reg4.r2 (saturatedArithmetic false true (.lit 3) (.lit 0xc0000000)) =
+    some 0x80000003 := by decide +kernel
+example : (match saturatedArithmetic true true (.var 1) (.var 2) with
+    | .fork _ yes no => yes.pc == some 0x1004 && no.pc == some 0x1004
+    | _ => false) = true := by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
 

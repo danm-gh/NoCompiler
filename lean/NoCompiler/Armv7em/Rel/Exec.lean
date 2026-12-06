@@ -653,9 +653,13 @@ def joinFlow (test : Tm) (yes no : FlowState) : Option FlowState :=
 def finishFlow (q : FlowState) : Option Side :=
   some (setIT q.side (itOf q.side))
 
+def nestedBudget : Instr → Nat
+  | .qaddsub _ true .. => 5
+  | _ => 4
+
 def nestedViaLowering (prof : Profile) (ld : LdOp → Tm → Tm → Tm)
     (i : Instr) (σ : Side) : Res :=
-  (Generic.Rel.symWithin (Lower.isa prof) (symbolicFlow ld) joinFlow 64 4 i { side := σ }).finish finishFlow
+  (Generic.Rel.symWithin (Lower.isa prof) (symbolicFlow ld) joinFlow 64 (nestedBudget i) i { side := σ }).finish finishFlow
 
 def fullViaLowering (prof : Profile) (ld : LdOp → Tm → Tm → Tm)
     (i : Instr) (σ : Side) : Res :=
@@ -731,7 +735,7 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
   | .tstReg .. | .cmpReg .. | .cmnReg ..
   | .bfc .. | .bfi .. | .extend .. | .div .. | .rev .. | .smulxy .. | .smlaxy .. | .smuad .. | .smlad .. | .padd16 .. | .bl .. | .blx .. =>
     fullViaLowering prof ld i σ
-  | .shiftReg .. | .adcReg .. | .sbcReg .. | .bfx .. | .clz .. | .sat .. => nestedViaLowering prof ld i σ
+  | .shiftReg .. | .adcReg .. | .sbcReg .. | .bfx .. | .clz .. | .sat .. | .qaddsub .. => nestedViaLowering prof ld i σ
   | i =>
     if plainData i then takenViaLowering prof ld i false 8 σ
     else if plainBlock i then fullViaLowering prof ld i σ
@@ -748,7 +752,7 @@ def itLowered (i : Instr) : Bool :=
   | _ => plainData i
 
 def itNested : Instr → Bool
-  | .shiftReg .. | .adcReg .. | .sbcReg .. | .bfx .. | .clz .. | .sat .. => true
+  | .shiftReg .. | .adcReg .. | .sbcReg .. | .bfx .. | .clz .. | .sat .. | .qaddsub .. => true
   | _ => false
 
 def itGuarded (i : Instr) : Bool :=
