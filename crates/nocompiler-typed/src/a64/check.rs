@@ -281,17 +281,6 @@ fn next_id(n_entry: usize, s: &Ty) -> usize {
     (s.caps.iter().map(|d| d.id).max().unwrap_or(0) + 1).max(n_entry)
 }
 
-/// A callee's capability renamed by `rho` (the Lean `Cap.subst`).
-fn subst_cap(c: &SigCap, rho: &BTreeMap<Var, Lin>) -> Option<SigCap> {
-    let guard = c.guard.map_lin(&mut |e| e.subst_all(rho))?;
-    let kind = c.kind.subst(rho)?;
-    Some(SigCap {
-        guard,
-        kind,
-        out_fields: None,
-    })
-}
-
 #[derive(Clone, Debug)]
 pub struct Loop {
     pub head: usize,
@@ -936,8 +925,7 @@ impl Ck<'_> {
                 };
                 let mut t = self.write(&s1, *rt, Lin::var(x), line)?;
                 t.facts
-                    .insert(0, Formula::lt(&Lin::var(x), &Lin::konst(bound)).unwrap());
-                t.facts.insert(0, Formula::Ge(Lin::var(x)));
+                    .splice(0..0, Formula::unsigned_bounds(&Lin::var(x), bound).unwrap());
                 vec![(next, t)]
             }
             Ins::Ret { rn } => {
@@ -1979,11 +1967,8 @@ impl Ck<'_> {
                         continue;
                     }
                     let he = hb.add(hl).ok_or_else(ovf)?;
-                    let inside = Formula::and(vec![
-                        Formula::le(hb, &xb).ok_or_else(ovf)?,
-                        Formula::le(&xe, &he).ok_or_else(ovf)?,
-                        Formula::Ge(xl.clone()),
-                    ]);
+                    let inside = crate::transfer::loan_bounds(&xb, &xl, &xe, hb, &he, true)
+                        .ok_or_else(ovf)?;
                     if self.ent(s, &inside) {
                         from = Some(i);
                         break;
@@ -2096,7 +2081,7 @@ impl Ck<'_> {
                 for (i, c) in g.give.iter().enumerate() {
                     own.push(HCap {
                         id: next + i,
-                        cap: subst_cap(c, &rho).ok_or_else(ovf)?,
+                        cap: c.instantiate_output(&rho).ok_or_else(ovf)?,
                         origin: None,
                     });
                 }
@@ -2481,18 +2466,13 @@ fn annot_one(
 ) -> Result<Option<(Lin, Vec<Formula>)>, String> {
     let Some(e) = &rt.expr else { return Ok(None) };
     let l = sig::lin(e, sc)?;
-    let mut fs = Vec::new();
-    match rt.range {
-        Some(crate::syntax::RangeKind::U64) => {
-            fs.push(Formula::Ge(l.clone()));
-            fs.push(Formula::lt(&l, &Lin::konst(TWO64)).ok_or("overflow")?);
-        }
-        Some(crate::syntax::RangeKind::I64) => {
-            fs.push(Formula::Ge(l.add_const(TWO64 / 2).ok_or("overflow")?));
-            fs.push(Formula::lt(&l, &Lin::konst(TWO64 / 2)).ok_or("overflow")?);
-        }
-        None => {}
+    let fs = match rt.range {
+        Some(crate::syntax::RangeKind::U64) => Formula::unsigned_bounds(&l, TWO64),
+        Some(crate::syntax::RangeKind::I64) => Formula::bounds(&l, -(TWO64 / 2), TWO64 / 2),
+        None => return Ok(Some((l, vec![]))),
     }
+    .ok_or("overflow")?
+    .into();
     Ok(Some((l, fs)))
 }
 
@@ -4133,31 +4113,23 @@ pub fn check_program_loops(
             callees.insert(n.clone(), g.clone());
         }
     }
-    let mut funcs = Vec::new();
-    for f in &prog.funcs {
-        let Some(sig) = sigs.get(&f.name).cloned() else {
-            continue;
-        };
-        if sig.kind != FnKind::Safe {
-            funcs.push(FnResult::new(f.name.clone(), sig, 0));
-            continue;
-        }
-        // the signature's names and the data symbols' addresses (`@sym`), for the annotations
-        let mut scope = syms.clone();
-        for (v, n) in &sig.src_names {
-            scope.insert(n.clone(), *v);
-        }
-        match prepared.remove(&f.name).expect("prepared above") {
-            Ok((sig, st)) => funcs.push(check_fn(
-                &mut names, &sig, f, &scope, &st, &callees, natural,
-            )),
-            Err(e) => {
-                let mut result = FnResult::new(f.name.clone(), sig, 0);
-                result.error = Some(e);
-                funcs.push(result);
+    let funcs = crate::program::check_declared(
+        &mut names,
+        &prog.funcs,
+        |_, f| sigs.get(&f.name).cloned(),
+        |f, sig| FnResult::new(f.name.clone(), sig.clone(), 0),
+        |names, f, sig, result| {
+            // The signature names and data addresses are in scope for annotations.
+            let mut scope = syms.clone();
+            for (v, name) in &sig.src_names {
+                scope.insert(name.clone(), *v);
             }
-        }
-    }
+            match prepared.remove(&f.name).expect("prepared above") {
+                Ok((sig, st)) => *result = check_fn(names, &sig, f, &scope, &st, &callees, natural),
+                Err(error) => result.error = Some(error),
+            }
+        },
+    );
     for (name, s) in &sigs {
         if s.kind == FnKind::Safe && !prog.funcs.iter().any(|f| &f.name == name) {
             global.push(CheckError {

@@ -91,7 +91,15 @@ impl Formula {
     }
     /// The two bounds, in certificate order, for an unsigned word representative.
     pub(crate) fn unsigned_bounds(e: &Lin, limit: i128) -> Option<[Formula; 2]> {
-        Some([Formula::Ge(e.clone()), Formula::lt(e, &Lin::konst(limit))?])
+        Self::bounds(e, 0, limit)
+    }
+
+    /// The half-open interval `lower ≤ e < upper`.
+    pub(crate) fn bounds(e: &Lin, lower: i128, upper: i128) -> Option<[Formula; 2]> {
+        Some([
+            Self::le(&Lin::konst(lower), e)?,
+            Self::lt(e, &Lin::konst(upper))?,
+        ])
     }
 
     /// `0 ≤ e < 2^64`.

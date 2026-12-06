@@ -141,3 +141,20 @@ pub(crate) fn unsigned_representative(
     let [lo, hi] = Formula::unsigned_bounds(representative, modulus)?;
     Some([lo, hi, Formula::Dvd(modulus, value.sub(representative)?)])
 }
+
+/// Bounds for a borrowed range within its source capability. The caller may
+/// require the length's non-negativity as part of this same obligation.
+pub(crate) fn loan_bounds(
+    base: &Lin,
+    len: &Lin,
+    end: &Lin,
+    held_base: &Lin,
+    held_end: &Lin,
+    nonnegative: bool,
+) -> Option<Formula> {
+    let mut facts = vec![Formula::le(held_base, base)?, Formula::le(end, held_end)?];
+    if nonnegative {
+        facts.push(Formula::Ge(len.clone()));
+    }
+    Some(Formula::and(facts))
+}

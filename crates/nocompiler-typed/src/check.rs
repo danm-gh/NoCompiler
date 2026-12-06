@@ -278,70 +278,67 @@ pub fn check_program_opts(p: &Program, opts: Options) -> (Checker, Report) {
             }
         }
     }
-    for f in &p.funcs {
-        let Some(sg) = ck.sigs.get(&f.name).cloned() else {
-            continue;
-        };
-        let mut fr = FnReport {
+    rep.funcs = crate::program::check_declared(
+        &mut ck,
+        &p.funcs,
+        |ck, f| ck.sigs.get(&f.name).cloned(),
+        |f, sg| FnReport {
             name: f.name.clone(),
             kind: Some(sg.kind),
             ..Default::default()
-        };
-        if sg.kind != FnKind::Safe {
-            rep.funcs.push(fr);
-            continue;
-        }
-        let t0 = std::time::Instant::now();
-        if cyclic.contains(&f.name) {
-            fr.error = Some(CheckError {
-                callee: None,
-                rule: Rule::Recursion,
-                line: f.line,
-                msg: "the call graph of safe functions has a cycle through this function (S5)"
-                    .into(),
-            });
-        } else {
-            let mut drops = Drops::default();
-            loop {
-                let mut fc = FnCheck::new(&mut ck, &sg, f, &drops);
-                let r = fc.run();
-                let exp = fc.export_info();
-                let (states, insts, queries) = (fc.states, fc.insts, fc.queries);
-                fr.nqueries += fc.nqueries;
-                match r {
-                    Err(Fail::Retry(d)) if fr.retries < 64 => {
-                        fr.retries += 1;
-                        drops.merge(d);
-                    }
-                    Err(Fail::Retry(_)) => {
-                        fr.error = Some(CheckError {
-                            callee: None,
-                            rule: Rule::LoopInv,
-                            line: f.line,
-                            msg: "loop head fields did not stabilise".into(),
-                        });
-                        break;
-                    }
-                    Err(Fail::Err(e)) => {
-                        fr.error = Some(e);
-                        fr.states = states;
-                        fr.insts = insts;
-                        fr.queries = queries;
-                        break;
-                    }
-                    Ok(()) => {
-                        fr.export = Some(exp);
-                        fr.states = states;
-                        fr.insts = insts;
-                        fr.queries = queries;
-                        break;
+        },
+        |ck, f, sg, fr| {
+            let t0 = std::time::Instant::now();
+            if cyclic.contains(&f.name) {
+                fr.error = Some(CheckError {
+                    callee: None,
+                    rule: Rule::Recursion,
+                    line: f.line,
+                    msg: "the call graph of safe functions has a cycle through this function (S5)"
+                        .into(),
+                });
+            } else {
+                let mut drops = Drops::default();
+                loop {
+                    let mut fc = FnCheck::new(ck, &sg, f, &drops);
+                    let r = fc.run();
+                    let exp = fc.export_info();
+                    let (states, insts, queries) = (fc.states, fc.insts, fc.queries);
+                    fr.nqueries += fc.nqueries;
+                    match r {
+                        Err(Fail::Retry(d)) if fr.retries < 64 => {
+                            fr.retries += 1;
+                            drops.merge(d);
+                        }
+                        Err(Fail::Retry(_)) => {
+                            fr.error = Some(CheckError {
+                                callee: None,
+                                rule: Rule::LoopInv,
+                                line: f.line,
+                                msg: "loop head fields did not stabilise".into(),
+                            });
+                            break;
+                        }
+                        Err(Fail::Err(e)) => {
+                            fr.error = Some(e);
+                            fr.states = states;
+                            fr.insts = insts;
+                            fr.queries = queries;
+                            break;
+                        }
+                        Ok(()) => {
+                            fr.export = Some(exp);
+                            fr.states = states;
+                            fr.insts = insts;
+                            fr.queries = queries;
+                            break;
+                        }
                     }
                 }
             }
-        }
-        fr.micros = t0.elapsed().as_micros();
-        rep.funcs.push(fr);
-    }
+            fr.micros = t0.elapsed().as_micros();
+        },
+    );
     (ck, rep)
 }
 
@@ -2899,8 +2896,9 @@ impl<'a> FnCheck<'a> {
             (_, false) => (0, 1i128 << (8 * w)),
             (_, true) => (-(1i128 << (8 * w - 1)), 1i128 << (8 * w - 1)),
         };
-        self.add_fact(st, Formula::le(&Lin::konst(lo), &x).unwrap());
-        self.add_fact(st, Formula::lt(&x, &Lin::konst(hi)).unwrap());
+        for fact in Formula::bounds(&x, lo, hi).unwrap() {
+            self.add_fact(st, fact);
+        }
         if op == LdOp::Lbu
             && let CapKind::Bytes {
                 base,
@@ -3363,12 +3361,8 @@ impl<'a> FnCheck<'a> {
             }
         }
         for g in &sg.give {
-            let guard = g
-                .guard
-                .map_lin(&mut |x| x.subst_all(&th2))
-                .ok_or_else(ovf_)?;
-            let kind = g.kind.subst(&th2).ok_or_else(ovf_)?;
-            let c = self.new_cap(guard, kind);
+            let cap = g.instantiate_output(&th2).ok_or_else(ovf_)?;
+            let c = self.new_cap(cap.guard, cap.kind);
             st.caps.push(c);
         }
         for p in &sg.post {
@@ -3496,14 +3490,11 @@ impl<'a> FnCheck<'a> {
                             self.prove_eq(st, hb, &b, "take: same base")
                                 && self.prove_eq(st, hl, &n, "take: same length")
                         } else {
-                            let g = Formula::and(vec![
-                                Formula::le(hb, &b).ok_or_else(|| ovf(self.line))?,
-                                Formula::le(
-                                    &b.add(&n).ok_or_else(|| ovf(self.line))?,
-                                    &hb.add(hl).ok_or_else(|| ovf(self.line))?,
-                                )
-                                .ok_or_else(|| ovf(self.line))?,
-                            ]);
+                            let end = b.add(&n).ok_or_else(|| ovf(self.line))?;
+                            let held_end = hb.add(hl).ok_or_else(|| ovf(self.line))?;
+                            let g =
+                                crate::transfer::loan_bounds(&b, &n, &end, hb, &held_end, false)
+                                    .ok_or_else(|| ovf(self.line))?;
                             self.prove(st, &g, "lent range inside capability")
                         };
                         if !fits {

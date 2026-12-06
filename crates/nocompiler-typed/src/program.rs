@@ -5,7 +5,7 @@ use crate::formula::Formula;
 use crate::isa::Reg;
 use crate::lin::{Lin, Names, TWO64, Var};
 use crate::sig::{self, Scope, Sig};
-use crate::syntax::SSig;
+use crate::syntax::{FnKind, SSig};
 use crate::target::Target;
 use std::collections::{BTreeMap, btree_map::Entry};
 
@@ -87,4 +87,26 @@ pub(crate) fn stack_entry_facts(sp: &Lin, budget: i128) -> [Formula; 2] {
         Formula::Dvd(16, sp.clone()),
         Formula::le(&Lin::konst(budget), sp).unwrap(),
     ]
+}
+
+/// Check declared bodies in source order. A declaration without a safety
+/// obligation contributes its summary without running the body checker.
+pub(crate) fn check_declared<C, Body, Summary>(
+    context: &mut C,
+    bodies: &[Body],
+    signature: impl Fn(&C, &Body) -> Option<Sig>,
+    summary: impl Fn(&Body, &Sig) -> Summary,
+    mut check_safe: impl FnMut(&mut C, &Body, Sig, &mut Summary),
+) -> Vec<Summary> {
+    bodies
+        .iter()
+        .filter_map(|body| {
+            let sig = signature(context, body)?;
+            let mut result = summary(body, &sig);
+            if sig.kind == FnKind::Safe {
+                check_safe(context, body, sig, &mut result);
+            }
+            Some(result)
+        })
+        .collect()
 }

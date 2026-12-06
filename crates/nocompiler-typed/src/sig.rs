@@ -62,6 +62,15 @@ pub struct SigCap {
 }
 
 impl SigCap {
+    /// Instantiate a capability transferred to the caller.
+    pub(crate) fn instantiate_output(&self, subst: &BTreeMap<Var, Lin>) -> Option<Self> {
+        Some(Self {
+            guard: self.guard.map_lin(&mut |e| e.subst_all(subst))?,
+            kind: self.kind.subst(subst)?,
+            out_fields: None,
+        })
+    }
+
     pub fn exit_fields(&self) -> BTreeMap<i128, Lin> {
         match (&self.out_fields, &self.kind) {
             (Some(f), _) => f.clone(),
@@ -176,10 +185,7 @@ pub fn range_fact(k: RangeKind, e: &Lin) -> Formula {
         RangeKind::U64 => (0, TWO64),
         RangeKind::I64 => (-(TWO64 / 2), TWO64 / 2),
     };
-    Formula::and(vec![
-        Formula::le(&Lin::konst(lo), e).unwrap(),
-        Formula::lt(e, &Lin::konst(hi)).unwrap(),
-    ])
+    Formula::and(Formula::bounds(e, lo, hi).unwrap().into())
 }
 
 fn fields(fs: &[SField], scope: &Scope) -> Result<BTreeMap<i128, Lin>, String> {
