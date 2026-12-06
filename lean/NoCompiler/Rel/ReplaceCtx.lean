@@ -251,6 +251,9 @@ structure Cert (L : IsaLowering w) where
       pointers it may hold), which a left invariant shows contain the actual target
       (`relSim`'s `hjt`). Empty: none declared. -/
   jt : BitVec w → List (BitVec w) := fun _ => []
+  /-- Results each opaque operation is guaranteed to give (`relSim`'s `har`, a per-ISA fact):
+      with at least as many as destinations, the destinations agree after it. Default 0. -/
+  ar : L.X → Nat := fun _ => 0
 
 variable (C : Cert L)
 
@@ -284,7 +287,7 @@ def rowOk [DecidableEq L.Instr] (codeL codeR : BitVec w → Option L.Instr) (reg
     decide (i = j) &&
     match L.lower i with
     | some ops =>
-      match postList true (C.agr p).1 (C.agr p).2 ops, succList [p] ops with
+      match postList C.ar true (C.agr p).1 (C.agr p).2 ops, succList [p] ops with
       | some a, some ss => ss.all fun q => okPt C q && subAb regs (C.agr q) a
       | some a, none =>
         (C.ret p && subAb regs C.out a) ||
@@ -351,7 +354,8 @@ theorem relSim (hok : RowsOk C codeL codeR regs) (hregs : ∀ r, r ∈ regs)
     (hreg : ∀ l r, Inv C G Z l r → C.cov (pcOf L l) = false → C.entry (pcOf L l) = true →
       inX C.domL live l → ∃ DL DR : L.State → Prop, DL l ∧ (∀ u, DL u → inX C.domL live u) ∧
         (∀ u, DR u → inX C.domR live u) ∧
-        ∀ l', Run (step L codeL P) DL l l' → ∃ r', Run (step L codeR P) DR r r' ∧ Inv C G Z l' r') :
+        ∀ l', Run (step L codeL P) DL l l' → ∃ r', Run (step L codeR P) DR r r' ∧ Inv C G Z l' r')
+    (har : ∀ x vs f a, C.ar x ≤ (L.I.opSem x vs f a).1.length := by intros; exact Nat.zero_le _) :
     RelSim (step L codeL P) (step L codeR P) (inX C.domL live) (inX C.domR live)
       (Inv C G Z) (Inv C G Z) where
   dom := by
@@ -388,7 +392,7 @@ theorem relSim (hok : RowsOk C codeL codeR regs) (hregs : ∀ r, r ∈ regs)
               rw [hpp, hci] at hci'
               cases hci'
               have miss := hmiss l i ops g (hpp ▸ hp) (hpp ▸ hci) hl
-              obtain ⟨ev, res⟩ := Lowered.exec_congr L hl hpost ag miss
+              obtain ⟨ev, res⟩ := Lowered.exec_congr L C.ar har hl hpost ag miss
               rcases res with ⟨hn, _⟩ | ⟨s', t', hs', ht', ag'⟩
               · rw [he] at hn; cases hn
               rw [he] at hs'
@@ -428,7 +432,7 @@ theorem relSim (hok : RowsOk C codeL codeR regs) (hregs : ∀ r, r ∈ regs)
               rw [hpp, hci] at hci'
               cases hci'
               have miss := hmiss l i ops g (hpp ▸ hp) (hpp ▸ hci) hl
-              obtain ⟨ev, res⟩ := Lowered.exec_congr L hl hpost ag miss
+              obtain ⟨ev, res⟩ := Lowered.exec_congr L C.ar har hl hpost ag miss
               rcases res with ⟨hn, _⟩ | ⟨s', t', hs', ht', ag'⟩
               · rw [he] at hn; cases hn
               rw [he] at hs'
@@ -495,9 +499,10 @@ theorem match_run (hok : RowsOk C codeL codeR regs) (hregs : ∀ r, r ∈ regs)
       inX C.domL live l → ∃ DL DR : L.State → Prop, DL l ∧ (∀ u, DL u → inX C.domL live u) ∧
         (∀ u, DR u → inX C.domR live u) ∧
         ∀ l', Run (step L codeL P) DL l l' → ∃ r', Run (step L codeR P) DR r r' ∧ Inv C G Z l' r')
-    {l r f : L.State} (inv : Inv C G Z l r) (run : Run (step L codeL P) (inX C.domL live) l f) :
+    {l r f : L.State} (inv : Inv C G Z l r) (run : Run (step L codeL P) (inX C.domL live) l f)
+    (har : ∀ x vs f a, C.ar x ≤ (L.I.opSem x vs f a).1.length := by intros; exact Nat.zero_le _) :
     ∃ g, Run (step L codeR P) (inX C.domR live) r g ∧ Inv C G Z f g :=
-  (relSim C hok hregs hmiss hG hret hjt hreg).match_finished_run inv run
+  (relSim C hok hregs hmiss hG hret hjt hreg har).match_finished_run inv run
 
 omit [DecidableEq L.Instr] in
 /-- **Regions through `RegionRefines`.** The region-entry hypothesis `hreg` of `relSim` from a

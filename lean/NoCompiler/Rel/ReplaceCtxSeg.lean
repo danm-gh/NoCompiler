@@ -110,6 +110,7 @@ structure SegTable (L : IsaLowering w) (ρ : Type) where
   ret : BitVec w → Bool := fun _ => false
   out : Ab L.R := (fun _ => false, fun _ => false)
   jt : BitVec w → List (BitVec w) := fun _ => []
+  ar : L.X → Nat := fun _ => 0
 
 namespace SegTable
 variable {ρ : Type} (T : SegTable L ρ)
@@ -132,6 +133,7 @@ def cert : Ctx.Cert L where
   ret := T.ret
   out := T.out
   jt := T.jt
+  ar := T.ar
 
 variable [DecidableEq L.Instr]
 
