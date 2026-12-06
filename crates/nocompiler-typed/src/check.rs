@@ -1075,7 +1075,7 @@ impl<'a> FnCheck<'a> {
             |ck, ix, edges| {
                 ck.line = ck.f.instrs[ix].line;
                 if edges.is_empty() {
-                    return Ok(Vec::new());
+                    return Ok(None);
                 }
                 let st = if let Some((inv, line)) = ck.f.invs.get(&ix).cloned() {
                     ck.build_point(ix, &inv, line, edges)?
@@ -1087,23 +1087,24 @@ impl<'a> FnCheck<'a> {
                     ck.states.push((ix, ck.f.instrs[ix].line, state));
                     ck.snapshots.push((ix, st.clone()));
                 }
+                Ok(Some(st))
+            },
+            |ck, ix, st| {
                 Ok(ck
                     .step(ix, st)?
                     .into_iter()
                     .map(|(to, st)| (to, (ix, st)))
                     .collect())
             },
+            |ck, ix| CheckError::new(
+                Rule::Cfg,
+                ck.f.instrs[ix].line,
+                "control falls off the end of the function",
+            ).into(),
+            |ck, ix, to| ck.back.contains(&(ix, to)),
             |ck, ix, to, edge| {
                 ck.line = ck.f.instrs[ix].line;
-                if to >= n {
-                    return ck.err(Rule::Cfg, "control falls off the end of the function");
-                }
-                if ck.back.contains(&(ix, to)) {
-                    ck.back_edge(ix, to, edge.1)?;
-                    Ok(None)
-                } else {
-                    Ok(Some(edge))
-                }
+                ck.back_edge(ix, to, edge.1)
             },
         )
     }
@@ -1424,14 +1425,32 @@ impl<'a> FnCheck<'a> {
             } else {
                 self.f.instrs[*src].line
             };
-            let theta = self.instantiate_head(&head, e, *src)?;
-            if self.ck.record {
-                self.thetas.push((*src, ix, theta.clone()));
-            }
-            self.subtype(e, &head, &theta, rule, None)?;
+            self.check_annotation_edge(&head, e, *src, ix, rule, None)?;
         }
         self.heads.insert(ix, head);
         Ok(st)
+    }
+
+    fn check_annotation_edge(
+        &mut self,
+        head: &Head,
+        state: &State,
+        source: usize,
+        target: usize,
+        rule: Rule,
+        back_head: Option<usize>,
+    ) -> F<BTreeMap<Var, Lin>> {
+        head.check_edge(
+            self,
+            state,
+            |ck, h, e| ck.instantiate_head(h, e, source),
+            |ck, h, e, theta| {
+                if ck.ck.record {
+                    ck.thetas.push((source, target, theta.clone()));
+                }
+                ck.subtype(e, h, theta, rule, back_head)
+            },
+        )
     }
 
     /// θ for the head's bound variables on an edge with state `e`.
@@ -1698,11 +1717,7 @@ impl<'a> FnCheck<'a> {
             );
         };
         let r = (|| -> F<()> {
-            let th = self.instantiate_head(&h, &e, src)?;
-            if self.ck.record {
-                self.thetas.push((src, t, th.clone()));
-            }
-            self.subtype(&e, &h, &th, Rule::LoopInv, Some(t))?;
+            let th = self.check_annotation_edge(&h, &e, src, t, Rule::LoopInv, Some(t))?;
             if let Some(m) = &h.measure {
                 use crate::transfer::{DecreaseFailure, DecreaseProof, check_decrease};
                 match check_decrease(m, &th, DecreaseProof::Conjunction, |goal| {
@@ -2761,11 +2776,9 @@ impl<'a> FnCheck<'a> {
             }
         }
         let x = Lin::var(self.fresh("x"));
-        let (lo, hi) = match (w, op.signed()) {
-            (8, _) => (0, TWO64),
-            (_, false) => (0, 1i128 << (8 * w)),
-            (_, true) => (-(1i128 << (8 * w - 1)), 1i128 << (8 * w - 1)),
-        };
+        use crate::transfer::{LoadExtension, load_limits};
+        let extension = if op.signed() { LoadExtension::Signed } else { LoadExtension::Zero };
+        let (lo, hi) = load_limits(w, extension);
         for fact in Formula::bounds(&x, lo, hi).unwrap() {
             self.add_fact(st, fact);
         }
@@ -2961,12 +2974,7 @@ impl<'a> FnCheck<'a> {
         } else {
             Rule::CallArg
         };
-        if sg.partial && !me.partial {
-            return self.err(
-                Rule::CallPartial,
-                format!("{what}: a function that is not 'partial' cannot call a 'partial' one"),
-            );
-        }
+        crate::program::check_partial_call(me, sg, self.line, &what)?;
         let mut st = st.clone();
         // 1. instantiation
         let mut th: BTreeMap<Var, Lin> = BTreeMap::new();
@@ -3068,26 +3076,20 @@ impl<'a> FnCheck<'a> {
             }
         }
         // 2. arguments and constraints
-        crate::program::with_register_bindings(
-            &sg.ins,
-            &th,
-            || ovf_().into(),
-            |r, want| {
-                let have = self.reg(&st, r);
-                if self.prove_eq64(&st, &have, &want, "argument") {
-                    return Ok(());
-                }
-                self.err(
-                    crule,
-                    format!(
-                        "{what}: {r} is {} but the signature needs {}{}",
-                        self.show(&have),
-                        self.show(&want),
-                        self.fail_detail(&st)
-                    ),
-                )
-            },
-        )?;
+        match crate::program::check_arguments(
+            sg, &th, |r| Some(&st.regs[r.0 as usize]),
+            |have, want| self.prove_eq64(&st, have, want, "argument"),
+        ) {
+            Ok(()) => {}
+            Err(BindingMismatch::Overflow) => return Err(ovf_().into()),
+            Err(BindingMismatch::Value { key, actual, expected }) => {
+                let have = actual.expect("RV64 register bindings are dense");
+                return self.err(crule, format!(
+                    "{what}: {key} is {} but the signature needs {}{}",
+                    self.show(have), self.show(&expected), self.fail_detail(&st),
+                ));
+            }
+        }
         if let Err(query) =
             crate::point::check_facts(&sg.pre, &th, |g| self.prove(&st, g, "callee precondition"))
         {
@@ -3623,14 +3625,16 @@ impl<'a> FnCheck<'a> {
         if !self.prove_eq64(st, &self.reg(st, SP), &s0, "sp preserved") {
             return self.err(Rule::RetPreserved, "sp is not the entry sp");
         }
-        for (r, v) in self.entry_preserved.clone() {
-            let have = self.reg(st, r);
-            if !self.prove_eq64(st, &have, &Lin::var(v), "callee-saved preserved") {
-                return self.err(
-                    Rule::RetPreserved,
-                    format!("{r} is {}, not its entry value", self.show(&have)),
-                );
-            }
+        if let Some((r, value)) = crate::program::changed_preserved(
+            self.entry_preserved.clone(),
+            |r| Some(&st.regs[r.0 as usize]),
+            |have, want| self.prove_eq64(st, have, want, "callee-saved preserved"),
+        ) {
+            let have = value.expect("RV64 register bindings are dense");
+            return self.err(
+                Rule::RetPreserved,
+                format!("{r} is {}, not its entry value", self.show(have)),
+            );
         }
         // existential results
         let mut th: BTreeMap<Var, Lin> = me.params.iter().map(|v| (*v, Lin::var(*v))).collect();

@@ -6,6 +6,7 @@ use crate::lin::Lin;
 use crate::sig::{CapKind, Sig, SigCap};
 use crate::syntax::Mode;
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 pub(crate) fn lean_lin(e: &Lin) -> String {
     let terms: Vec<String> = e
@@ -151,4 +152,21 @@ pub(crate) fn lean_held(
     let origin = origin.map_or_else(|| "none".into(), |i| format!("some {i}"));
     let cap = lean_cap(guard, kind);
     format!("{{ id := {id}, cap := {cap}, origin := {origin} }}")
+}
+
+/// Emit named point types and their ordered table entries. The renderer can
+/// emit dependencies before each type, such as shared suffixes of its facts.
+pub(crate) fn point_table<T>(
+    out: &mut String,
+    id: &str,
+    lean_type: &str,
+    points: impl IntoIterator<Item = (usize, T)>,
+    mut render: impl FnMut(&mut String, T) -> String,
+) -> Vec<String> {
+    points.into_iter().map(|(point, state)| {
+        let term = render(out, state);
+        let name = format!("ty_{id}_{point}");
+        let _ = writeln!(out, "def {name} : {lean_type} := {term}\n");
+        format!("({point}, {name})")
+    }).collect()
 }

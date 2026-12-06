@@ -123,3 +123,44 @@ pub(crate) fn call_outputs(
     }
     input
 }
+
+/// Return the first preserved register whose entry value cannot be established.
+pub(crate) fn changed_preserved<'a, R: Copy>(
+    entry: impl IntoIterator<Item = (R, Var)>,
+    mut read: impl FnMut(R) -> Option<&'a Lin>,
+    mut equal: impl FnMut(&Lin, &Lin) -> bool,
+) -> Option<(R, Option<&'a Lin>)> {
+    for (reg, variable) in entry {
+        let value = read(reg);
+        if !value.is_some_and(|actual| equal(actual, &Lin::var(variable))) {
+            return Some((reg, value));
+        }
+    }
+    None
+}
+
+pub(crate) fn check_arguments<'a>(
+    callee: &'a Sig,
+    substitution: &BTreeMap<Var, Lin>,
+    read: impl Fn(Reg) -> Option<&'a Lin>,
+    mut equal: impl FnMut(&Lin, &Lin) -> bool,
+) -> Result<(), crate::point::BindingMismatch<'a, Reg>> {
+    let bindings = callee.ins.iter().map(|(reg, value)| (*reg, read(*reg), value));
+    crate::point::check_values(bindings, substitution, |_, actual, expected| equal(actual, expected))
+}
+
+pub(crate) fn check_partial_call(
+    caller: &Sig,
+    callee: &Sig,
+    line: usize,
+    description: &str,
+) -> Result<(), CheckError> {
+    if callee.partial && !caller.partial {
+        return Err(CheckError::new(
+            Rule::CallPartial,
+            line,
+            format!("{description}: a function that is not 'partial' cannot call a 'partial' one"),
+        ));
+    }
+    Ok(())
+}

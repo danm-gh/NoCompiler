@@ -459,21 +459,12 @@ impl Ck<'_> {
     }
 
     /// Write `e` to `rd`; xzr drops it; sp is not written by these rules.
-    fn write(&self, s: &Ty, rd: XReg, e: Lin, line: usize) -> F<Ty> {
-        match rd {
-            XReg::Zr => Ok(s.clone()),
-            XReg::X(n) => {
-                let mut t = s.clone();
-                t.regs.insert(n, e);
-                Ok(t)
-            }
-            XReg::Sp => {
-                let _ = line;
-                let mut t = s.clone();
-                t.regs.insert(31, e);
-                Ok(t)
-            }
+    fn write(&self, s: &Ty, rd: XReg, e: Lin, _line: usize) -> F<Ty> {
+        let mut t = s.clone();
+        if let Some(reg) = rd.num() {
+            t.regs.insert(reg, e);
         }
+        Ok(t)
     }
 
     fn write_any(&self, s: &Ty, rd: XReg, x: Var, line: usize) -> F<Ty> {
@@ -891,11 +882,9 @@ impl Ck<'_> {
                     return Ok(Some(vec![(next, self.write32(&s1, *rt, x, &v, line)?)]));
                 }
                 let x = self.fresh_at(s);
-                let bound = if *signed {
-                    TWO64
-                } else {
-                    1i128 << (8 * *bytes as u32)
-                };
+                use crate::transfer::{LoadExtension, load_limits};
+                let extension = if *signed { LoadExtension::Word } else { LoadExtension::Zero };
+                let (_, bound) = load_limits(*bytes as i128, extension);
                 vec![(next, self.write_below(&s1, *rt, x, bound, line)?)]
             }
             Ins::Ret { rn } => {
@@ -1762,13 +1751,7 @@ impl Ck<'_> {
         if let Err(m) = ok {
             return self.err(Rule::CallSig, line, format!("{what}: {m}"));
         }
-        if g.partial && !self.sig.partial {
-            return self.err(
-                Rule::CallPartial,
-                line,
-                format!("{what}: a function that is not 'partial' cannot call a 'partial' one"),
-            );
-        }
+        crate::program::check_partial_call(self.sig, &g, line, &what)?;
         if !self.fieldless() {
             return self.err(
                 Rule::CallCap,
@@ -1818,22 +1801,19 @@ impl Ck<'_> {
             );
         };
         // the arguments and the entry constraint
-        crate::program::with_register_bindings(&g.ins, &th, ovf, |r, want| {
-            let actual = s.regs.get(&r.0);
-            if actual.is_some_and(|v| self.ent_eqmod(s, v, &want)) {
-                return Ok(());
-            }
-            let have = actual.map(|v| self.show(v)).unwrap_or("unknown".into());
-            self.err(
-                Rule::CallArg,
-                line,
-                format!(
+        match crate::program::check_arguments(
+            &g, &th, |r| s.regs.get(&r.0), |have, want| self.ent_eqmod(s, have, want),
+        ) {
+            Ok(()) => {}
+            Err(BindingMismatch::Overflow) => return Err(ovf()),
+            Err(BindingMismatch::Value { key, actual, expected }) => {
+                let have = actual.map(|v| self.show(v)).unwrap_or("unknown".into());
+                return self.err(Rule::CallArg, line, format!(
                     "{what}: {} is {have} but the signature needs {}",
-                    Target::Aarch64.reg_name(r),
-                    self.show(&want)
-                ),
-            )
-        })?;
+                    Target::Aarch64.reg_name(key), self.show(&expected),
+                ));
+            }
+        }
         if let Err(query) =
             crate::point::check_facts(std::slice::from_ref(&pre), &th, |g| self.ent(s, g))
         {
@@ -3334,7 +3314,6 @@ fn check_body(
         n,
         init,
         |ck, k, mut incoming| {
-            let line = f.instrs[k].line;
             // an incoming type that is contradictory comes from a path never taken: the join does
             // not follow it (the Lean `edgeOk` accepts an edge whose type entails false), so a dead
             // path does not weaken the type here. All of them contradictory: kept as they are.
@@ -3383,24 +3362,11 @@ fn check_body(
                     }
                 }
             }
-            let ty = if let Some(Annotated {
-                state: t,
-                bound: vs,
-                line: aline,
-                ..
-            }) = ann.get(&k).cloned()
-            {
+            let ty = if let Some(annotation) = ann.get(&k) {
                 for s in &incoming {
-                    let th = ck.instantiate(s, &t, &vs);
-                    if let Err(m) = ck.sub(s, &th, &t) {
-                        return ck.err(
-                            Rule::LoopInv,
-                            aline,
-                            format!("the invariant does not hold on entry: {m}"),
-                        );
-                    }
+                    check_invariant_edge(ck, annotation, s, "on entry")?;
                 }
-                Some(t)
+                Some(annotation.state.clone())
             } else if incoming.is_empty() {
                 None
             } else if incoming.len() == 1 {
@@ -3413,29 +3379,26 @@ fn check_body(
                 t => t,
             };
             res.types[k] = ty.clone();
-            let Some(s) = ty else { return Ok(Vec::new()) };
+            Ok(ty)
+        },
+        |ck, k, s| {
             match ck.step(k, &s)? {
                 None => {
-                    ret_check(ck, &s, &reg_var, line)?;
+                    ret_check(ck, &s, &reg_var, f.instrs[k].line)?;
                     Ok(Vec::new())
                 }
                 Some(outs) => Ok(outs),
             }
         },
-        |ck, k, j, t| {
-            if j >= n {
-                return ck.err(
-                    Rule::Cfg,
-                    f.instrs[k].line,
-                    "control falls off the end of the function",
-                );
-            }
-            if pos[j] <= pos[k] {
-                back.push((k, j, t));
-                Ok(None)
-            } else {
-                Ok(Some(t))
-            }
+        |_, k| CheckError::new(
+            Rule::Cfg,
+            f.instrs[k].line,
+            "control falls off the end of the function",
+        ),
+        |_, k, j| pos[j] <= pos[k],
+        |_, k, j, t| {
+            back.push((k, j, t));
+            Ok(())
         },
     )?;
     // backward edges: the invariant again, and the measure (not along a dead path)
@@ -3444,27 +3407,14 @@ fn check_body(
         if ck.ent(&s, &Formula::False) {
             continue;
         }
-        let Annotated {
-            state: t,
-            measure: meas,
-            bound: vs,
-            line: aline,
-            ..
-        } = ann.get(&j).cloned().unwrap();
-        let th = ck.instantiate(&s, &t, &vs);
-        if let Err(m) = ck.sub(&s, &th, &t) {
-            return ck.err(
-                Rule::LoopInv,
-                aline,
-                format!("the invariant does not hold after an iteration: {m}"),
-            );
-        }
+        let annotation = &ann[&j];
+        let th = check_invariant_edge(&mut ck, annotation, &s, "after an iteration")?;
         if ck.sig.partial {
             continue;
         }
-        let Some(m) = meas else { continue };
+        let Some(m) = &annotation.measure else { continue };
         use crate::transfer::{DecreaseFailure, DecreaseProof, check_decrease};
-        let msg = match check_decrease(&m, &th, DecreaseProof::SeparateGoals, |goal| {
+        let msg = match check_decrease(m, &th, DecreaseProof::SeparateGoals, |goal| {
             ck.ent(&s, goal)
         }) {
             Ok(()) => continue,
@@ -3472,11 +3422,11 @@ fn check_body(
                 unreachable!("separate decrease queries use fallback goals")
             }
             Err(DecreaseFailure::Nonnegative) => {
-                format!("the measure {} may be negative", ck.show(&m))
+                format!("the measure {} may be negative", ck.show(m))
             }
             Err(DecreaseFailure::Strict(next)) => format!(
                 "the measure {} does not decrease (next: {})",
-                ck.show(&m),
+                ck.show(m),
                 ck.show(&next)
             ),
         };
@@ -3492,6 +3442,29 @@ fn check_body(
     Ok(())
 }
 
+fn check_invariant_edge(
+    ck: &mut Ck,
+    annotation: &Annotated,
+    state: &Ty,
+    phase: &str,
+) -> F<BTreeMap<Var, Lin>> {
+    annotation.check_edge(
+        ck,
+        state,
+        |ck, target, state| Ok(ck.instantiate(state, &target.state, &target.bound)),
+        |ck, target, state, theta| {
+            if let Err(message) = ck.sub(state, theta, &target.state) {
+                return ck.err(
+                    Rule::LoopInv,
+                    target.line,
+                    format!("the invariant does not hold {phase}: {message}"),
+                );
+            }
+            Ok(())
+        },
+    )
+}
+
 /// The return: the kept registers hold their entry values, the `out` registers and the exit
 /// constraint hold (the Lean `retOk`).
 fn ret_check(ck: &mut Ck, s: &Ty, reg_var: &[(u8, Var)], line: usize) -> F<()> {
@@ -3501,21 +3474,16 @@ fn ret_check(ck: &mut Ck, s: &Ty, reg_var: &[(u8, Var)], line: usize) -> F<()> {
 
 /// The kept registers hold their entry values (the Lean `retKept`).
 fn ret_kept(ck: &mut Ck, s: &Ty, reg_var: &[(u8, Var)], line: usize) -> F<()> {
-    for (r, x) in reg_var {
-        let ok = match s.regs.get(r) {
-            Some(e) => ck.ent_eqmod(s, e, &Lin::var(*x)),
-            None => false,
-        };
-        if !ok {
-            return ck.err(
-                Rule::RetPreserved,
-                line,
-                format!(
-                    "{} is not its entry value",
-                    Target::Aarch64.reg_name(Reg(*r))
-                ),
-            );
-        }
+    if let Some((r, _)) = crate::program::changed_preserved(
+        reg_var.iter().copied(),
+        |r| s.regs.get(&r),
+        |have, want| ck.ent_eqmod(s, have, want),
+    ) {
+        return ck.err(
+            Rule::RetPreserved,
+            line,
+            format!("{} is not its entry value", Target::Aarch64.reg_name(Reg(r))),
+        );
     }
     if let Some(v) = s.extra.vdirty.iter().next() {
         return ck.err(

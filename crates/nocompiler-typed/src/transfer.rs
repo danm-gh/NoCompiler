@@ -451,3 +451,21 @@ pub(crate) fn register_mask(registers: impl IntoIterator<Item = u8>) -> u32 {
         .into_iter()
         .fold(0, |mask, reg| mask | (1u32 << reg))
 }
+
+pub(crate) enum LoadExtension {
+    Signed,
+    Zero,
+    Word,
+}
+
+/// Range of an unknown loaded value in the checker's integer representation.
+pub(crate) fn load_limits(bytes: i128, extension: LoadExtension) -> (i128, i128) {
+    match extension {
+        LoadExtension::Signed if bytes < 8 => {
+            let half = 1i128 << (8 * bytes - 1);
+            (-half, half)
+        }
+        LoadExtension::Zero => (0, 1i128 << (8 * bytes)),
+        _ => (0, TWO64),
+    }
+}

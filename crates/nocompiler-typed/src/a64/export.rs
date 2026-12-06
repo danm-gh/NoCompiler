@@ -54,12 +54,11 @@ fn lean_ty(t: &Ty, facts: &str) -> String {
 }
 
 /// Share equal suffixes of program-point facts as ordinary Lean definitions.
-fn lean_types(f: &FnResult, id: &str, out: &mut String) -> Vec<usize> {
+fn lean_types(f: &FnResult, id: &str, out: &mut String) -> Vec<String> {
     const BLOCK: usize = 32;
     let mut blocks = BTreeMap::new();
-    let mut points = Vec::new();
-    for (point, ty) in f.types.iter().enumerate() {
-        let Some(ty) = ty else { continue };
+    let points = f.types.iter().enumerate().filter_map(|(i, ty)| ty.as_ref().map(|ty| (i, ty)));
+    crate::certificate::point_table(out, id, "Ty", points, |out, ty| {
         let facts: Vec<_> = ty.facts.iter().map(lean_formula).collect();
         let mut tail = None;
         for block in facts.rchunks(BLOCK) {
@@ -82,10 +81,8 @@ fn lean_types(f: &FnResult, id: &str, out: &mut String) -> Vec<usize> {
             tail = Some(index);
         }
         let facts = tail.map_or("[]".into(), |n| format!("facts_{id}_{n}"));
-        let _ = writeln!(out, "def ty_{id}_{point} : Ty := {}\n", lean_ty(ty, &facts));
-        points.push(point);
-    }
-    points
+        lean_ty(ty, &facts)
+    })
 }
 
 fn ident(name: &str) -> String {
@@ -167,7 +164,7 @@ fn lean_fn(f: &FnResult, entry: u64, image: Option<&BTreeMap<String, u64>>) -> S
     let _ = writeln!(s, "def sig_{id} : Sig := {}\n", lean_sig(sig));
     let refs = lean_types(f, &id, &mut s)
         .into_iter()
-        .map(|point| format!("    ({point}, ty_{id}_{point})"))
+        .map(|entry| format!("    {entry}"))
         .collect::<Vec<_>>();
     // only the record's definition gets larger elaboration limits: its literal (one type per
     // point, each with its facts) grows with the function, and at 96 loads (195 points) it hit

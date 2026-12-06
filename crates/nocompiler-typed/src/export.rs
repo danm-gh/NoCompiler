@@ -978,14 +978,8 @@ pub fn to_lean_text(
             }
         }
         let mut defs = String::new();
-        for (w, t) in &types {
-            let _ = writeln!(defs, "def ty_{n}_{w} : STy := {t}\n");
-        }
+        let refs = crate::certificate::point_table(&mut defs, &n, "STy", types, |_, term| term);
         o.insert_str(fn_start, &defs);
-        let refs: Vec<String> = types
-            .iter()
-            .map(|(w, _)| format!("({w}, ty_{n}_{w})"))
-            .collect();
         let _ = writeln!(o, "  types := [{}]", refs.join(", "));
         // the renumbering is a bijection of [0, vm.len()), which may exceed ex.fresh
         let _ = writeln!(o, "  fresh := {}\n", ex.fresh.max(vm.len() as u32));

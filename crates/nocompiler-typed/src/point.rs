@@ -79,6 +79,21 @@ pub(crate) struct Annotation<State, Extension> {
     pub(crate) extra: Extension,
 }
 
+impl<State, Extension> Annotation<State, Extension> {
+    /// Instantiate the invariant from the incoming state, then validate that edge.
+    pub(crate) fn check_edge<C, E>(
+        &self,
+        context: &mut C,
+        incoming: &State,
+        instantiate: impl FnOnce(&mut C, &Self, &State) -> Result<BTreeMap<Var, Lin>, E>,
+        validate: impl FnOnce(&mut C, &Self, &State, &BTreeMap<Var, Lin>) -> Result<(), E>,
+    ) -> Result<BTreeMap<Var, Lin>, E> {
+        let substitution = instantiate(context, self, incoming)?;
+        validate(context, self, incoming, &substitution)?;
+        Ok(substitution)
+    }
+}
+
 /// Keep the first edge's fact order, intersecting by fact or by stable fact identity.
 pub(crate) fn intersect_facts<'a, T: Clone + 'a, K: PartialEq + ?Sized>(
     first: &[T],
