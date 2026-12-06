@@ -198,11 +198,14 @@ theorem PointFrame.directCall {caller : PointFrame} {T : TokEnv} {c : Code} {D :
     (resolve : ∀ g, caller.fn.callees.lookup (caller.fn.pcOf k + off) = some g →
       ∃ f : Fn, f.entry = caller.fn.pcOf k + off ∧
       f.sig = g ∧ f.check c = true) :
-    ∃ callee : PointFrame, callee.atPoint T t ∧ ∃ Dg : Dom, ∀ u,
-      ¬ InD Dg u →
-      (Sig.spec callee.fn.sig T).Done (callee.parameters, callee.loans) t u →
-      Frame ((Sig.spec callee.fn.sig T).perm (callee.parameters, callee.loans) t)
-        t.mem u.mem → u.status = .Running → caller.atPoint T u := by
+    ∃ (callee : PointFrame) (Dg : Dom), callee.entryState = t ∧ callee.atPoint T t ∧
+      callee.fn.check c = true ∧ Entry Dg callee.fn.entry t ∧
+      Sig.Pre callee.fn.sig T callee.parameters callee.loans t ∧
+      Mapped ((Sig.spec callee.fn.sig T).perm (callee.parameters, callee.loans) t) t.mem ∧
+      (∀ u, ¬ InD Dg u →
+        (Sig.spec callee.fn.sig T).Done (callee.parameters, callee.loans) t u →
+        Frame ((Sig.spec callee.fn.sig T).perm (callee.parameters, callee.loans) t)
+          t.mem u.mem → u.status = .Running → caller.atPoint T u) := by
   have ctx := ruleCtx_of_entry structureOk pre mapped holds
   obtain ⟨g, _, Dg, a, lookup, _, edge, _, run⟩ := call_parts ctx holds pc
     (caps_sep structureOk pre (params_eq_of_holds structureOk holds)) entry.sp calls decode checked
@@ -211,7 +214,8 @@ theorem PointFrame.directCall {caller : PointFrame} {T : TokEnv} {c : Code} {D :
   obtain ⟨f, target, sig, hf⟩ := resolve g lookup
   rw [← target, ← sig] at run
   obtain ⟨atCallee, _, finish⟩ := run.pointFrame hf
-  refine ⟨⟨f, _, a.1, a.2⟩, atCallee, Dg, ?_⟩
+  obtain ⟨_, _, calleeEntry, calleePre, calleeMapped, _, _⟩ := run
+  refine ⟨⟨f, _, a.1, a.2⟩, Dg, rfl, atCallee, hf, calleeEntry, calleePre, calleeMapped, ?_⟩
   intro u hu done frame running
   rcases finish u hu done frame with ⟨hpc, ι', hhold, _⟩ | ⟨exited, _⟩
   · exact caller.resumeAt structureOk pre edge hpc ⟨ι', hhold⟩
