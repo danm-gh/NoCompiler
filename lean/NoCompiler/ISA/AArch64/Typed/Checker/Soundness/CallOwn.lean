@@ -635,7 +635,7 @@ theorem tokCallAt_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : 
     ∃ g S' Dg a, f.callees.lookup t = some g ∧ resolved t g Dg ∧ (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
       CalleeRun c P D Dg t E.T g a s1 (fun s2 =>
         (s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) ∨
-          (Exited s2 ∧ MemOk f E s2.mem)) := by
+          (f.Ended s2 ∧ MemOk f E s2.mem)) := by
   unfold Fn.tokCallAt at hok
   cases hgl : f.callees.lookup t with
   | none => rw [hgl] at hok; cases hok
@@ -697,7 +697,7 @@ theorem tokCallAt_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : 
     rw [hfr.1 x (fun hw => hx (C.hP0 x (hle.write x hw))), hm1]
   rcases hdone with ⟨hrun2, hpc2, hpres, hpost⟩ | hex
   rotate_left
-  · exact .inr ⟨hex, hmem⟩
+  · exact .inr ⟨⟨structOk_exits C.struct (lookup_mem hgl) hex.1, hex.2⟩, hmem⟩
   refine .inl ?_
   obtain ⟨ι', F', hag, hout, hph, hval, hsepx, hfresh, hunits⟩ := hpost
   -- a byte of our stack frame or of an untouched own capability: the callee did not write it
@@ -776,7 +776,7 @@ theorem callAtS_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty
     ∃ g S' Dg a, f.callees.lookup t = some g ∧ resolved t g Dg ∧ (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
       CalleeRun c P D Dg t E.T g a s1 (fun s2 =>
         (s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) ∨
-          (Exited s2 ∧ MemOk f E s2.mem)) := by
+          (f.Ended s2 ∧ MemOk f E s2.mem)) := by
   unfold Fn.callAtS at hok
   cases hgl : f.callees.lookup t with
   | none => rw [hgl] at hok; cases hok
@@ -802,7 +802,7 @@ theorem callAtS_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty
   obtain ⟨Dg, hmeets, hDg, hapart, linked⟩ := hcall _ (lookup_mem hgl)
   obtain ⟨-, -, -, -, -, -, -, he4, -⟩ := structOk_spec C.struct
   have hret : reg s1 Reg.x30 = f.pcOf (k + 1) := by rw [hx1, hpc, pcOf_succ]
-  obtain ⟨hentry, hPre, hmap, hle, hpost⟩ := callee_setup C h hsep hsp0 hgok hf hθ hcs hin hpre
+  obtain ⟨hentry, hPre, hmap, hle, hpost⟩ := callee_setup C h hsep hsp0 hgok (structOk_exits C.struct (lookup_mem hgl)) hf hθ hcs hin hpre
     hls hlsok hm1 hv1 hst1 hpc1 hr1 (by rw [hret]; exact hapart _ hk1)
     (by rw [hret]; exact pcOf_aligned he4 _)
   refine ⟨g, _, Dg, _, rfl, linked, hgp, hedge, hmeets, hDg, hentry, hPre, hmap, hle, fun s2 hq => ?_⟩
@@ -825,7 +825,7 @@ theorem callAt_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
     ∃ g S' Dg a, f.callees.lookup t = some g ∧ resolved t g Dg ∧ (!g.isPartial || f.sig.isPartial) = true ∧ f.edge (some k) S' (k + 1) = true ∧
       CalleeRun c P D Dg t E.T g a s1 (fun s2 =>
         (s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) ∨
-          (Exited s2 ∧ MemOk f E s2.mem)) := by
+          (f.Ended s2 ∧ MemOk f E s2.mem)) := by
   unfold Fn.callAt at hok
   rcases Bool.or_eq_true_iff.1 hok with hok | hok
   · exact callAtS_parts C h hpc hsep hsp0 hcall hok hm1 hv1 hst1 hpc1 hr1 hx1
@@ -844,7 +844,7 @@ theorem call_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
       Step c P s (exec (.bl off) s) ∧
       CalleeRun c P D Dg (f.pcOf k + off) E.T g a (exec (.bl off) s) (fun s2 =>
         (s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) ∨
-          (Exited s2 ∧ MemOk f E s2.mem)) := by
+          (f.Ended s2 ∧ MemOk f E s2.mem)) := by
   obtain ⟨hm1, hv1, hst1, hpc1, hr1, hx1⟩ := bl_fields off s
   obtain ⟨g, S', Dg, a, lookup, linked, hgp, hedge, hrun⟩ := callAt_parts C h hpc hsep hsp0 hcall hok hm1 hv1 hst1
     (by rw [hpc1, hpc]) hr1 hx1
@@ -865,7 +865,7 @@ theorem blr_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
       Step c P s (exec (.blr rn) s) ∧
       CalleeRun c P D Dg t E.T g a (exec (.blr rn) s) (fun s2 =>
         (s2.pc = f.pcOf (k + 1) ∧ ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) ∨
-          (Exited s2 ∧ MemOk f E s2.mem)) := by
+          (f.Ended s2 ∧ MemOk f E s2.mem)) := by
   unfold Fn.blrOk at hok
   cases hr : src? rn with
   | none => rw [hr] at hok; cases hok
@@ -900,7 +900,7 @@ theorem call_sound {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : Ty}
     (hi : instrAt c s.pc = some (.bl off)) (hd : InD D s) (hok : f.callOk k S off = true) :
     ∃ S', f.edge (some k) S' (k + 1) = true ∧
       Reach c P D (fun s2 => (s2.pc = f.pcOf (k + 1) ∧
-        ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) ∨ (Exited s2 ∧ MemOk f E s2.mem)) s := by
+        ∃ ι2, Holds f E S' s2 ι2 ∧ ∀ v < f.fresh, ι2 v = ι v) ∨ (f.Ended s2 ∧ MemOk f E s2.mem)) s := by
   obtain ⟨g, S', Dg, a, _, _, hgp, hedge, hstep, hrun⟩ := call_parts C h hpc hsep hsp0 hcall hi hok
   have hg : g.isPartial = false := by rw [hp] at hgp; simpa using hgp
   exact ⟨S', hedge, hrun.afterStep hpr hg hd hstep (fun _ hs' => step_det hi trivial hs')⟩

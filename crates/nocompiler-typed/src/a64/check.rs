@@ -1620,6 +1620,13 @@ impl Ck<'_> {
             );
         };
         let write = match num {
+            93 | 94 if !self.sig.exits => {
+                return self.err(
+                    Rule::Syscall,
+                    line,
+                    format!("svc: system call {num} ends the process: the signature needs 'exits'"),
+                );
+            }
             93 | 94 => return Ok(Some(vec![])),
             63 => false,
             64 => true,

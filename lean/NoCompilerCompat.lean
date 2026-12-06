@@ -1,5 +1,3 @@
-/-! Every old module name of the Lean layout (shims that import the moved modules), so a
-    default `lake build` builds them for generated proofs and tests that still use the old names. -/
 import NoCompiler.Isa
 import NoCompiler.Machine
 import NoCompiler.Env
@@ -298,3 +296,6 @@ import NoCompiler.Rel.ReplaceMixedMultiElf
 import NoCompiler.Rel.ReplaceMixedSafe
 import NoCompiler.Rel.ReplaceMixedSites
 import NoCompiler.Rel.ReplaceMixedSys
+
+/-! Every old module name of the Lean layout (shims that import the moved modules), so a
+    default `lake build` builds them for generated proofs and tests that still use the old names. -/

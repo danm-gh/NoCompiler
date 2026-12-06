@@ -821,6 +821,7 @@ pub fn parse(src: &str) -> Result<Program, ParseError> {
                 || body.starts_with("unsafe ")
                 || body.starts_with("extern ")
                 || body.starts_with("partial ")
+                || body.starts_with("exits ")
                 || body.starts_with("inv ")
                 || body.starts_with("assert ")
                 || body.starts_with("assume ")

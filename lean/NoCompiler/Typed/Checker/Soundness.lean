@@ -307,13 +307,13 @@ theorem Fn.tail_step (hst : f.StructSpec) {c : Code} {D : Dom}
     have := hI.spAl; have := hspn.2.2; have := hspn.2.1; have := hI.stackLe
     omega
   · intro s2 hdone hfr
-    rcases hdone with ⟨hlive, hpc2, hpres, hpost⟩ | ⟨hex, -⟩
+    rcases hdone with ⟨hlive, hpc2, hpres, hpost⟩ | ⟨hex, hgx⟩
     · obtain ⟨ι', F1, -, hI', hUF1⟩ := f.afterCall_inv hst hI hok hθ hstk hls htx huq rfl hι0p hUF hids hregs1 hmem1 hpres
         hlive hpost hfr
       obtain ⟨hkept, hpost'⟩ := f.retOkOn_sound (Fα := a.2) hst hI' hret hι0r hι0p rfl hUF1
       have hpc2' : s2.pc = s0.reg 1 := by rw [hpc2]; exact hra1
       refine rn.done_later _ ⟨.inl (by rw [hpc2']; exact he.ret), .inl ⟨hlive, hpc2', hkept, hpost'⟩⟩
-    · exact rn.done_later _ ⟨.inr hex, .inr ⟨hex, trivial⟩⟩
+    · exact rn.done_later _ ⟨.inr hex, .inr ⟨hex, ExitPolicy.allows_iff.mpr (hst.exits_of hgm hgx)⟩⟩
 
 /-- One point of a run, for any kind of run (`Runner`: total or partial): from a point of the
     record whose invariant holds, the instruction there, given that every accepted edge
@@ -351,7 +351,7 @@ theorem Fn.runStep (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, f.i
     · subst hr1
       simp only [beq_self_eq_true, if_true, Bool.and_eq_true] at hk1
       exact f.call_step hst rn hI hd hpc hk hi hk1.1 hk1.2 hcall rfl hι0p hUF
-        (fun s' hx => rn.done_later _ ⟨Or.inr hx, Or.inr ⟨hx, trivial⟩⟩)
+        (fun hm s' hx => rn.done_later _ ⟨Or.inr hx, Or.inr ⟨hx, ExitPolicy.allows_iff.mpr hm⟩⟩)
         (fun F1 S1 s' ι1 hpc' hI1 hUF1 hag he' => contF F1 S1 s' ι1 (k + 1) hpc' hI1 hUF1 hag he')
     rw [if_neg (by simpa using hr1)] at hk1
     simp only [Bool.and_eq_true, beq_iff_eq] at hk1
@@ -363,7 +363,7 @@ theorem Fn.runStep (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, f.i
     · subst hr1
       simp only [beq_self_eq_true, if_true] at hk1
       exact f.callReg_step hst rn hI hd hpc hk hi hk1 hcall rfl hι0p hUF
-        (fun s' hx => rn.done_later _ ⟨Or.inr hx, Or.inr ⟨hx, trivial⟩⟩)
+        (fun hm s' hx => rn.done_later _ ⟨Or.inr hx, Or.inr ⟨hx, ExitPolicy.allows_iff.mpr hm⟩⟩)
         (fun F1 S1 s' ι1 hpc' hI1 hUF1 hag he' => contF F1 S1 s' ι1 (k + 1) hpc' hI1 hUF1 hag he')
     rw [if_neg (by simpa using hr1)] at hk1
     simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hk1
@@ -414,7 +414,7 @@ theorem Fn.runStep (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, f.i
   | ecall =>
     simp only [Fn.instrAt] at hk1
     exact f.ecall_step hst rn hI hd hpc hi hk1
-      (fun s' hx => rn.done_later _ ⟨Or.inr hx, Or.inr ⟨hx, trivial⟩⟩)
+      (fun hm s' hx => rn.done_later _ ⟨Or.inr hx, Or.inr ⟨hx, ExitPolicy.allows_iff.mpr hm⟩⟩)
       (fun S1 s' ι1 hpc' hI1 hag he' => cont S1 s' ι1 (k + 1) hpc' hI1 hag he')
   | unimp => simp [Fn.instrAt] at hk1
   | addiw rd rs imm =>

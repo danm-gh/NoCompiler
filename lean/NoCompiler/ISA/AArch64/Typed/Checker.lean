@@ -1357,7 +1357,8 @@ def svcOk (K : SysContract) (k : Nat) (S : Ty) : Bool :=
     match K.calls.find? (fun c => c.num == BitVec.ofInt 64 e.const) with
     | none => false
     | some c =>
-      (c.exits && c.buf.isNone) ||
+      (!c.exits || f.sig.exits == .mayExit) &&
+      ((c.exits && c.buf.isNone) ||
       (decide (k + 1 < f.size) && c.res.vars.all (· < 2) &&
         match c.buf with
         | none => f.edge (some k) (f.svcAfter S c (.lit 0)) (k + 1)
@@ -1368,7 +1369,7 @@ def svcOk (K : SysContract) (k : Nat) (S : Ty) : Bool :=
             f.ent S (.and (.le (.lit 0) l) (.lt l (.lit (2 ^ 64)))) &&
             (!w || f.fieldless) && f.capForN S b l w &&
             f.edge (some k) (f.svcAfter S c l) (k + 1)
-          | _, _ => false)
+          | _, _ => false))
 
 
 /-- Check the lowered PC transitions of ordinary direct branches and NOP. -/
@@ -1490,7 +1491,9 @@ def structOk : Bool :=
   -- loops in the order of their heads (in τ), each apart from or inside the ones before it
   decide (f.loops.Pairwise fun K L => f.pos K.head < f.pos L.head ∧
     (f.pos K.last < f.pos L.head ∨ f.pos L.last ≤ f.pos K.last)) &&
-  decide (f.entry.toNat % 4 = 0) && decide (4 * f.size < 2 ^ 64)
+  decide (f.entry.toNat % 4 = 0) && decide (4 * f.size < 2 ^ 64) &&
+  -- a function that may not exit calls none that may
+  (f.callees.all fun p => p.2.exits == .returns || f.sig.exits == .mayExit)
 
 /-- The whole function. -/
 def check (c : Code) : Bool :=

@@ -38,6 +38,7 @@ under `--loops interval`, the address-interval rule kept for comparison. Every f
 - `call-cap`
 - `call-stack`
 - `call-partial`
+- `call-exits`
 - `syscall`
 - `ret-preserved`
 - `ret-out`

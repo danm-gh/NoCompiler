@@ -191,7 +191,7 @@ theorem PointFrame.callContinuation {caller : PointFrame} {T : TokEnv}
       (u.pc = caller.fn.pcOf (k + 1) ∧ ∃ ι, Holds caller.fn
         (caller.fn.env T caller.parameters caller.loans caller.entryState) S u ι ∧
         ∀ v < caller.fn.fresh, ι v = old v) ∨
-      (Exited u ∧ MemOk caller.fn
+      (caller.fn.Ended u ∧ MemOk caller.fn
         (caller.fn.env T caller.parameters caller.loans caller.entryState) u.mem))) :
     caller.CallContinuation T c table t := by
   rw [← targetEq, ← sig] at run
@@ -201,7 +201,7 @@ theorem PointFrame.callContinuation {caller : PointFrame} {T : TokEnv}
   intro u hu done frame running
   rcases finish u hu done frame with ⟨hpc, ι', hhold, _⟩ | ⟨exited, _⟩
   · exact caller.resumeAt structureOk pre edge hpc ⟨ι', hhold⟩
-  · cases exited <;> simp_all
+  · obtain ⟨-, code, hc⟩ := exited; simp_all
 
 /-- The concrete direct-call step enters its resolved point table and saves a
     continuation which reconstructs the caller point on an ordinary return. -/
@@ -316,7 +316,7 @@ theorem PointFrame.svcStep {caller : PointFrame} {T : TokEnv} {c : Code}
   have ctx := ruleCtx_of_entry structureOk pre mapped holds
   obtain ⟨⟨_, allowed⟩, finish⟩ := svc_sound ctx holds pc decode checked
   rcases finish t (Rel.step_restrict allowed step) with ⟨exited, _⟩ | ⟨_, ι', edge, hpc, ht, _⟩
-  · cases exited <;> simp_all
+  · obtain ⟨-, code, hc⟩ := exited; simp_all
   · exact caller.resumeAt structureOk pre edge hpc ⟨ι', ht⟩
 
 /-- The concrete return establishes the exit and memory evidence that a

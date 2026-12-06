@@ -42,6 +42,7 @@ def spec (T : TokEnv) : Spec (Val × TokFp) where
   reads a _ := σ.readRegions a.1 a.2
   writes a _ := σ.writeRegions a.1 a.2
   stack := σ.stack
+  mayExit := σ.exits.Allows
 
 end Sig
 
