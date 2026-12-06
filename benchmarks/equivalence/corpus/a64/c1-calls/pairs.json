@@ -1,0 +1,256 @@
+{
+ "isa": "a64",
+ "group": "c1-calls",
+ "pairs": [
+  {
+   "id": "a64-c1-calls-inline",
+   "class": "C1",
+   "transformation": "calls/inlining",
+   "level": "basic",
+   "left": "calls.s:inline_l",
+   "right": "calls.s:inline_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    },
+    {
+     "reg": "x1",
+     "type": "u64"
+    },
+    {
+     "reg": "x2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 32,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "a call to a leaf helper in the same image against its body"
+  },
+  {
+   "id": "a64-c1-calls-inline-bad",
+   "class": "C1",
+   "transformation": "calls/inlining",
+   "level": "basic",
+   "left": "calls.s:inline_r",
+   "right": "calls.s:inline_bad",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    },
+    {
+     "reg": "x1",
+     "type": "u64"
+    },
+    {
+     "reg": "x2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 32,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "the helper's arguments swapped",
+   "witness": {
+    "args": {
+     "x0": "0x7",
+     "x1": "0xffffffffffffffff",
+     "x2": "0x80"
+    },
+    "regs": {
+     "x0": "0x7",
+     "x1": "0xffffffffffffffff",
+     "x10": "0xfa69dd85b5c0e009",
+     "x11": "0xc586bcc85283a319",
+     "x12": "0xd4ee11c5a73e120f",
+     "x13": "0xe600a1c1fb456eee",
+     "x14": "0x70047f4aa161d70e",
+     "x15": "0x701fcdcc47a8301c",
+     "x16": "0x11b2bf57b0dcb24f",
+     "x17": "0x245d6dfdf65d4527",
+     "x18": "0x3fdec53573c4b5db",
+     "x19": "0x978e806f740bcbd0",
+     "x2": "0x80",
+     "x20": "0x282ba8f6ad368cd0",
+     "x21": "0xf2a442e273d9728d",
+     "x22": "0xd7d14ca63c5b6b03",
+     "x23": "0x69afe056fb127830",
+     "x24": "0xf36fe19fc8e09d5e",
+     "x25": "0x91f58540cb6304fe",
+     "x26": "0xed673842f2304da",
+     "x27": "0x47d3387d4d9cca19",
+     "x28": "0xf38a6816b44882e0",
+     "x29": "0xefd309afe8eee91f",
+     "x3": "0xeb495da2d35f78de",
+     "x4": "0x18a72126a961bb6a",
+     "x5": "0x8340350337cd9925",
+     "x6": "0x162515bea9036500",
+     "x7": "0x5df169ca83bd0013",
+     "x8": "0x41e8e1cae312c152",
+     "x9": "0xdcf96c3915be0ef4"
+    },
+    "buffers": []
+   }
+  },
+  {
+   "id": "a64-c1-calls-tail",
+   "class": "C1",
+   "transformation": "calls/tail-call",
+   "level": "medium",
+   "left": "calls.s:tail_l",
+   "right": "calls.s:tail_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    },
+    {
+     "reg": "x1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 16,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "call and return against a jump to the helper"
+  },
+  {
+   "id": "a64-c1-calls-outline",
+   "class": "C1",
+   "transformation": "calls/outlining",
+   "level": "basic",
+   "left": "calls.s:outline_l",
+   "right": "calls.s:inline_l",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    },
+    {
+     "reg": "x1",
+     "type": "u64"
+    },
+    {
+     "reg": "x2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 32,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "the inlined body against a call to the helper"
+  },
+  {
+   "id": "a64-c1-calls-twice",
+   "class": "C1",
+   "transformation": "calls/inlining",
+   "level": "medium",
+   "left": "calls.s:twice_l",
+   "right": "calls.s:twice_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    },
+    {
+     "reg": "x1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 32,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "two calls to the helper against the inlined arithmetic"
+  },
+  {
+   "id": "a64-c1-calls-frame",
+   "class": "C1",
+   "transformation": "calls/frame-setup",
+   "level": "basic",
+   "left": "calls.s:frame_l",
+   "right": "calls.s:frame_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    },
+    {
+     "reg": "x1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 16,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "a frame record with the frame pointer against none"
+  }
+ ]
+}

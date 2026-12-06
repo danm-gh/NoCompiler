@@ -181,6 +181,20 @@ GROUPS = {
         P("fuse_bad", "loops/fusion", "advanced", NEG, FUSE, bufs=BFUSE, left="fuse_l",
           right="fuse_bad", notes="results combined with + instead of xor"),
     ]),
+    "c1-calls": ("calls.s", [
+        P("inline", "calls/inlining", "basic", EQ, A3, stack=32,
+          notes="a call to a leaf helper in the same image against its body"),
+        P("inline_bad", "calls/inlining", "basic", NEG, A3, left="inline_r", right="inline_bad",
+          stack=32, notes="the helper's arguments swapped"),
+        P("tail", "calls/tail-call", "medium", EQ, A2, stack=16,
+          notes="call and return against a jump to the helper"),
+        P("outline", "calls/outlining", "basic", EQ, A3, right="inline_l", stack=32,
+          notes="the inlined body against a call to the helper"),
+        P("twice", "calls/inlining", "medium", EQ, A2, stack=32,
+          notes="two calls to the helper against the inlined arithmetic"),
+        P("frame", "calls/frame-setup", "basic", EQ, A2, stack=16,
+          notes="a frame record with the frame pointer against none"),
+    ]),
 }
 
 
