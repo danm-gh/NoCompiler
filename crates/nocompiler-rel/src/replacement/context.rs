@@ -17,8 +17,93 @@ use std::time::Instant;
 #[allow(unused_imports)]
 use crate::prove::*;
 
+/// What a relational theorem covers, from the narrowest to the widest (the report's `scope`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, clap::ValueEnum)]
+pub enum Scope {
+    /// Two functions, from sources or bound to the bytes of linked ELF files.
+    Function,
+    /// A replaced region in its unchanged context.
+    #[value(skip)]
+    Region,
+    /// The run of the whole linked program.
+    Program,
+    /// From launch or reset to exit, under the start-up model.
+    Deployment,
+}
+
+impl Scope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Function => "function",
+            Self::Region => "region",
+            Self::Program => "program",
+            Self::Deployment => "deployment",
+        }
+    }
+}
+
+/// The relation a theorem states (the report's `property`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum Property {
+    /// Both sides compute the same results.
+    Equivalence,
+    /// Every outcome of the candidate is an outcome of the original.
+    Refinement,
+}
+
+impl Property {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Equivalence => "equivalence",
+            Self::Refinement => "refinement",
+        }
+    }
+}
+
+/// How the theorem is reached (the report's `route`), and the scope and property it gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Route {
+    /// Several regions of one RV64 ELF (`l4multi`).
+    MultiRegion,
+    /// A built certificate module bound to two ELF files (AArch64, Thumb-2).
+    Certificate,
+    /// One RV64 region replaced in place (`l4gen`).
+    RegionReplacement,
+    /// Two functions bound to the bytes of two linked ELF files (L2).
+    ElfBinding,
+    /// As `ElfBinding`, and the files agree outside the replaced code.
+    InPlace,
+    /// Two typed RV64 functions (`RelCheck.verified_replacement`).
+    TypedReplacement,
+}
+
+impl Route {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::MultiRegion => "multi-region",
+            Self::Certificate => "certificate",
+            Self::RegionReplacement => "region-replacement",
+            Self::ElfBinding => "elf-binding",
+            Self::InPlace => "in-place",
+            Self::TypedReplacement => "typed-replacement",
+        }
+    }
+
+    /// The scope and property of the theorem this route proves.
+    pub(crate) fn gives(self) -> (Scope, Property) {
+        match self {
+            Self::MultiRegion | Self::Certificate | Self::RegionReplacement => {
+                (Scope::Deployment, Property::Refinement)
+            }
+            Self::ElfBinding | Self::InPlace | Self::TypedReplacement => {
+                (Scope::Function, Property::Equivalence)
+            }
+        }
+    }
+}
+
 /// Prove that the candidate replaces the original: the strongest theorem available for the
-/// inputs (ISA from the ELF), reported with the level it reaches and the assumptions left.
+/// inputs (ISA from the ELF), reported with the scope it covers and the assumptions left.
 #[derive(clap::Args)]
 pub struct VerifyArgs {
     /// The original: a linked ELF file with `:FUNCTION[,FUNCTION…]` or `:START:END`, or RV64
@@ -67,6 +152,13 @@ pub struct VerifyArgs {
     /// Several functions: replace existing generated modules.
     #[arg(long)]
     pub(crate) overwrite: bool,
+    /// What the theorem must cover at least (default: what the inputs give).
+    #[arg(long, value_enum)]
+    pub(crate) scope: Option<Scope>,
+    /// The relation required (default: equivalence where it is defined; deployment results are
+    /// refinement).
+    #[arg(long, value_enum)]
+    pub(crate) property: Option<Property>,
 }
 
 /// The Lean name of a generated instance: the ELF's stem (and the function), alphanumeric,
@@ -325,16 +417,22 @@ pub(crate) fn l4_failure_reason(e: &str) -> &'static str {
     }
 }
 
-/// The level a verified result reaches (`level`), and the assumptions left (`assumptions`: the
-/// generated theorem's, else the result's `hypotheses`).
-pub(crate) fn report_level(res: &mut serde_json::Map<String, Value>) {
+/// What a verified result covers: `scope`, `property` and `route` (and the former `level`), the
+/// status `proved`, and the assumptions left (`assumptions`: the generated theorem's, else the
+/// result's `hypotheses`).
+pub(crate) fn report_level(res: &mut serde_json::Map<String, Value>, route: Route) {
     let level = match res.get("status").and_then(Value::as_str) {
         Some("verified-l4") => "L4",
         Some("verified-l2") => "L2",
         Some("verified-replacement") => "region",
         _ => return,
     };
+    let (scope, property) = route.gives();
+    res.insert("status".into(), json!("proved"));
     res.insert("level".into(), json!(level));
+    res.insert("scope".into(), json!(scope.as_str()));
+    res.insert("property".into(), json!(property.as_str()));
+    res.insert("route".into(), json!(route.as_str()));
     if !res.contains_key("assumptions") {
         let hs = res.get("hypotheses").and_then(Value::as_array).cloned();
         res.insert(
@@ -405,60 +503,88 @@ impl VerifyArgs {
             .as_deref()
             .or(self.a64_l4.as_deref())
             .or(self.thumb_l4_certificate.as_deref());
-        let deployed = if !self.region_proof.is_empty()
-            && multi_functions(&self.left, true).is_none()
+        let invalid = |error: String| {
+            let res = serde_json::Map::from_iter([
+                ("status".into(), json!("invalid-input")),
+                ("error".into(), json!(error)),
+            ]);
+            (res, 3u8)
+        };
+        let multi = multi_functions(&self.left, !self.region_proof.is_empty());
+        let route = if !self.region_proof.is_empty() && multi.is_none() {
+            return finish(invalid(
+                "--region-proof applies to RV64 ORIG.elf CANDIDATE --function FUNC[,FUNC]".into(),
+            ));
+        } else if multi.is_some() {
+            Route::MultiRegion
+        } else if self.thumb_l4
+            || machine == Some(EM_ARM)
+            || (certificate.is_some() && machine == Some(EM_AARCH64))
         {
-            Some((
-                serde_json::Map::from_iter([
-                    ("status".into(), json!("invalid-input")),
-                    (
-                        "error".into(),
-                        json!("--region-proof applies to RV64 ORIG.elf:FUNC[,FUNC] CANDIDATE"),
-                    ),
-                ]),
-                3,
-            ))
-        } else if let Some((elf, fs)) = multi_functions(&self.left, !self.region_proof.is_empty()) {
-            Some(self.run_multi(elf, &fs))
-        } else if self.thumb_l4 || machine == Some(EM_ARM) {
-            Some(crate::deploy::verify_thumb_l4(
-                left_elf.unwrap_or(&self.left),
-                right_elf.unwrap_or(&self.right),
-                certificate,
-                self.keep.as_deref(),
-            ))
-        } else if let (Some(module), Some(EM_AARCH64)) = (certificate, machine) {
-            Some(crate::deploy::verify_a64_l4(
-                left_elf.unwrap_or(&self.left),
-                right_elf.unwrap_or(&self.right),
-                module,
-                self.keep.as_deref(),
-            ))
+            Route::Certificate
         } else if machine == Some(EM_RISCV) && right_elf.is_none() && !self.in_place {
-            Some(self.run_l4())
+            Route::RegionReplacement
         } else if crate::deploy::is_elf_pair(&self.left, &self.right) {
-            Some(crate::deploy::verify(
+            if self.in_place {
+                Route::InPlace
+            } else {
+                Route::ElfBinding
+            }
+        } else if self.in_place {
+            return finish(invalid("--in-place applies to two linked ELF files".into()));
+        } else {
+            Route::TypedReplacement
+        };
+        // What the inputs can give, against what was asked for, before any proof is run.
+        let (scope, property) = route.gives();
+        if let Some(want) = self.scope.filter(|w| *w > scope) {
+            return finish(invalid(format!(
+                "--scope {}: these inputs give a {}-scope theorem ({}); a program or deployment \
+                 theorem needs ORIG.elf CANDIDATE --function FUNC, or two ELF files with \
+                 --certificate",
+                want.as_str(),
+                scope.as_str(),
+                route.as_str()
+            )));
+        }
+        if self.property == Some(Property::Equivalence) && property == Property::Refinement {
+            return finish(invalid(format!(
+                "--property equivalence: the {} route proves refinement ({}-scope)",
+                route.as_str(),
+                scope.as_str()
+            )));
+        }
+        let deployed = match route {
+            Route::MultiRegion => {
+                let (elf, fs) = multi.expect("route");
+                Some(self.run_multi(elf, &fs))
+            }
+            Route::Certificate if self.thumb_l4 || machine == Some(EM_ARM) => {
+                Some(crate::deploy::verify_thumb_l4(
+                    left_elf.unwrap_or(&self.left),
+                    right_elf.unwrap_or(&self.right),
+                    certificate,
+                    self.keep.as_deref(),
+                ))
+            }
+            Route::Certificate => Some(crate::deploy::verify_a64_l4(
+                left_elf.unwrap_or(&self.left),
+                right_elf.unwrap_or(&self.right),
+                certificate.expect("route"),
+                self.keep.as_deref(),
+            )),
+            Route::RegionReplacement => Some(self.run_l4()),
+            Route::ElfBinding | Route::InPlace => Some(crate::deploy::verify(
                 &self.left,
                 &self.right,
                 self.keep.as_deref(),
                 self.in_place,
-            ))
-        } else {
-            None
+            )),
+            Route::TypedReplacement => None,
         };
         if let Some((mut res, code)) = deployed {
-            report_level(&mut res);
-            res.insert("schema_version".into(), json!(1));
-            eprintln!("{}", res["status"].as_str().unwrap_or_default());
-            println!("{}", Value::Object(res));
-            return std::process::ExitCode::from(code);
-        }
-        if self.in_place {
-            let res = json!({"status": "invalid-input", "schema_version": 1,
-                "error": "--in-place applies to two linked ELF files"});
-            eprintln!("invalid-input");
-            println!("{res}");
-            return std::process::ExitCode::from(3);
+            report_level(&mut res, route);
+            return finish((res, code));
         }
         let o = Opts {
             left: self.left.clone(),
@@ -493,7 +619,7 @@ impl VerifyArgs {
         let success = code == 0 && res.get("theorem").is_some();
         let code = if success {
             res.insert("status".into(), json!("verified-replacement"));
-            report_level(&mut res);
+            report_level(&mut res, route);
             0
         } else {
             res.entry("status").or_insert_with(|| {
@@ -511,9 +637,14 @@ impl VerifyArgs {
                 _ => 1,
             }
         };
-        res.insert("schema_version".into(), json!(1));
-        eprintln!("{}", res["status"].as_str().unwrap_or_default());
-        println!("{}", Value::Object(res));
-        std::process::ExitCode::from(code)
+        finish((res, code))
     }
+}
+
+/// Print a replacement report (JSON on stdout, the status on stderr) and exit with its code.
+fn finish((mut res, code): (serde_json::Map<String, Value>, u8)) -> std::process::ExitCode {
+    res.insert("schema_version".into(), json!(1));
+    eprintln!("{}", res["status"].as_str().unwrap_or_default());
+    println!("{}", Value::Object(res));
+    std::process::ExitCode::from(code)
 }

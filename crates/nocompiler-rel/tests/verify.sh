@@ -65,11 +65,11 @@ run() {
 }
 
 o="$tmp/original.s"
-run same 0 verified-replacement "$o" "$o"
+run same 0 proved "$o" "$o"
 jq -e '.observations == {"registers":[10,11],"stack_bytes":0}' <<< "$verdict" >/dev/null
-run shorter 0 verified-replacement "$o" "$tmp/shorter.s"
-run weaker 0 verified-replacement "$o" "$tmp/weaker.s"
-run sum-endptr 0 verified-replacement examples/rel/sum.s examples/rel/sum_endptr.s
+run shorter 0 proved "$o" "$tmp/shorter.s"
+run weaker 0 proved "$o" "$tmp/weaker.s"
+run sum-endptr 0 proved examples/rel/sum.s examples/rel/sum_endptr.s
 run stronger 1 not-established "$o" "$tmp/stronger.s"
 jq -e '.pre_weaker == false' <<< "$verdict" >/dev/null
 run changed-a0 1 not-established "$o" "$tmp/changed-a0.s"

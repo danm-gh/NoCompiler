@@ -119,7 +119,8 @@ fn good_hand_proof_is_verified() {
     let (_, thm) = hand_module(name, |t| t);
     let (v, code) = verify(name, &thm);
     assert_eq!(code, 0, "{v}");
-    assert_eq!(v["status"], "verified-l4", "{v}");
+    assert_eq!(v["status"], "proved", "{v}");
+    assert_eq!(v["scope"], "deployment", "{v}");
     assert_eq!(v["verified"], true, "{v}");
     assert_eq!(v["trust"], "kernel", "{v}");
     let axioms: Vec<&str> = v["axioms"]
@@ -240,7 +241,8 @@ fn proof_about_another_instance_is_rejected() {
     let _c2 = cleanup("NegAuditOther2");
     let (_, thm) = hand_module(name, |t| t);
     let (v, code) = verify(name, &thm);
-    assert_eq!(v["status"], "verified-l4", "{v}");
+    assert_eq!(v["status"], "proved", "{v}");
+    assert_eq!(v["scope"], "deployment", "{v}");
     assert_eq!(code, 0);
     let (v, code) = verify("NegAuditOther2", &thm);
     assert_rejected(&v, code, "build-failed");

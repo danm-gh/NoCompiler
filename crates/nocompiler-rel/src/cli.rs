@@ -850,6 +850,12 @@ impl ProveArgs {
         }
         report.insert("schema_version".into(), json!(1));
         report.insert("status".into(), json!(status));
+        // What the statement is about (docs/reference/cli.md, "Equivalence scopes").
+        report.insert("scope".into(), json!(prove::Scope::Function.as_str()));
+        report.insert(
+            "property".into(),
+            json!(prove::Property::Equivalence.as_str()),
+        );
         println!("{}", Value::Object(report));
         ExitCode::from(code)
     }
