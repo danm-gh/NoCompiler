@@ -309,8 +309,8 @@ structure Holds (f : Fn) (E : Env32) (S : Ty) (s : State) (ι : Val) : Prop wher
   live : s.halted = false
   it : s.itState = S.it
   prot : ∀ x ∈ f.protectedVars, ι x = entryVal f E.ιp E.s0 x
-  regs : ∀ p ∈ S.regs, HasInt32 ι (s.reg p.1) p.2
-  facts : ∀ p ∈ S.facts, p.holds ι
+  regs : Generic.Typed.RegsHold S.regs s.reg ι
+  facts : Generic.Typed.FactsHold S.facts ι
   flags : ∀ fl, S.flags = some fl → FlagsHold fl s ι
   slots4 : ∀ p ∈ S.slots4,
     -(Int.ofNat f.sig.stack) ≤ p.1 ∧ p.1 + 4 ≤ 0 ∧ p.1 % 4 = 0 ∧
@@ -602,7 +602,7 @@ theorem sub_sound {f : Fn} {E : Env32} {S S' : Ty} {θ : Subst} {s : State} {ι 
       have he1 := h.regs (r, e) (lookup_mem hlook)
       have heq := ent_sound hr ι hH
       have he2 := hasInt32_of_eqMod32 he1 heq
-      unfold HasInt32 at he2 ⊢
+      simp only [HasInt32, Shared.HasIntW] at he2 ⊢
       simpa [IExpr.eval_subst] using he2
   · intro p hp
     have hf := ent_sound (hfacts p hp) ι hH
@@ -657,7 +657,7 @@ theorem entryTy_holds {f : Fn} {T : TokEnv32} {ιp : Val} {F : TokFp32} {s0 : St
       cases heq
       have hreg := hpre.1 (r', e') hmi
       have hvars := sf.sigF.inRegsVars (r', e') hmi
-      unfold HasInt32 at hreg ⊢
+      simp only [HasInt32, Shared.HasIntW] at hreg ⊢
       rwa [IExpr.eval_congr_vars e' (fun x hx => hιp x (hvars x hx))]
   · intro p hp
     unfold Fn.entryTy at hp
