@@ -19,7 +19,7 @@ example (prof : Profile) (σ : NoCompiler.Rel.Side) (pc : Word) (width : Nat)
       .next (setIT { σ with pc := some ((pc.truncate 32 + BitVec.ofNat 32 width).zeroExtend 64) }
         (if ((itOf σ).toNat &&& 0xF) != 0 then State.itAdvance (itOf σ) else itOf σ)) := by
   have hword :
-      Generic.Rel.word (flowReg σ) (σ.pc.map NoCompiler.Rel.Tm.lit)
+      Generic.Rel.word (flowReg σ none) (σ.pc.map NoCompiler.Rel.Tm.lit)
         (.bin .add .pc (.lit (BitVec.ofNat 32 width))) =
       some (.lit (pc + (BitVec.ofNat 32 width).zeroExtend 64)) := by
     rw [hp]
@@ -32,7 +32,7 @@ example (prof : Profile) (σ : NoCompiler.Rel.Side) (pc : Word) (width : Nat)
   cases prof <;>
     simp only [nopViaLowering, Generic.Rel.sym, Lower.isa, Lower.lowerFor, Instr.feature,
       Profile.allowsFeature, ↓reduceIte, Lower.lower, Lower.fallthrough,
-      Generic.Rel.Symbolic.run, symbolicFlow, flowStep, flowWord, hword, hlow, itOf,
+      Generic.Rel.Symbolic.run, symbolicFlow, scratchStep, flowStep, flowWord, hword, hlow, itOf,
       Generic.Rel.Result.finish] <;> rfl
 
 
@@ -136,6 +136,18 @@ example : selectedPc 0 (compareResult false) = some 0x100a := by decide +kernel
 example : selectedPc 3 (compareResult false) = some 0x1002 := by decide +kernel
 example : selectedPc 0 (compareResult true) = some 0x1002 := by decide +kernel
 example : selectedPc 3 (compareResult true) = some 0x100a := by decide +kernel
+
+
+private def conditionInputs : NoCompiler.Rel.Side :=
+  { symbolic 0x1000 with
+    regs := fun r => if r = slotZ then .br .beq (.var 0) (.lit 0) else .var r }
+
+private def branchOnZ : NoCompiler.Rel.Res :=
+  outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1002 0
+    (.bCond 0 6 2) conditionInputs
+
+example : selectedPc 0 branchOnZ = some 0x100a := by decide +kernel
+example : selectedPc 3 branchOnZ = some 0x1002 := by decide +kernel
 
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
