@@ -724,6 +724,19 @@ impl L4Args {
         );
         let sha = sha256_hex(&elf.bytes);
         let (t0, tsz, base) = (ts.off, ts.filesz, ts.vaddr);
+        // H-pre and H-rdz: checked (`freePre`, `noFpR`) when the signatures allow, else input
+        // contracts.
+        let (sig_l, sig_r) = sig_lines(&stage1)?;
+        let (free, nofp) = (free_pre(&sig_l), no_fp(&sig_r));
+        let contract = |b: bool, s: &str| if b { String::new() } else { s.to_owned() };
+        let pre_param = contract(
+            free,
+            "\n    (hpre : PreHyp E imgL fullDom (initM elfL inL chL fp) fnL T)",
+        );
+        let rd_param = contract(
+            nofp,
+            "\n    (hrd : RdHyp E imgL fullDom (initM elfL inL chL fp) fnL fnR T Z)",
+        );
         let g = Gen {
             p: p.clone(),
             vars: vec![
@@ -752,6 +765,54 @@ impl L4Args {
                 ("NW", (len / 4).to_string()),
                 ("NH", (len / 2).to_string()),
                 ("SITES", sites_l),
+                ("SIGPRE", sig_pre_thms(&cert)?),
+                (
+                    "FREE",
+                    if free {
+                        "theorem free_ok : freePre fnL.sig = true := by decide +kernel\n".into()
+                    } else {
+                        String::new()
+                    },
+                ),
+                (
+                    "PREARG",
+                    if free {
+                        "(preHyp_of_free free_ok)"
+                    } else {
+                        "hpre"
+                    }
+                    .into(),
+                ),
+                ("PREUSE", contract(free, " hpre")),
+                ("PREPARAM", pre_param),
+                (
+                    "NOFP",
+                    if nofp {
+                        "theorem noFp_ok : noFpR fnR = true := by decide +kernel\n".into()
+                    } else {
+                        String::new()
+                    },
+                ),
+                (
+                    "RDARG",
+                    if nofp {
+                        "(rdHyp_of_noFp _ _ _ _ noFp_ok)"
+                    } else {
+                        "hrd"
+                    }
+                    .into(),
+                ),
+                ("RDUSE", contract(nofp, " hrd")),
+                ("RDPARAM", rd_param),
+                (
+                    "CONTRACTS",
+                    match (free, nofp) {
+                        (true, true) => String::new(),
+                        (false, true) => " H-pre (`PreHyp`),".into(),
+                        (true, false) => " H-rdz (`RdHyp`),".into(),
+                        (false, false) => " H-pre (`PreHyp`), H-rdz (`RdHyp`),".into(),
+                    },
+                ),
             ],
         };
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -945,27 +1006,6 @@ impl Gen {
         let exports = stage1[a..b + "end NoCompiler.Typed.Export.right".len()]
             .replace("NoCompiler.Typed.Export.left", &format!("{p}.Left"))
             .replace("NoCompiler.Typed.Export.right", &format!("{p}.Right"));
-        // The agreement table: one kernel-checked refutation per entry (as `prove --kernel`).
-        let (main, ents) = crate::prove::split_table(cert.trim())?;
-        let mut refs = String::new();
-        let mut tabs = String::new();
-        for (k, e) in ents.iter().enumerate() {
-            let _ = writeln!(
-                refs,
-                "def ref_{k} : List (Tm × Bool) × List Typed.Cert := {e}"
-            );
-            let _ = writeln!(
-                tabs,
-                "theorem tab_{k} : (refuteQuery ref_{k}.1).check ref_{k}.2 = true := by decide +kernel"
-            );
-        }
-        let tab = if ents.is_empty() {
-            "trivial".to_owned()
-        } else {
-            let mut v: Vec<String> = (0..ents.len()).map(|k| format!("tab_{k}")).collect();
-            v.push("trivial".into());
-            format!("⟨{}⟩", v.join(", "))
-        };
         let line = |pre: &str| {
             stage1
                 .lines()
@@ -979,11 +1019,150 @@ impl Gen {
 both sides linked at the region's address (`orig.s`: the region of `{orig}`, disassembled).\nThe typed exports `Left` (the original's words)\n\
 and `Right` (the candidate), and the region certificate `R.cert`, which observes every register.\n-/\n\
 {exports}\n\nnamespace {p}.R\nopen NoCompiler NoCompiler.Rel\n{code_l}\n{code_r}\nopen {p}.Left in\ndef fnL : Typed.Fn := fn_{fname}\nopen {p}.Right in\ndef fnR : Typed.Fn := fn_{fname}\n\
-{refs}def cert : Cert := {main}\n{tabs}theorem tab_ok : TableOk cert.table := {tab}\nend {p}.R\n",
+{tabs}\nend {p}.R\n",
             code_l = line("def codeL : Code")?,
             code_r = line("def codeR : Code")?,
+            tabs = table_thms(cert.trim())?,
         ))
     }
+}
+
+/// `RegionOk`: one kernel `decide` per entry fact of the certificate (`pre_ok_k`; one `decide`
+/// over all of them can exceed the memory cap), combined into `sig_pre`.
+fn sig_pre_thms(cert: &str) -> Result<String, String> {
+    let (_, pres) = split_list(cert, "pre := [", "pre")?;
+    let mut t = String::new();
+    let mut names = Vec::new();
+    for k in 0..pres.len() {
+        t += &format!(
+            "theorem pre_ok_{k} : (sigEntails fnL.sig pre_{k} || sigEntails fnR.sig pre_{k}) = true := by\n  decide +kernel\n\n"
+        );
+        names.push(format!("pre_ok_{k}"));
+    }
+    let list: Vec<String> = (0..pres.len()).map(|k| format!("pre_{k}")).collect();
+    t += &format!(
+        "theorem sig_pre : sigPreOk2 fnL.sig fnR.sig cert.pre = true := by\n  unfold sigPreOk2\n  rw [show cert.pre = [{}] from rfl]\n  simp only [List.all_cons, List.all_nil{}{}]\n",
+        list.join(", "),
+        names.iter().map(|n| format!(", {n}")).collect::<String>(),
+        ", Bool.and_true"
+    );
+    Ok(t)
+}
+
+/// The list after `key` (`key` ends with `[`) in `cert`: its items (split at top-level commas),
+/// and `cert` with the items replaced by `{name}_k`.
+fn split_list(cert: &str, key: &str, name: &str) -> Result<(String, Vec<String>), String> {
+    let i = cert
+        .find(key)
+        .ok_or(format!("no `{key}` in the certificate"))?
+        + key.len();
+    let (mut depth, mut items, mut cur) = (1i32, Vec::new(), String::new());
+    let mut end = None;
+    for (j, ch) in cert[i..].char_indices() {
+        match ch {
+            '(' | '[' | '⟨' | '{' => depth += 1,
+            ')' | ']' | '⟩' | '}' => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 {
+            end = Some(i + j);
+            break;
+        }
+        if depth == 1 && ch == ',' {
+            items.push(cur.trim().to_owned());
+            cur.clear();
+        } else {
+            cur.push(ch);
+        }
+    }
+    let end = end.ok_or(format!("unbalanced `{key}` list"))?;
+    if !cur.trim().is_empty() {
+        items.push(cur.trim().to_owned());
+    }
+    let names: Vec<String> = (0..items.len()).map(|k| format!("{name}_{k}")).collect();
+    Ok((
+        format!("{}{}{}", &cert[..i], names.join(", "), &cert[end..]),
+        items,
+    ))
+}
+
+/// The left and the right signature lines of `Stage1.lean` (the line after each `def sig_… : Sig
+/// :=`, left export first).
+fn sig_lines(stage1: &str) -> Result<(String, String), String> {
+    let ls: Vec<&str> = stage1.lines().collect();
+    let v: Vec<String> = ls
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.starts_with("def sig_") && l.trim_end().ends_with(": Sig :="))
+        .filter_map(|(i, _)| ls.get(i + 1).map(|l| l.trim().to_owned()))
+        .collect();
+    match v.as_slice() {
+        [l, r, ..] => Ok((l.clone(), r.clone())),
+        _ => Err("Stage1.lean: no left and right signature".into()),
+    }
+}
+
+/// Rust mirror of `noFpR` on a signature line: no borrows, no takes, no stack.
+fn no_fp(sig: &str) -> bool {
+    sig.contains("borrow := [], take := []") && sig.trim_end().ends_with("stack := 0 }")
+}
+
+/// Rust mirror of `freePre` on a signature line: `noFpR`, precondition `tt`, the input registers
+/// distinct plain variables.
+fn free_pre(sig: &str) -> bool {
+    let Some(a) = sig.find("inRegs := [") else {
+        return false;
+    };
+    let Some(b) = sig.find("], borrow := ") else {
+        return false;
+    };
+    let regs = &sig[a + "inRegs := [".len()..b];
+    let mut vars = BTreeSet::new();
+    for e in regs.split('⟨').skip(1) {
+        let Some(e) = e.split('⟩').next() else {
+            return false;
+        };
+        let Some(k) = e
+            .strip_prefix("0, [(1, ")
+            .and_then(|k| k.strip_suffix(")]"))
+        else {
+            return false;
+        };
+        if !vars.insert(k.to_owned()) {
+            return false;
+        }
+    }
+    no_fp(sig) && sig.contains("take := [], pre := .tt,")
+}
+
+/// The certificate with its agreement table's entries split out (`ref_k`), each entry checked by
+/// its own kernel `decide` (`tab_k`), and `tab_ok : TableOk cert.table`.
+fn table_thms(cert: &str) -> Result<String, String> {
+    let (main, ents) = crate::prove::split_table(cert)?;
+    let (main, pres) = split_list(&main, "pre := [", "pre")?;
+    let mut t = String::new();
+    for (k, e) in pres.iter().enumerate() {
+        t += &format!("def pre_{k} : Tm := {e}\n");
+    }
+    for (k, e) in ents.iter().enumerate() {
+        t += &format!("def ref_{k} : List (Tm × Bool) × List Typed.Cert := {e}\n");
+    }
+    t += &format!("def cert : Cert := {main}\n");
+    let mut v = Vec::new();
+    for k in 0..ents.len() {
+        t += &format!(
+            "theorem tab_{k} : (refuteQuery ref_{k}.1).check ref_{k}.2 = true := by decide +kernel\n"
+        );
+        v.push(format!("tab_{k}"));
+    }
+    v.push("trivial".into());
+    let tab = if ents.is_empty() {
+        "trivial".to_string()
+    } else {
+        format!("⟨{}⟩", v.join(", "))
+    };
+    t += &format!("theorem tab_ok : TableOk cert.table := {tab}");
+    Ok(t)
 }
 
 /// The ELF symbol `name` (`.symtab`, a function): its address and size.
