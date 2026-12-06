@@ -288,6 +288,8 @@ pub struct SSig {
     pub name: String,
     pub kind: FnKind,
     pub partial: bool,
+    /// `exits`: a run may end the process instead of returning.
+    pub exits: bool,
     pub params: Vec<String>,
     pub ins: Vec<SRegTy>,
     pub borrow: Vec<SCap>,
@@ -335,6 +337,7 @@ const KEYWORDS: &[&str] = &[
     "stack",
     "frame",
     "partial",
+    "exits",
     "decreases",
     "owns",
     "fn",
@@ -734,6 +737,7 @@ impl<'a> P<'a> {
     fn sig(&mut self) -> R<SSig> {
         let mut kind = FnKind::Safe;
         let mut partial = false;
+        let mut exits = false;
         loop {
             if self.eat_kw("unsafe") {
                 kind = FnKind::Unsafe;
@@ -741,6 +745,8 @@ impl<'a> P<'a> {
                 kind = FnKind::Extern;
             } else if self.eat_kw("partial") {
                 partial = true;
+            } else if self.eat_kw("exits") {
+                exits = true;
             } else {
                 break;
             }
@@ -758,6 +764,7 @@ impl<'a> P<'a> {
             name,
             kind,
             partial,
+            exits,
             params,
             ins: vec![],
             borrow: vec![],
@@ -799,6 +806,8 @@ impl<'a> P<'a> {
                 s.stack = Some(self.num()?);
             } else if self.eat_kw("partial") {
                 s.partial = true;
+            } else if self.eat_kw("exits") {
+                s.exits = true;
             } else if self.eat_kw("frame") {
                 let mut fr = SFrame {
                     size: self.num()?,

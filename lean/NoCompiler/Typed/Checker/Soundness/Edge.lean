@@ -34,6 +34,7 @@ structure Fn.StructSpec (f : Fn) : Prop where
   outRegs : ∀ p ∈ f.sig.outRegs, ∀ x ∈ p.2.vars, x ∈ f.sig.params ∨ x ∈ f.sig.outVars
   post : ∀ x ∈ f.sig.post.vars, x ∈ f.sig.params ∨ x ∈ f.sig.outVars
   outProt : ∀ x ∈ f.sig.outVars, x ∉ f.protectedVars
+  exits : ∀ p ∈ f.callees, p.2.exits = .returns ∨ f.sig.exits = .mayExit
 
 theorem Fn.structOk_spec (h : f.structOk = true) : f.StructSpec := by
   unfold Fn.structOk at h
@@ -41,10 +42,10 @@ theorem Fn.structOk_spec (h : f.structOk = true) : f.StructSpec := by
     Bool.or_eq_true, List.contains_iff_mem, Bool.not_eq_true', Option.isSome_iff_exists] at h
   simp only [and_assoc] at h
   obtain ⟨htake, hgive, hcal, hstack, hbb, hkept, hnd, hei, hpf, htau, hloops, hsorted, hal, hsz, hnest, hin, hpre,
-    hbv, hout, hpost, hop, -⟩ := h
+    hbv, hout, hpost, hop, -, -, hexits⟩ := h
   refine ⟨?_, ?_, hcal, hstack, ?_, fun r hr => by simpa [Option.isSome_iff_exists] using hkept r hr,
     hnd, hei, hpf, ?_, fun L hL => ⟨(hloops L hL).1, (hloops L hL).2.1⟩, fun L hL => (hloops L hL).2.2.2,
-    hsorted, hal, hsz, ?_, hin, hpre, ?_, hout, hpost, fun x hx => by simpa using hop x hx⟩
+    hsorted, hal, hsz, ?_, hin, hpre, ?_, hout, hpost, fun x hx => by simpa using hop x hx, hexits⟩
   · intro c hc y hy
     simpa using htake c hc y hy
   · intro c hc
@@ -68,6 +69,11 @@ theorem Fn.structOk_spec (h : f.structOk = true) : f.StructSpec := by
     rw [hx] at hk
     simp only [Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem, Bool.or_eq_true] at hk
     exact ⟨hk.1, hk.2⟩
+
+/-- A callee that may exit makes the caller one that may. -/
+theorem Fn.StructSpec.exits_of (hst : f.StructSpec) {p : Word × Sig} (hp : p ∈ f.callees)
+    (h : p.2.exits.Allows) : f.sig.exits = .mayExit :=
+  (hst.exits p hp).resolve_left fun hr => by rw [hr] at h; exact h
 
 /-- Points of the function have positions inside it. -/
 theorem Fn.pos_lt (hst : f.StructSpec) {k : Nat} (hk : k < f.size) : f.pos k < f.size := by
