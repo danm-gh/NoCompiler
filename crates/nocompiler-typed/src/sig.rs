@@ -112,6 +112,9 @@ pub struct Sig {
 }
 
 impl Sig {
+    pub(crate) fn entry_caps(&self) -> impl Iterator<Item = &SigCap> {
+        self.borrow.iter().chain(&self.take)
+    }
     /// The exit condition is `false`: no return meets it, so the callee never returns.
     /// This is the exported `post`'s being `.ff`, the Lean rule's test.
     pub fn no_return(&self) -> bool {
@@ -160,6 +163,21 @@ pub fn formula(f: &SFormula, scope: &Scope) -> Result<Formula, String> {
             formula(b, scope)?,
         ]),
     })
+}
+
+pub(crate) fn bind_point_variables(
+    variables: &[String],
+    scope: &mut Scope,
+    names: &mut Names,
+) -> Vec<Var> {
+    variables
+        .iter()
+        .map(|name| {
+            let variable = names.fresh(name);
+            scope.insert(name.clone(), variable);
+            variable
+        })
+        .collect()
 }
 
 /// Resolve a point annotation in its program scope.

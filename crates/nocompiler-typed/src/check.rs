@@ -13,13 +13,13 @@ use crate::point::{
     BindingMismatch, Point, check_bindings, intersect_facts, intersect_slots, solve_affine_bindings,
 };
 use crate::presburger::{self, Verdict};
-use crate::sig::{self, CapKind, Scope, Sig, SigCap};
+use crate::sig::{self, CapKind, Scope, Sig};
 use crate::syntax::{FnKind, Mode, SInv, SLin};
 use crate::transfer::{Access, AddSub, Operand, branch};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-pub use crate::diagnostic::{CheckError, Rule};
+pub use crate::diagnostic::{CheckError, Query, Rule};
 
 /// A held capability: its identity, guard and kind (fields inside).
 #[derive(Clone, Debug, PartialEq)]
@@ -35,17 +35,6 @@ pub type State = Point<Vec<Lin>, (u32, Formula), BTreeMap<i128, Lin>, Cap, Rv64P
 #[derive(Clone, Debug, Default)]
 pub struct Rv64Point {
     pub depth: i128,
-}
-
-/// One solver query, for the ledger.
-#[derive(Clone, Debug)]
-pub struct Query {
-    pub line: usize,
-    pub why: String,
-    pub hyps: Vec<String>,
-    pub goal: String,
-    pub verdict: Verdict,
-    pub micros: u128,
 }
 
 /// What the exporter needs about a checked function (docs/typed/checkers.md).
@@ -436,12 +425,11 @@ struct FnCheck<'a> {
 }
 
 fn ovf(line: usize) -> CheckError {
-    CheckError {
-        callee: None,
-        rule: Rule::Syntax,
+    CheckError::new(
+        Rule::Syntax,
         line,
-        msg: "arithmetic overflow in an index expression".into(),
-    }
+        "arithmetic overflow in an index expression",
+    )
 }
 
 fn caller_saved(r: Reg) -> bool {
@@ -609,12 +597,7 @@ impl<'a> FnCheck<'a> {
     }
 
     fn err<T>(&self, rule: Rule, msg: impl Into<String>) -> F<T> {
-        Err(Fail::Err(CheckError {
-            callee: None,
-            rule,
-            line: self.line,
-            msg: msg.into(),
-        }))
+        Err(CheckError::new(rule, self.line, msg).into())
     }
 
     fn fresh(&mut self, base: &str) -> Var {
@@ -679,17 +662,6 @@ impl<'a> FnCheck<'a> {
 
     /// Ψ ⊢ goal.
     fn prove(&mut self, st: &State, goal: &Formula, why: &str) -> bool {
-        // atoms over constants are decided here, so they never reach the solver's budget
-        let goal = &goal.fold();
-        match goal {
-            Formula::True => return true,
-            Formula::Eq(e) | Formula::Dvd(_, e) if *e == Lin::default() => return true,
-            _ => {}
-        }
-        let hyps = self.hyps(st);
-        let hyps = presburger::relevant_hyps(hyps, goal);
-        self.nqueries += 1;
-        let t0 = std::time::Instant::now();
         // reachability pruning only sharpens: a small budget suffices
         let budget = if why == "edge reachable?" {
             presburger::Budget {
@@ -699,32 +671,22 @@ impl<'a> FnCheck<'a> {
         } else {
             presburger::Budget::default()
         };
-        let v = presburger::prove_with(&hyps, goal, budget);
-        let micros = t0.elapsed().as_micros();
-        if self.ck.record || v != Verdict::Proved {
-            let q = Query {
-                line: self.line,
-                why: why.to_string(),
-                hyps: if self.ck.record {
-                    hyps.iter().map(|h| self.showf(h)).collect()
-                } else {
-                    vec![]
-                },
-                goal: self.showf(goal),
-                verdict: v,
-                micros,
-            };
-            if self.ck.record {
-                self.queries.push(q);
-            } else {
-                // keep the last failures only, for messages
-                self.queries.push(q);
-                if self.queries.len() > 8 {
-                    self.queries.remove(0);
-                }
-            }
+        let (proved, trace) =
+            presburger::query(presburger::QueryPolicy::Projected(budget), goal, || {
+                self.hyps(st)
+            });
+        if let Some(trace) = trace {
+            self.nqueries += 1;
+            Query::record(
+                &mut self.queries,
+                trace,
+                &self.ck.names,
+                self.ck.record,
+                self.line,
+                why,
+            );
         }
-        v == Verdict::Proved
+        proved
     }
 
     /// `a ≡ b (mod 2^64)`.
@@ -1099,14 +1061,12 @@ impl<'a> FnCheck<'a> {
         for fact in crate::program::stack_entry_facts(&s0, me.stack) {
             self.add_fact(&mut st, fact);
         }
-        for b in &me.borrow {
-            let c = self.new_cap(b.guard.clone(), b.kind.clone());
-            self.borrow_ids.push(c.id);
-            st.caps.push(c);
-        }
-        for t in &me.take {
-            let c = self.new_cap(t.guard.clone(), t.kind.clone());
-            st.caps.push(c);
+        for (i, clause) in me.entry_caps().enumerate() {
+            let cap = self.new_cap(clause.guard.clone(), clause.kind.clone());
+            if i < me.borrow.len() {
+                self.borrow_ids.push(cap.id);
+            }
+            st.caps.push(cap);
         }
         // every data symbol's address is its linked address (S6): in range and aligned
         for (name, v) in self.ck.sym_vars.clone() {
@@ -1372,14 +1332,13 @@ impl<'a> FnCheck<'a> {
             );
         }
         let mut scope = self.scope_at(ix);
-        let mut inv_vars = Vec::new();
-        let mut bound = Vec::new();
-        for n in &inv.vars {
-            let v = self.fresh(n);
-            scope.insert(n.clone(), v);
-            inv_vars.push((n.clone(), v));
-            bound.push(v);
-        }
+        let mut bound = sig::bind_point_variables(&inv.vars, &mut scope, &mut self.ck.names);
+        let inv_vars = inv
+            .vars
+            .iter()
+            .cloned()
+            .zip(bound.iter().copied())
+            .collect();
         let written: BTreeSet<Reg> = if inv.is_loop {
             self.loops
                 .iter()
@@ -1905,57 +1864,11 @@ impl<'a> FnCheck<'a> {
         Ok(r)
     }
 
-    /// A bound on `v` from the facts' conjuncts `c + k·v ≥ 0` (as the Lean checker's
-    /// `Fn.varBound`): the tightest `v ≥ ⌈−c/k⌉` (`lower`, `k > 0`) or `v ≤ ⌊c/(−k)⌋`.
-    fn var_bound(st: &State, lower: bool, v: Var) -> Option<i128> {
-        fn conj<'f>(f: &'f Formula, out: &mut Vec<&'f Formula>) {
-            match f {
-                Formula::And(fs) => fs.iter().for_each(|g| conj(g, out)),
-                g => out.push(g),
-            }
-        }
-        let mut cs = Vec::new();
-        st.facts.iter().for_each(|(_, f)| conj(f, &mut cs));
-        let mut best: Option<i128> = None;
-        for f in cs {
-            let Formula::Ge(l) = f else { continue };
-            let mut ts = l.terms.iter();
-            let (Some((&w, &k)), None) = (ts.next(), ts.next()) else {
-                continue;
-            };
-            if w != v {
-                continue;
-            }
-            let b = if lower && k > 0 {
-                -l.konst.div_euclid(k)
-            } else if !lower && k < 0 {
-                l.konst.div_euclid(-k)
-            } else {
-                continue;
-            };
-            best = Some(match best {
-                Some(a) if lower => a.max(b),
-                Some(a) => a.min(b),
-                None => b,
-            });
-        }
-        best
-    }
-
-    /// A lower (`lower`) or upper bound on `e` from its variables' bounds, checked (the bound
-    /// read off the facts is a hint, as the Lean checker's `Fn.exprBound`).
+    /// Bounds read off the facts are hints and must still be established by a query.
     fn int_bound(&mut self, st: &State, e: &Lin, upper: bool) -> Option<i128> {
-        let mut b = e.konst;
-        for (&v, &k) in &e.terms {
-            let vb = Self::var_bound(st, (k >= 0) != upper, v)?;
-            b = b.checked_add(k.checked_mul(vb)?)?;
-        }
-        let f = if upper {
-            Formula::le(e, &Lin::konst(b))
-        } else {
-            Formula::le(&Lin::konst(b), e)
-        }?;
-        self.prove(st, &f, "operand bound").then_some(b)
+        let (bound, goal) =
+            presburger::affine_bound(st.facts.iter().map(|(_, fact)| fact), e, upper)?;
+        self.prove(st, &goal, "operand bound").then_some(bound)
     }
 
     /// `mul` of two non-constant operands of known ranges: a fresh `x` (the integer product,
@@ -3129,7 +3042,7 @@ impl<'a> FnCheck<'a> {
         }
         // from capabilities: a clause whose base is known and whose length is a bare
         // unknown variable takes the length of a held capability with that base
-        for c in sg.borrow.iter().chain(&sg.take) {
+        for c in sg.entry_caps() {
             let CapKind::Bytes { base, len, .. } = &c.kind else {
                 continue;
             };
@@ -3368,19 +3281,9 @@ impl<'a> FnCheck<'a> {
         what: &str,
     ) -> F<Vec<Match>> {
         let mut out: Vec<Match> = Vec::new();
-        let clauses: Vec<(usize, bool, SigCap)> = sg
-            .borrow
-            .iter()
-            .enumerate()
-            .map(|(i, c)| (i, false, c.clone()))
-            .chain(
-                sg.take
-                    .iter()
-                    .enumerate()
-                    .map(|(i, c)| (i, true, c.clone())),
-            )
-            .collect();
-        for (ci, take, clause) in clauses {
+        for (index, clause) in sg.entry_caps().enumerate() {
+            let take = index >= sg.borrow.len();
+            let ci = if take { index - sg.borrow.len() } else { index };
             if clause.guard != Formula::True {
                 return self.err(
                     Rule::CallCap,

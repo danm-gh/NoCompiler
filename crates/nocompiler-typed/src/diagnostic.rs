@@ -1,5 +1,8 @@
 //! Shared typed-checker diagnostics.
 
+use crate::lin::Names;
+use crate::presburger::{ProofTrace, Verdict};
+
 /// The rule a rejection is attributed to. The names are stable: the corpus
 /// (tests/typed/corpus) refers to them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -106,4 +109,62 @@ pub struct CheckError {
     pub msg: String,
     /// The called symbol that has no signature, for a `call-sig` error.
     pub callee: Option<String>,
+}
+
+impl CheckError {
+    pub(crate) fn new(rule: Rule, line: usize, msg: impl Into<String>) -> Self {
+        Self {
+            rule,
+            line,
+            msg: msg.into(),
+            callee: None,
+        }
+    }
+}
+
+/// A solver query in the certificate ledger.
+#[derive(Clone, Debug)]
+pub struct Query {
+    pub line: usize,
+    pub why: String,
+    pub hyps: Vec<String>,
+    pub goal: String,
+    pub verdict: Verdict,
+    pub micros: u128,
+}
+
+impl Query {
+    /// Keep every query for an explicit ledger, or just recent failures for errors.
+    pub(crate) fn record(
+        ledger: &mut Vec<Self>,
+        trace: ProofTrace,
+        names: &Names,
+        record: bool,
+        line: usize,
+        why: &str,
+    ) {
+        if !record && trace.verdict == Verdict::Proved {
+            return;
+        }
+        let hyps = if record {
+            trace
+                .hyps
+                .iter()
+                .map(|h| h.display(names).to_string())
+                .collect()
+        } else {
+            vec![]
+        };
+        ledger.push(Self {
+            line,
+            why: why.to_string(),
+            hyps,
+            goal: trace.goal.display(names).to_string(),
+            verdict: trace.verdict,
+            micros: trace.micros,
+        });
+        if !record && ledger.len() > 8 {
+            ledger.remove(0);
+        }
+    }
 }

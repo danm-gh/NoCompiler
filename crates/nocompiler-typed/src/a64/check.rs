@@ -99,29 +99,10 @@ pub const KEPT: [u8; 13] = [30, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 31];
 /// The registers a callee gives back unchanged: x19 to x29 and sp (the Lean `preservedRegs`).
 pub const PRESERVED: [u8; 12] = [19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 31];
 
-/// The constant the entry constraint fixes `y` to (the Lean `Typed.Fn.pinned` on the exported
-/// conjunction): the first conjunct `±y + c = 0`.
-fn pinned(y: Var, p: &Formula) -> Option<i128> {
-    match p {
-        Formula::Eq(e) => {
-            let one = |c: i128| e.terms.len() == 1 && e.terms.get(&y) == Some(&c);
-            if one(1) {
-                Some(-e.konst)
-            } else if one(-1) {
-                Some(e.konst)
-            } else {
-                None
-            }
-        }
-        Formula::And(fs) => fs.iter().find_map(|q| pinned(y, q)),
-        _ => None,
-    }
-}
-
 /// A callee the call rule takes (the Lean `calleeOk`).
 fn callee_ok(g: &Sig) -> Result<(), String> {
     // what the callee gives is not used: without tokens a given range lies in a taken one
-    for b in g.borrow.iter().chain(&g.take) {
+    for b in g.entry_caps() {
         let ok = b.guard == Formula::True
             && matches!(&b.kind, CapKind::Bytes { fields, u8s, heap, .. }
                 if fields.is_empty() && u8s.is_empty() && !heap);
@@ -236,7 +217,7 @@ fn call_inst(s: &Ty, g: &Sig) -> Result<BTreeMap<Var, Lin>, Var> {
     let arg0 = |y: Var| -> Option<Lin> {
         match g.ins.iter().find(|(_, e)| e.as_var() == Some(y)) {
             Some((r, _)) => s.regs.get(&r.0).cloned(),
-            None => pinned(y, &pre).map(Lin::konst),
+            None => crate::presburger::pinned(y, &pre).map(Lin::konst),
         }
     };
     let th0: BTreeMap<Var, Lin> = g
@@ -419,14 +400,13 @@ pub struct Statics {
     pub fn_addr: BTreeMap<String, Lin>,
 }
 
+fn index_overflow(line: usize) -> CheckError {
+    CheckError::new(Rule::Syntax, line, "overflow in an index expression")
+}
+
 impl Ck<'_> {
     fn err<T>(&self, rule: Rule, line: usize, msg: impl Into<String>) -> F<T> {
-        Err(CheckError {
-            rule,
-            line,
-            msg: msg.into(),
-            callee: None,
-        })
+        Err(CheckError::new(rule, line, msg))
     }
 
     fn show(&self, e: &Lin) -> String {
@@ -460,7 +440,12 @@ impl Ck<'_> {
 
     fn ent(&mut self, s: &Ty, goal: &Formula) -> bool {
         self.nqueries += 1;
-        crate::presburger::entails(&s.facts, goal, || self.hyps(s))
+        crate::presburger::query(
+            crate::presburger::QueryPolicy::ExactFacts(&s.facts),
+            goal,
+            || self.hyps(s),
+        )
+        .0
     }
 
     fn ent_eqmod(&mut self, s: &Ty, a: &Lin, b: &Lin) -> bool {
@@ -544,12 +529,7 @@ impl Ck<'_> {
         };
         let value = op_value
             .evaluate(|r| self.read(s, r))
-            .map_err(|_| CheckError {
-                rule: Rule::Syntax,
-                line,
-                msg: "overflow in an index expression".into(),
-                callee: None,
-            })?;
+            .map_err(|_| index_overflow(line))?;
         match value {
             Some(Arithmetic {
                 lhs: a,
@@ -1735,12 +1715,7 @@ impl Ck<'_> {
                 format!("{what}: the buffer (x1) and its length (x2) must be known"),
             );
         };
-        let ovf = || CheckError {
-            rule: Rule::Syntax,
-            line,
-            msg: "overflow in an index expression".into(),
-            callee: None,
-        };
+        let ovf = || index_overflow(line);
         let inrange = Formula::and(vec![
             Formula::Ge(n.clone()),
             Formula::lt(&n, &Lin::konst(TWO64)).ok_or_else(ovf)?,
@@ -1875,12 +1850,7 @@ impl Ck<'_> {
                 );
             }
         };
-        let ovf = || CheckError {
-            rule: Rule::Syntax,
-            line,
-            msg: "overflow in an index expression".into(),
-            callee: None,
-        };
+        let ovf = || index_overflow(line);
         // the stack (the Lean `callStack`)
         let c = s.regs.get(&31).and_then(|e| self.off_of(e));
         let Some(c) =
@@ -1936,7 +1906,7 @@ impl Ck<'_> {
             // one is written (`lendsApart`)
             let caps = self.caps.clone();
             let mut lent: Vec<(Lin, Lin, crate::syntax::Mode, usize)> = Vec::new();
-            for b in g.borrow.iter().chain(&g.take) {
+            for b in g.entry_caps() {
                 let CapKind::Bytes {
                     base, len, mode, ..
                 } = &b.kind
@@ -2074,12 +2044,7 @@ impl Ck<'_> {
         (base, len, end, mode): (&Lin, &Lin, &Lin, crate::syntax::Mode),
         line: usize,
     ) -> F<Option<usize>> {
-        let overflow = || CheckError {
-            rule: Rule::Syntax,
-            line,
-            msg: "overflow in an index expression".into(),
-            callee: None,
-        };
+        let overflow = || index_overflow(line);
         for (i, capability) in candidates.iter().enumerate() {
             let CapKind::Bytes {
                 base: held_base,
@@ -2114,14 +2079,9 @@ impl Ck<'_> {
         what: &str,
         line: usize,
     ) -> F<Vec<usize>> {
-        let ovf = || CheckError {
-            rule: Rule::Syntax,
-            line,
-            msg: "overflow in an index expression".into(),
-            callee: None,
-        };
+        let ovf = || index_overflow(line);
         let mut srcs: Vec<usize> = Vec::new();
-        for c in g.borrow.iter().chain(&g.take) {
+        for c in g.entry_caps() {
             let found = match &c.kind {
                 CapKind::Token(t) => s.caps.iter().position(|d| {
                     d.cap.guard == Formula::True
@@ -2482,11 +2442,7 @@ fn annot_ty(
     vars_out: &mut Vec<Var>,
 ) -> Result<AnnotTy, String> {
     let mut sc = scope.clone();
-    for v in &inv.vars {
-        let x = names.fresh(v);
-        sc.insert(v.clone(), x);
-        vars_out.push(x);
-    }
+    vars_out.extend(sig::bind_point_variables(&inv.vars, &mut sc, names));
     let mut t = Ty::default();
     for (r, x) in kept {
         t.regs.insert(*r, Lin::var(*x));
@@ -3510,7 +3466,7 @@ fn check_body(
     res.fresh = fresh;
     res.loops = loops.clone();
     // the held capabilities: borrowed, then taken (the Lean `entryCaps`)
-    let caps: Vec<SigCap> = sig.borrow.iter().chain(&sig.take).cloned().collect();
+    let caps: Vec<SigCap> = sig.entry_caps().cloned().collect();
     let mut ck = Ck {
         names,
         sig,
@@ -3544,9 +3500,7 @@ fn check_body(
         .extend(crate::program::stack_entry_facts(&spv, sig.stack));
     // the tokens and heap units: own capabilities from the entry (the Lean `ownInit`)
     init.caps = sig
-        .borrow
-        .iter()
-        .chain(&sig.take)
+        .entry_caps()
         .enumerate()
         .filter(|(_, c)| !is_static(c))
         .map(|(i, c)| HCap {
@@ -3591,7 +3545,7 @@ fn check_body(
     let need = needs(f, sig, &annotated, callees);
     let mut inherited: std::collections::BTreeSet<usize> = Default::default();
     let mut base_vars: std::collections::BTreeSet<Var> = Default::default();
-    for c in sig.borrow.iter().chain(&sig.take) {
+    for c in sig.entry_caps() {
         let mut s = std::collections::BTreeSet::new();
         c.guard.vars(&mut s);
         base_vars.extend(s);
@@ -3837,12 +3791,7 @@ fn ret_out(ck: &mut Ck, s: &Ty, line: usize) -> F<()> {
     }
     // the given ranges: each inside a taken one, apart where one is written (the Lean
     // `givesOk`)
-    let ovf = || CheckError {
-        rule: Rule::Syntax,
-        line,
-        msg: "overflow in an index expression".into(),
-        callee: None,
-    };
+    let ovf = || index_overflow(line);
     let mut gives: Vec<(Lin, Lin, bool, usize)> = Vec::new();
     for c in &sig.give {
         let CapKind::Bytes {

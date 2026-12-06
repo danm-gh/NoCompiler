@@ -108,15 +108,53 @@ struct Solver {
     used_leaves: usize,
 }
 
-/// Decides `hyps ⊢ goal`. Hypotheses that share no variable with the goal (directly or
-/// through other hypotheses) are left out first; dropping hypotheses is sound.
-/// Discharge an exact fact before constructing the solver's hypotheses.
-pub(crate) fn entails(
-    facts: &[Formula],
+/// The front-end policy for an entailment query. A trace is returned only for
+/// projected solver calls, after the constant-goal shortcut.
+pub(crate) enum QueryPolicy<'a> {
+    ExactFacts(&'a [Formula]),
+    Projected(Budget),
+}
+
+pub(crate) struct ProofTrace {
+    pub(crate) hyps: Vec<Formula>,
+    pub(crate) goal: Formula,
+    pub(crate) verdict: Verdict,
+    pub(crate) micros: u128,
+}
+
+pub(crate) fn query(
+    policy: QueryPolicy<'_>,
     goal: &Formula,
     hypotheses: impl FnOnce() -> Vec<Formula>,
-) -> bool {
-    *goal == Formula::True || facts.contains(goal) || prove(&hypotheses(), goal) == Verdict::Proved
+) -> (bool, Option<ProofTrace>) {
+    match policy {
+        QueryPolicy::ExactFacts(facts) => {
+            let proved = *goal == Formula::True
+                || facts.contains(goal)
+                || prove(&hypotheses(), goal) == Verdict::Proved;
+            (proved, None)
+        }
+        QueryPolicy::Projected(budget) => {
+            let goal = goal.fold();
+            match &goal {
+                Formula::True => return (true, None),
+                Formula::Eq(e) | Formula::Dvd(_, e) if *e == Lin::default() => {
+                    return (true, None);
+                }
+                _ => {}
+            }
+            let hyps = relevant_hyps(hypotheses(), &goal);
+            let start = std::time::Instant::now();
+            let verdict = prove_with(&hyps, &goal, budget);
+            let trace = ProofTrace {
+                hyps,
+                goal,
+                verdict,
+                micros: start.elapsed().as_micros(),
+            };
+            (verdict == Verdict::Proved, Some(trace))
+        }
+    }
 }
 
 pub fn prove(hyps: &[Formula], goal: &Formula) -> Verdict {
@@ -975,7 +1013,7 @@ mod tests {
 
 /// The hypotheses connected to the goal through shared variables (the rest cannot matter
 /// for a satisfiable Ψ; dropping hypotheses is sound). A goal without variables keeps all.
-pub(crate) fn relevant_hyps(hyps: Vec<Formula>, goal: &Formula) -> Vec<Formula> {
+fn relevant_hyps(hyps: Vec<Formula>, goal: &Formula) -> Vec<Formula> {
     let mut vs = BTreeSet::new();
     goal.vars(&mut vs);
     if vs.is_empty() {
@@ -1018,4 +1056,67 @@ pub(crate) fn connected_facts(
             return keep;
         }
     }
+}
+
+/// Suggest an affine bound from single-variable inequalities. This is a hint:
+/// the caller must establish the returned obligation before using the bound.
+pub(crate) fn affine_bound<'a>(
+    facts: impl Iterator<Item = &'a Formula> + Clone,
+    expression: &Lin,
+    upper: bool,
+) -> Option<(i128, Formula)> {
+    let mut bound = expression.konst;
+    for (&var, &coefficient) in &expression.terms {
+        let lower = (coefficient >= 0) != upper;
+        let mut conjuncts = Vec::new();
+        for fact in facts.clone() {
+            fact.conjunct_refs(&mut conjuncts);
+        }
+        let candidates = conjuncts.into_iter().filter_map(|fact| {
+            let Formula::Ge(term) = fact else { return None };
+            let k = single_coefficient(term, var)?;
+            if lower && k > 0 {
+                Some(-term.konst.div_euclid(k))
+            } else if !lower && k < 0 {
+                Some(term.konst.div_euclid(-k))
+            } else {
+                None
+            }
+        });
+        let variable_bound = if lower {
+            candidates.max()
+        } else {
+            candidates.min()
+        }?;
+        bound = bound.checked_add(coefficient.checked_mul(variable_bound)?)?;
+    }
+    let endpoint = Lin::konst(bound);
+    let goal = if upper {
+        Formula::le(expression, &endpoint)?
+    } else {
+        Formula::le(&endpoint, expression)?
+    };
+    Some((bound, goal))
+}
+
+fn single_coefficient(expression: &Lin, v: Var) -> Option<i128> {
+    if expression.terms.len() == 1 {
+        expression.terms.get(&v).copied()
+    } else {
+        None
+    }
+}
+
+/// The first conjunct syntactically pinning a parameter to a constant.
+pub(crate) fn pinned(v: Var, precondition: &Formula) -> Option<i128> {
+    let mut conjuncts = Vec::new();
+    precondition.conjunct_refs(&mut conjuncts);
+    conjuncts.into_iter().find_map(|fact| {
+        let Formula::Eq(term) = fact else { return None };
+        match single_coefficient(term, v)? {
+            1 => Some(-term.konst),
+            -1 => Some(term.konst),
+            _ => None,
+        }
+    })
 }

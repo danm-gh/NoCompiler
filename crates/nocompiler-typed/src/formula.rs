@@ -108,6 +108,13 @@ impl Formula {
             Self::unsigned_bounds(e, crate::lin::TWO64)?.into(),
         ))
     }
+    pub(crate) fn conjunct_refs<'a>(&'a self, out: &mut Vec<&'a Formula>) {
+        match self {
+            Self::And(facts) => facts.iter().for_each(|fact| fact.conjunct_refs(out)),
+            fact => out.push(fact),
+        }
+    }
+
     pub fn vars(&self, out: &mut BTreeSet<Var>) {
         match self {
             Formula::True | Formula::False => {}
