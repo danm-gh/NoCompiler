@@ -1,4 +1,5 @@
 import NoCompiler.Typed.Ecall
+import NoCompiler.Typed.CtlFlow
 
 /-
 The type checker, part 2: the rules for each instruction, frames, returns, the whole function.
@@ -289,21 +290,6 @@ def retWitness (S : STy) : Subst :=
 
 def ret (S : STy) : Bool :=
   f.retOk S (f.retWitness S)
-
-def branchOk (k : Nat) (S : STy) (op : BrOp) (rs1 rs2 : Reg) (off : BitVec 13) : Bool :=
-  match target k off.toInt with
-  | none => false
-  | some k' =>
-    match S.reg rs1, S.reg rs2 with
-    | some e1, some e2 =>
-      f.edge (some k) (S.addFacts (f.branchFacts S op e1 e2).1) k' &&
-        f.edge (some k) (S.addFacts (f.branchFacts S op e1 e2).2) (k + 1)
-    | _, _ => f.edge (some k) S k' && f.edge (some k) S (k + 1)
-
-def jalOk (k : Nat) (S : STy) (off : BitVec 21) : Bool :=
-  match target k off.toInt with
-  | some k' => f.edge (some k) S k'
-  | none => false
 
 /-- The frame slot of an access `off(sp)` inside the frame, if it is one. -/
 def slotAt (S : STy) (rs : Reg) (off : BitVec 12) : Option Nat :=
@@ -673,8 +659,10 @@ def auipcOk (k : Nat) (S : STy) (rd : Reg) (imm : BitVec 20) : Bool :=
 
 /-- Check instruction `k`, decoded as `i`, at a point of type `S`. -/
 def instrAt (k : Nat) (S : STy) : Instr → Bool
-  | .branch op rs1 rs2 off => f.branchOk k S op rs1 rs2 off
-  | .jal rd off => if rd == 1 then f.callOk k S off else rd == 0 && f.jalOk k S off
+  -- control transfers: interpreted through the shared lowering (CtlFlow.lean)
+  | .branch op rs1 rs2 off => CtlFlow.Fn.ctlOk f f.branchFacts k S (.branch op rs1 rs2 off)
+  | .jal rd off =>
+    if rd == 1 then f.callOk k S off else rd == 0 && CtlFlow.Fn.ctlOk f f.branchFacts k S (.jal rd off)
   | .jalr rd rs1 off =>
     if rd == 1 then f.callRegOk k S rs1 off
     else rd == 0 && ((rs1 == 1 && off == 0 && f.ret S) || f.tailRegOk S rs1 off)

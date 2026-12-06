@@ -1,6 +1,7 @@
 import NoCompiler.Typed.Sound.Call
 import NoCompiler.Core.Driver
 import NoCompiler.Typed.Sound.Ecall
+import NoCompiler.Typed.Sound.CtlFlow
 
 /-
 The soundness theorem of the Lean checker (Theorems A–C for the
@@ -363,44 +364,7 @@ theorem Fn.runStep (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, f.i
   cases i with
   | branch op rs1 rs2 off =>
     simp only [Fn.instrAt] at hk1
-    unfold Fn.branchOk at hk1
-    cases ht : Fn.target k off.toInt with
-    | none => rw [ht] at hk1; cases hk1
-    | some k' =>
-    rw [ht] at hk1
-    simp only at hk1
-    have htgt := f.pcOf_target (by omega) ht
-    refine rn.exec' hd hI.live hi trivial ?_
-    simp only [exec]
-    cases h1 : S.reg rs1 with
-    | none =>
-      rw [h1] at hk1; simp only [Bool.and_eq_true] at hk1
-      split
-      · simp only [jumpTo, hpc, htgt, if_pos (f.pcOf_aligned hst k'), Runner.optR_some]
-        exact rn.later_next _ <| cont _ _ ι k' (by simp) (hI.setPc _) (fun _ _ => rfl) hk1.1
-      · simp only [Runner.optR_some]
-        exact rn.later_next _ <| cont _ _ ι (k + 1) (by simp only [State.setPc_pc]; rw [hpc, f.pcOf_succ]) (hI.setPc _) (fun _ _ => rfl) hk1.2
-    | some e1 =>
-    cases h2 : S.reg rs2 with
-    | none =>
-      rw [h1, h2] at hk1; simp only [Bool.and_eq_true] at hk1
-      split
-      · simp only [jumpTo, hpc, htgt, if_pos (f.pcOf_aligned hst k'), Runner.optR_some]
-        exact rn.later_next _ <| cont _ _ ι k' (by simp) (hI.setPc _) (fun _ _ => rfl) hk1.1
-      · simp only [Runner.optR_some]
-        exact rn.later_next _ <| cont _ _ ι (k + 1) (by simp only [State.setPc_pc]; rw [hpc, f.pcOf_succ]) (hI.setPc _) (fun _ _ => rfl) hk1.2
-    | some e2 =>
-      rw [h1, h2] at hk1; simp only [Bool.and_eq_true] at hk1
-      obtain ⟨ι', g1, g2, gt, gf⟩ := f.branch_sound hprot hI h1 h2 op
-      split
-      · rename_i hb
-        simp only [jumpTo, hpc, htgt, if_pos (f.pcOf_aligned hst k'), Runner.optR_some]
-        exact rn.later_next _ <| cont _ _ ι' k' (by simp) (((hI.congr g2 (fun y hy => g1 y (hprot y hy))).addFacts
-          (gt hb)).setPc _) g1 hk1.1
-      · rename_i hb
-        simp only [Runner.optR_some]
-        exact rn.later_next _ <| cont _ _ ι' (k + 1) (by simp only [State.setPc_pc]; rw [hpc, f.pcOf_succ]) (((hI.congr g2
-          (fun y hy => g1 y (hprot y hy))).addFacts (gf (by simpa using hb))).setPc _) g1 hk1.2
+    exact CtlFlow.Fn.ctl_step hst rn cont hd hI hi hpc hk1
   | jal rd off =>
     simp only [Fn.instrAt] at hk1
     by_cases hr1 : rd = 1
@@ -412,17 +376,7 @@ theorem Fn.runStep (hst : f.StructSpec) {c : Code} (hinstr : ∀ k < f.size, f.i
     rw [if_neg (by simpa using hr1)] at hk1
     simp only [Bool.and_eq_true, beq_iff_eq] at hk1
     obtain ⟨rfl, hk1⟩ := hk1
-    unfold Fn.jalOk at hk1
-    cases ht : Fn.target k off.toInt with
-    | none => rw [ht] at hk1; cases hk1
-    | some k' =>
-    rw [ht] at hk1
-    simp only at hk1
-    have htgt := f.pcOf_target (by omega) ht
-    refine rn.exec' hd hI.live hi trivial ?_
-    have hs0 : s.setReg 0 (s.pc + 4) = s := by simp [State.setReg]
-    simp only [exec, hs0, jumpTo, hpc, htgt, if_pos (f.pcOf_aligned hst k'), Runner.optR_some]
-    exact rn.later_next _ <| cont _ _ ι k' (by simp) (hI.setPc _) (fun _ _ => rfl) hk1
+    exact CtlFlow.Fn.ctl_step hst rn cont hd hI hi hpc hk1
   | jalr rd rs1 off =>
     simp only [Fn.instrAt] at hk1
     by_cases hr1 : rd = 1
