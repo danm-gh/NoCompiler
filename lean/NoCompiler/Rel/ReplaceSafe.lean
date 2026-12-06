@@ -14,7 +14,7 @@ shared `IsaLowering` (its `exec`, `handoff`, `InstrOk`) and the shared `Core` ru
   instruction that completes or hands off (a fault is neither). An illegal access followed by a
   fault is excluded by `FaultFree`, not by `MemSafe` (P0 §6).
 - `MemSafeEv`: the same, read on the shared access events (`MOp.Ev`, `allowedBy`) of every
-  lowered instruction, including the events before a fault. With every reached instruction
+  lowered instruction, including access attempts that fault. With every reached instruction
   lowered, `MemSafeEv` gives `MemSafe` (`memSafe_of_ev`, through `lower_access`).
 - `Run`/`Exec` of the two machines agree from a `MemSafe` state (`run_of_safe`, `exec_iff`).
 - `totalRefine_of_safe`: a total refinement of the permission-checked machines (what
@@ -52,8 +52,8 @@ def FaultFree (code : BitVec w → Option L.Instr) (inD : L.State → Prop) (s0 
     ((L.exec i s).isSome ∨ (L.handoff i s).isSome)
 
 /-- **Memory safety on the shared events**: at every reached state, the instruction has a
-    lowering, every access event of its lowered run (up to a fault, if any) is allowed, and a
-    state it hands to the environment is allowed by the environment permission. -/
+    lowering, every access it attempts (including a failed attempt) is allowed, and a state
+    it hands to the environment is allowed by the environment permission. -/
 def MemSafeEv (code : BitVec w → Option L.Instr) (P : Perm w) (inD : L.State → Prop)
     (s0 : L.State) : Prop :=
   ∀ s, Steps (stepU L code) inD s0 s → inD s → ∀ i, code (pcOf L s) = some i →

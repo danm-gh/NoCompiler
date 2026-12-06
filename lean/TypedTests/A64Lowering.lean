@@ -109,9 +109,9 @@ example : memory (.ldr .W64 .B8 false (.gpr 0) (.RegOffset .sp (.gpr 1) .SXTW 1)
 example : memory (.ldr .W64 .X64 false (.gpr 0) (.PreIndex .sp (-1)))
     { memEntry with sp := 0x2001 } = some (none, []) := by decide +kernel
 
--- Semantic negative: an unmapped byte fails before emitting an access.
+-- Semantic negative: an unmapped byte faults and records the attempted write.
 example : memory (.str .B8 (.gpr 2) (.Offset .sp 1)) { memEntry with mem := .empty } =
-    some (none, []) := by decide +kernel
+    some (none, [.wr 0x2001 1]) := by decide +kernel
 
 private def lazyEntry : Arm64.State :=
   { memEntry with
@@ -122,7 +122,7 @@ example : memory (.str .B8 (.gpr 2) (.Offset .sp 1)) lazyEntry =
     some (some (0x2000, 0x2000, 0x34, false), [.wr 0x2001 1]) := by decide +kernel
 
 example : memory (.ldr .W64 .B8 false (.gpr 0) (.Offset .sp 1)) lazyEntry =
-    some (none, []) := by decide +kernel
+    some (none, [.rd 0x2001 1]) := by decide +kernel
 
 -- For a post-index pair with aliased destinations, the second load wins.
 example : memory (.ldp .W32 false (.gpr 0) (.gpr 0) (.PostIndex (.gpr 0) 8)) memEntry =

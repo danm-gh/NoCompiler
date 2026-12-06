@@ -213,10 +213,21 @@ private theorem memory_status {i : Arm64.Instr} {ops : List Op}
   · exact stp_status ..
   · exact ld1r_status ..
 
+/-- Accesses that pass the SP guard and reach a scalar memory operation. -/
+private def faultingMemoryEvents (i : Arm64.Instr) (s : Arm64.State) : List (Ev 64) :=
+  match i with
+  | .ldr _ size _ _ addr =>
+    if Arm64.checkAddrSPAligned s addr then [.rd (A64.ea s addr) size.bytes] else []
+  | .str size _ addr =>
+    if Arm64.checkAddrSPAligned s addr then [.wr (A64.ea s addr) size.bytes] else []
+  | .simdLd1r _ size rn _ _ _ =>
+    if Arm64.checkRegSPAligned s rn then [.rd (s.readReg64 rn) (Arm64.MemWidth.ofBits size).bytes] else []
+  | _ => []
+
 private theorem memory_run {i : Arm64.Instr} {ops : List Op} (hi : memoryBody i = some ops)
     (s : Arm64.State) :
     MOp.run sem ops (view s) = if (memoryEffects i s).1 then
-      (.ok (view (A64.exec i s)), (memoryEffects i s).2) else (.fault, []) := by
+      (.ok (view (A64.exec i s)), (memoryEffects i s).2) else (.fault, faultingMemoryEvents i s) := by
   cases i <;> simp only [memoryBody, Option.some.injEq] at hi <;> try contradiction
   all_goals subst ops
   case ldrSimd => exact run_vectorInstr s false false _ _ 0 _
@@ -311,7 +322,7 @@ theorem run_lower {i : Arm64.Instr} {ops : List Op} (h : lower i = some ops) (s 
       · simp only [hs, ↓reduceIte, memory_run hm, execute, memory_status hm, true_and]
         by_cases ha : (memoryEffects i s).1 = true
         · exact ⟨(memoryEffects i s).2, by simp [ha], fun _ P => memory_perm hm s P⟩
-        · exact ⟨[], by simp [ha], by simp [ha]⟩
+        · exact ⟨faultingMemoryEvents i s, by simp [ha], by simp [ha]⟩
       · exact ⟨[], by simp [hs, execute], by simp [hs, execute]⟩
 
 def isa : IsaLowering 64 where

@@ -154,17 +154,6 @@ private theorem setQ_eq (s : State) (q : Bool) :
     s.setQ q = { s with flagQ := s.flagQ || q } := by
   cases q <;> simp [State.setQ]
 
-private theorem extend_unsigned_lt (v : Word32) (half : Bool) :
-    (if half then (v.extractLsb' 0 16).zeroExtend 32 else (v.extractLsb' 0 8).zeroExtend 32).toNat <
-      (if half then 2 ^ 16 else 2 ^ 8) := by
-  cases half
-  · simp only [Bool.false_eq_true, ↓reduceIte, BitVec.zeroExtend_eq_setWidth, BitVec.toNat_setWidth]
-    have h1 : (v.extractLsb' 0 8).toNat < 2 ^ 8 := (v.extractLsb' 0 8).isLt
-    rw [Nat.mod_eq_of_lt (by omega)]; exact h1
-  · simp only [↓reduceIte, BitVec.zeroExtend_eq_setWidth, BitVec.toNat_setWidth]
-    have h1 : (v.extractLsb' 0 16).toNat < 2 ^ 16 := (v.extractLsb' 0 16).isLt
-    rw [Nat.mod_eq_of_lt (by omega)]; exact h1
-
 private def bitAt (x : VExp 32 Reg) (i : Nat) : VExp 32 Reg :=
   .zext 1 (.bin .lshr x (.lit (BitVec.ofNat 32 i)))
 

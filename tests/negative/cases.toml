@@ -409,10 +409,10 @@ blocked_on = "P0 definitions (A): TotalRefine / trace equivalence"
 
 [[case]]
 id = "p0-faulting-access-memsafe"
-label = "pending"
+label = "semantic-negative"
 plan = "P0 review 4: MemSafe vacuous on a fault"
 what = "an out-of-bounds access that faults must not count as memory safe"
-blocked_on = "P0 definitions (A) and Shared MOp access events (D)"
+lean = "RelTests.FaultingAccessMemSafe"
 
 # ---------------------------------------------------------------------------------------------
 # ELF binding (B milestones 3-5): the code-image binding in Lean, and `nocompiler verify` on
