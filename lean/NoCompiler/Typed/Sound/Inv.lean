@@ -1,21 +1,11 @@
 import NoCompiler.Typed.Sound.Word
+import NoCompiler.Generic.TypedScalar
 
 /-
 The invariant of a checked function (the proof's D6, I1–I8, for frameless functions
 without calls), and Lemma 4: subtyping carries it along an edge.
 -/
 namespace NoCompiler.Typed
-
-theorem lookup_mem {α β : Type} [BEq α] [LawfulBEq α] {l : List (α × β)} {a : α} {b : β}
-    (h : l.lookup a = some b) : (a, b) ∈ l := by
-  induction l with
-  | nil => simp at h
-  | cons p r ih =>
-    obtain ⟨x, y⟩ := p
-    simp only [List.lookup] at h
-    split at h
-    · rename_i hx; simp at hx h; subst hx; subst h; simp
-    · exact List.mem_cons_of_mem _ (ih h)
 
 theorem lookup_none {α β : Type} [BEq α] [LawfulBEq α] {l : List (α × β)} {a : α}
     (h : ∀ p ∈ l, p.1 ≠ a) : l.lookup a = none := by
@@ -552,8 +542,8 @@ def Fn.depthOk (f : Fn) (d : Nat) : Prop := d = 0 ∨ ∃ F, f.frame = some F �
     entry valuation `ι0` and the function's permission `P`. -/
 structure Inv (f : Fn) (T : TokEnv) (P : Perm) (s0 : State) (ι0 : Val)
     (S : STy) (s : State) (ι : Val) (F : TokFp) : Prop where
-  facts : ∀ p ∈ S.facts, p.holds ι
-  regs : ∀ p ∈ S.regs, HasInt ι (s.reg p.1) p.2
+  facts : Generic.Typed.FactsHold S.facts ι
+  regs : Generic.Typed.RegsHold S.regs s.reg ι
   prot : ∀ x ∈ f.protectedVars, ι x = ι0 x
   valid : ∀ c ∈ S.caps, c.cap.valid T ι F s.mem
   sep : ∀ c ∈ S.caps, ∀ d ∈ S.caps, c.id ≠ d.id → c.cap.exclusive = true →

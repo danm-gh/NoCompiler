@@ -19,7 +19,7 @@ and interpret `Constr` under an existential valuation shared across the point.
 Their entry bindings and protected parameters relate this valuation to the
 original entry state. RV64 already packages a per-point theorem in
 `Rel/Point.lean`. AArch64's type-guided adapter establishes the corresponding
-leaf result from `point_step` in `A64/Rel/TypedInv.lean`. Thumb's
+leaf result from `point_step` in `A64/Sound/Point.lean`. Thumb's
 `point_sound` proves a ranked `Reach` result. That result alone gives no
 invariant for intermediate states of arbitrary finite prefixes.
 
@@ -142,3 +142,138 @@ follow the migration plan above.
 - **Thumb-2.** Compared with AArch64 migration commit `e72a8617`, using the
   same linked Cortex-M4/M7 proof inputs. All 33 boolean verdicts across loop,
   typed memory safety, equivalence-side types, returns and calls matched.
+
+- **RV64.** `Typed.STy` extends `Generic.Typed.Ty Reg`; its slots are
+  `Generic.Typed.Slots Nat` (offsets from the lowered SP, RV64's own
+  invalidation). `Typed.Inv` states registers and facts with `RegsHold` and
+  `FactsHold`. The register and fact layer lives in shared files:
+  - `Generic/TypedScalar.lean`: variable bounds and congruence of `Ty`, the
+    `List.lookup` facts, and `RegsHold`/`FactsHold.congr`;
+  - `Generic/TypedBindings.lean`: `setBinding`/`dropBinding` and
+    `RegsHold.set`/`drop`.
+
+  `STy.setReg`, `framePush`/`framePop`, `Inv.write` and `Inv.congr` use them.
+  `Rel.Steps` is `Core.Steps`. `Rel/Point.lean`'s `reach_inv` goes through
+  `Generic.reach_inv`. RV64 keeps its single-entailment byte-range queries
+  (`byteAccessCheck` would split them and change the certificate lookups).
+  Verdicts are checked once at the end of the migration.
+
+## Point invariants across calls
+
+The leaf prefix theorem and the ranked function theorem answer different
+questions. The ranked theorem may compose a complete callee run using
+`CallTarget.callOfHolds`. Gen's prefix premise quantifies over machine
+instructions, so it includes the state at the callee's first instruction
+and states inside the callee. Use one proof of each instruction rule and
+derive both the summarized theorem and the machine-prefix theorem from it.
+
+### Decision
+
+Use **call summaries** for a theorem whose observation points are the
+caller's checked instruction boundaries and continuations. This permits
+an imported callee with an entry/exit contract. Keep its internal PCs out
+of the typed view. Use an **active-frame invariant** for type-guided facts
+at every reached machine PC in a linked checked component. It preserves the
+callee activation's entry valuation through its own concrete steps. The
+same checked ABI and loan evidence serve both proofs.
+
+The two interfaces have separate acceptance conditions. A caller proof
+using a valid external summary remains valid even when the prefix view has
+no entry for that callee. A callee must have a checked body, with point
+lookup tied to the loaded image, before Gen can use facts inside it.
+
+### Checked call edges and active frames
+
+For a linked component, use the checked function table to resolve an
+instruction PC to an owner and point. The proof needs in-bounds and
+uniqueness facts for table lookup. A call instruction additionally resolves
+the callee and the caller's continuation. Do not model a call by jumping
+directly from the caller point to the continuation in the machine-prefix
+theorem.
+
+Use a proof-only stack of activation records. The active frame supplies the
+function and current point, the callee entry state, entry valuation and
+borrowed footprints, the delegated permission and the point's `Holds`
+witness. A suspended frame retains its own entry environment, return site,
+and the continuation evidence produced by the checked call rule. Keep the
+continuation relation over the callee entry and actual return state. The
+suspended frame need not satisfy its old `Holds` while the callee is changing
+delegated memory. The proof uses the loan containment and the return frame
+condition to reconstruct the caller's new `Holds`.
+
+| Transition | Required evidence |
+|---|---|
+| Ordinary instruction | The checked micro-operation transfer and the checked successor yield the next point under the same activation. |
+| Call | The concrete link/transfer reaches the resolved checked callee entry. Its `CallContract.Holds`, the typed callee precondition and executable code agreement justify constructing the active callee frame. The caller's return link and checked continuation are recorded in the suspended frame. |
+| Return | The concrete result meets the callee postcondition and frame, goes to the suspended continuation, and restores the caller's permission context. Check the ABI preservation facts and apply the existing checked call-resumption rule to reconstruct the caller type. The outermost return instead exits the component. |
+| External or opaque callee | The existing summary can still justify caller-to-return checking where the checker supports it. A per-instruction typed claim inside the opaque callee requires a checked body and point table. Keep those PCs outside the typed view unless such evidence is supplied. |
+
+For the first rollout, use an already checked linked component with resolved
+ordinary calls and returns. Use its fixed image, domain and root permission.
+The step-preservation premise compares a permitted checked step to the actual
+step in Gen by the target's `step_restrict` or equivalent determinism. An
+opaque frame, if later admitted, needs a proof that every reachable interior
+step preserves the suspended continuation and that a checked return is its
+only route back to typed points. An entry/exit summary alone cannot give that
+prefix property.
+
+### Common theorem and relational use
+
+State the invariant as an existential active frame and suspended stack over
+a concrete state. The existing entry rule establishes it initially. One
+generic `reach_inv` proves preservation on concrete `Core.Steps` from
+the ordinary/push/pop proof. The induction does not need termination. Keep
+any acyclicity or rank restriction of the current typed checker when proving
+the entry and step lemmas, and use ranked soundness separately to establish
+totality. Directly reusing `Core.CallProof` requires exposing the entry and
+return evidence currently consumed by its summarized composition. Hardware
+ABI facts, instruction decode, and mapped-memory or code-protection
+requirements stay with the target.
+
+Gen's `var r` names the root entry register. A callee's signature variables
+describe *its* entry, so a callee view cannot expose them as root `var r`.
+First expose only facts about current registers at reached callee PCs, using
+the local typed valuation as an existential witness. Keep root entry
+bindings wherever the root frame is active. Later a symbolic call-entry
+snapshot can expose the local entry bindings if the Gen `Rep` proof relates
+them to the actual activation. A recursive activation or the same callee
+called at two sites still needs a separate entry witness per dynamic
+activation.
+
+Validate first with a checked leaf (existing theorem), then with a caller
+that reaches an interior callee point and resumes at its continuation.
+Include two call sites to the same callee with different argument values
+to catch accidental reuse of an entry environment. Include a delegated
+write and a return that clobbers caller-saved registers. Preserve the
+caller and callee checker booleans and replay each checked certificate.
+
+### AArch64 proof interface
+
+`Generic.reach_frames` applies the existing `reach_inv` to an active point and
+suspended stack. Each concrete transition carries a `FrameMove` witness.
+A return consumes exactly the top frame and supplies its continuation
+relation at the actual destination. A tail call replaces the activation and
+keeps the suspended stack.
+
+AArch64's `PointFrame` selects the point table through its checked function
+and interprets that table with the activation's own entry state, parameters
+and loans. `local_point_step` handles ordinary instructions in a function
+that can also contain calls. `CalleeRun.pointFrame` opens the shared ABI
+contract and initializes a resolved callee at its checked entry. It exposes
+the continuation under the callee's actual exit, postcondition and frame
+evidence. For a resolved ordinary call, `PointFrame.directCall` or
+`PointFrame.registerCall` matches the
+actual instruction successor and constructs the callee point and suspended
+continuation. `PointFrame.returnStep` produces the exit and frame evidence
+from the actual return. `PointFrame.resumeAt` applies the checked caller
+edge to recover its point type. `reach_linked_points` then gives the active point on concrete
+machine prefixes, including prefixes ending before a call returns.
+
+The proof resolves each call to a body checked against the same code,
+retains continuation and permission evidence across nested steps, and
+matches actual returns to the top frame. `Prog.closed_frameTable_sound`
+retains each checked body with its library domain. `checkedStackStep` uses
+those links to push and pop and composes the exit evidence on tail
+replacement. `points_of_closed_program` combines these proofs with
+code-extent coverage and disjointness to discharge Gen's point premise.
+The linked view currently omits entry-register bindings at all points.

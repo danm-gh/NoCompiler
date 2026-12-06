@@ -108,6 +108,186 @@ fn verification_usage_is_checked_before_inputs_are_opened() {
 }
 
 #[test]
+fn thumb_safe_check_accept_reject_and_prove() {
+    let dir = Temp::new("thumb-safe");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let example = root.join("examples/typed/thumb/copy_pair.lean");
+    let elf = root.join("fixtures/armv7em/kernels-cortex-m7.elf");
+
+    // Accept via Lean checker against the linked Cortex-M7 ELF32 image (target auto-detected from ELF32).
+    let ledger = dir.path("copy_pair.json");
+    nc(
+        &[
+            "safe",
+            "check",
+            example.to_str().unwrap(),
+            "--image",
+            elf.to_str().unwrap(),
+            "--ledger",
+            &ledger,
+        ],
+        0,
+    );
+    let result: Value = serde_json::from_slice(&std::fs::read(&ledger).unwrap()).unwrap();
+    assert_eq!(result["schema_version"], 1);
+    assert_eq!(result["target"], "thumb");
+    assert_eq!(result["checker_status"], "accepted");
+    assert_eq!(result["status"], "checker-accepted");
+
+    // Negative case: source borrow one byte short (7 instead of 8) -> Lean Fn.check rejects (exit 1).
+    let bad_lean = dir.path("bad_short.lean");
+    let bad_src = std::fs::read_to_string(&example)
+        .unwrap()
+        .replace("bytes 1 8 .ro", "bytes 1 7 .ro");
+    std::fs::write(&bad_lean, bad_src).unwrap();
+    let bad_ledger = dir.path("bad_short.json");
+    nc(
+        &[
+            "safe",
+            "check",
+            &bad_lean,
+            "--target",
+            "thumbv7em",
+            "--image",
+            elf.to_str().unwrap(),
+            "--ledger",
+            &bad_ledger,
+        ],
+        1,
+    );
+    let bad_res: Value = serde_json::from_slice(&std::fs::read(&bad_ledger).unwrap()).unwrap();
+    assert_eq!(bad_res["target"], "thumb");
+    assert_eq!(bad_res["checker_status"], "rejected");
+    assert_eq!(bad_res["status"], "checker-rejected");
+
+    // End-to-end Lean kernel proof (`Fn.check_sound`, standard axioms) against the real Cortex-M7 ELF32.
+    let export = dir.path("copy_pair_out.lean");
+    let proved_ledger = dir.path("copy_pair_proved.json");
+    nc(
+        &[
+            "safe",
+            "check",
+            example.to_str().unwrap(),
+            "--image",
+            elf.to_str().unwrap(),
+            "--export-lean",
+            &export,
+            "--prove",
+            "--ledger",
+            &proved_ledger,
+        ],
+        0,
+    );
+    let proved: Value = serde_json::from_slice(&std::fs::read(&proved_ledger).unwrap()).unwrap();
+    assert_eq!(proved["target"], "thumb");
+    assert_eq!(proved["status"], "proved");
+    assert_eq!(proved["functions"][0]["status"], "proved");
+}
+
+#[test]
+fn thumb_equiv_prove_elf32_and_asm() {
+    let dir = Temp::new("thumb-equiv");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let m4 = root.join("fixtures/armv7em/kernels-cortex-m4.elf");
+    let m7 = root.join("fixtures/armv7em/kernels-cortex-m7.elf");
+
+    // Linked ELF32 straight-line pair (Cortex-M4 vs Cortex-M7 `init_pair`), kernel-proved.
+    let res = report(&nc(
+        &[
+            "equiv",
+            "prove",
+            &format!("{}:init_pair", m4.display()),
+            &format!("{}:init_pair", m7.display()),
+            "--outs",
+            "r0,r1,r2,r3,r12,lr",
+            "--zone",
+            "0",
+            "--prove",
+            "--kernel",
+        ],
+        0,
+    ));
+    assert_eq!(res["target"], "thumb");
+    assert_eq!(res["status"], "proved");
+    assert_eq!(res["mode"], "kernel");
+    assert_eq!(res["verdict"], "accept");
+
+    // Linked ELF32 loop pair (`sum_words`) with `--infer lean` + `--prove --kernel`.
+    let res = report(&nc(
+        &[
+            "equiv",
+            "prove",
+            &format!("{}:sum_words", m4.display()),
+            &format!("{}:sum_words", m7.display()),
+            "--outs",
+            "r0",
+            "--zone",
+            "0",
+            "--infer",
+            "lean",
+            "--prove",
+            "--kernel",
+        ],
+        0,
+    ));
+    assert_eq!(res["target"], "thumb");
+    assert_eq!(res["status"], "proved");
+    assert_eq!(res["mode"], "kernel");
+    assert_eq!(res["nodes"], 1);
+
+    // Negative ELF32 pair (`sat_add` vs `mac16`): rejected.
+    let res = report(&nc(
+        &[
+            "equiv",
+            "prove",
+            &format!("{}:sat_add", m4.display()),
+            &format!("{}:mac16", m7.display()),
+            "--outs",
+            "r0",
+            "--zone",
+            "0",
+        ],
+        1,
+    ));
+    assert_eq!(res["target"], "thumb");
+    assert_eq!(res["verdict"], "reject");
+
+    // Thumb assembly pair assembled via clang + ld.lld and kernel-proved.
+    let left_s = dir.path("left.s");
+    let right_s = dir.path("right.s");
+    std::fs::write(
+        &left_s,
+        ".syntax unified\n.thumb\n.globl add2\n.thumb_func\nadd2:\n  adds r0, r0, r1\n  adds r0, r0, #1\n  bx lr\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &right_s,
+        ".syntax unified\n.thumb\n.globl add2\n.thumb_func\nadd2:\n  adds r0, r0, #1\n  adds r0, r0, r1\n  bx lr\n",
+    )
+    .unwrap();
+    let res = report(&nc(
+        &[
+            "equiv",
+            "prove",
+            &format!("{left_s}:add2"),
+            &format!("{right_s}:add2"),
+            "--target",
+            "thumb",
+            "--outs",
+            "r0",
+            "--zone",
+            "0",
+            "--prove",
+            "--kernel",
+        ],
+        0,
+    ));
+    assert_eq!(res["target"], "thumb");
+    assert_eq!(res["status"], "proved");
+    assert_eq!(res["mode"], "kernel");
+}
+
+#[test]
 fn checker_ledgers_share_the_result_envelope() {
     let dir = Temp::new("ledger");
     let ledger = dir.path("ledger.json");

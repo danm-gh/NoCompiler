@@ -743,7 +743,9 @@ Test `RelTests/PersonL4` covers person `MultiplyByQuantizedMultiplier`, **candid
   stuck early, during glibc start, and H-safe is false.
   - The theorems become meaningful once C extends RV64Mixed.
   - The syscall gap is closed by `stepM`.
-- `elfL`'s header fields are taken from `readelf`; `Elf.ParsedFor` is not checked in the kernel.
+- `elfL`'s header fields were written from `readelf`; `RelTests.PersonParsed.elfL_parsed` checks in
+  the kernel that the header-only parser (#154) reads exactly them from the file
+  (`ElfHeaders.parsedFor`, about 1 s).
 - Negatives:
   - B2's code does not bind the original image;
   - the images differ inside the region;
@@ -819,6 +821,54 @@ mixed model does not decode yet (coord 17:40: compressed c.lui/c.lw/c.sw/c.addiw
 fence, the A extension, F/D arithmetic, fcsr). Until C extends RV64Mixed, H-safe is false for
 person's real run, and so is H-total.
 
+## 15. Discharging H-cfi and H-miss by scans (Rel/ReplaceMixedCfi, Rel/ReplaceMixedMiss)
+
+**H-cfi.** A machine step's next pc is one of the instruction's static successors (`staticSuccs`,
+`step_succ`):
+- the fall-through;
+- a `jal` target;
+- a branch target or the fall-through.
+
+`jalr` and `ecall` have none. They are dynamic.
+
+`cfiHyp_of_scan` reduces `CfiHyp` to three facts:
+- a Bool scan `cfiOk`: at every pc outside `D`, no static successor lies in `D` except its
+  entry;
+- the start state is not strictly inside `D`;
+- **H-dyn** (`DynHyp`): a reached dynamic jump or `ecall` outside `D` does not land strictly
+  inside it.
+
+The scan covers every 2-aligned pc of the image, including pcs that fall in the middle of an
+instruction. It does not need to know which pcs are reachable.
+
+Cost of the scan:
+- Reading each byte through the tree embedding is a 17-level descent. In the kernel that costs
+  about 0.13 MB and 0.75 ms per byte (oom-log 17:47). The scan therefore walks the tree's 8-byte
+  leaves in order (`walkT`). It checks each leaf's halfwords from that leaf and its successor
+  (`chkLeaf`, `pairGet`).
+- Most halfwords are filtered on the opcode bits (`jumpLike`): only an ordinary `jal`/branch
+  opcode or a compressed `c.j`/`c.beqz`/`c.bnez` can have a successor other than the
+  fall-through. Those halfwords, and those whose fall-through meets `D`, are decoded fully.
+- The filter is proved sound in three parts:
+  - `decode_jal` and `decode_branch` for the base decoder;
+  - the compressed decoder, checked on all 2^16 halfwords in eight kernel chunks (about 22 s);
+  - `succs_fall`.
+
+  The compressed check would become a structural proof if `decodeCompressed` were not private.
+- `cfiOk_of_walks` assembles walks that cover the text into `cfiOk` at every pc.
+
+Person, `RelTests/PersonCfi`:
+- The text of person-orig is scanned in eight chunks of 48 KB; together they take about 5 minutes.
+- `person_l4_dyn` and `person_prefix_dyn` replace H-cfi with H-dyn.
+- The compiled check found no pc of person's text with a static successor strictly inside
+  requant. There are 3,597 dynamic positions.
+
+**H-miss.** `missHypM_of_sp` splits it by the load's base register:
+- **H-sp** (`SpHypM`): at reached states outside the region, `sp ≥ zhi + 2048` and
+  `sp + 2055 < 2^64`. The stack stays above the code, so every `sp`-based load misses the zone.
+- **H-miss-rest** (`MissRestM`): loads with another base miss the zone.
+
+Only loads read memory (`evs_rd`). In person, sp-based loads are 8,560 of the 23,888 static loads.
 ## 16. H-entry and H-sys from checks (Rel/ReplaceMixedEntry, Rel/ReplaceMixedSys)
 
 Both follow the pattern of H-cfi (`cfiHyp_of_scan`): Boolean checks over the original's image,

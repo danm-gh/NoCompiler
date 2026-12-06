@@ -102,8 +102,7 @@ theorem capForW_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {
   obtain ⟨hex, hc⟩ := hc
   split at hc
   · rename_i b hk
-    simp only [Bool.and_eq_true] at hc
-    obtain ⟨⟨hg, hlo⟩, hhi⟩ := hc
+    obtain ⟨⟨hg, hlo⟩, hhi⟩ := Generic.Typed.byteAccessCheck_spec.mp hc
     obtain ⟨-, hbyte, hst, -⟩ := held_range C h hcm hk hn hw hg hlo hhi
     exact ⟨hbyte hex, canWrite_of_bytes _ n w (fun i hi => C.mappedW _ (hbyte hex i hi)), hst⟩
   · cases hc
@@ -121,8 +120,7 @@ theorem capForW_caps {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {�
   obtain ⟨hex, hc⟩ := hc
   split at hc
   · rename_i b hk
-    simp only [Bool.and_eq_true] at hc
-    obtain ⟨⟨hg, hlo⟩, hhi⟩ := hc
+    obtain ⟨⟨hg, hlo⟩, hhi⟩ := Generic.Typed.byteAccessCheck_spec.mp hc
     obtain ⟨-, -, -, hloc⟩ := held_range C h hcm hk hn hw hg hlo hhi
     intro i hi
     rcases hloc i hi with ⟨hcm, hx⟩ | ⟨hcm, hx⟩
@@ -330,7 +328,7 @@ theorem strSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} 
     apply key
     rotate_left
     · -- the 4-byte slots
-      unfold Fn.slots4After
+      unfold Fn.slots4After Generic.Typed.Slots.after Generic.Typed.Slots.keep
       cases hoff : f.offOf e with
       | none => simp
       | some c =>
@@ -379,7 +377,7 @@ theorem strSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} 
               omega
             · exact hkept p hp
           · exact hkept
-    unfold Fn.slotsAfter
+    unfold Fn.slotsAfter Generic.Typed.Slots.after Generic.Typed.Slots.keep
     cases hoff : f.offOf e with
     | none => simp
     | some c =>

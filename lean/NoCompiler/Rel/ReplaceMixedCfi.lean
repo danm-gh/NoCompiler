@@ -15,7 +15,7 @@ namespace NoCompiler.Rel.ReplaceMixed
 open NoCompiler NoCompiler.Shared NoCompiler.Rel
 open NoCompiler.Rel.RV64Mixed (Image Width Operation decodeFetched)
 open NoCompiler.Rel.ReplaceCtxRV64 (SysEnv)
-open NoCompiler.Rel.ReplaceMixedElf (fetchG)
+open NoCompiler.Rel.ReplaceMixedElf (fetchG fetchG_congr)
 
 /-- The static successors of an integer instruction at `pc` (`next` the fall-through). -/
 def succI (pc next : Word) : Instr → Option (List Word)
@@ -257,6 +257,306 @@ theorem succs_fall {raw : Width × BitVec 32} {op : Operation} (pc : Word)
        | branch o a b off =>
          exact absurd (decode_branch hi) fun h => hjo _ (by simpa [bits] using h) (.inr rfl)
        | _ => simp [staticSuccs, succI])
+
+/-! ## Scanning a tree-embedded file leaf by leaf
+
+Reading every byte through `getP` costs a 17-level descent; the scan instead walks the tree's
+8-byte leaves in order (`walkT`), each with its successor leaf, and checks the halfwords of each
+leaf from those two leaves only (`chkLeaf`). -/
+
+open NoCompiler.Rel.ReplaceMixedElf (PTree getP leafByte toByte)
+
+/-- Leaf `q` of the tree. -/
+def leafAt : (d : Nat) → PTree d → Nat → Nat
+  | 0, c, _ => c
+  | d + 1, t, q => if q < 2 ^ d then leafAt d t.1 q else leafAt d t.2 (q - 2 ^ d)
+
+theorem getP_leaf : ∀ (d : Nat) (t : PTree d) (q r : Nat), q < 2 ^ d → r < 8 →
+    getP d t (8 * q + r) = some (leafByte (leafAt d t q) r)
+  | 0, c, q, r, hq, hr => by
+    have : q = 0 := by simp at hq; omega
+    subst this
+    simp [getP, leafAt, hr]
+  | d + 1, t, q, r, hq, hr => by
+    simp only [getP, leafAt]
+    rw [Nat.pow_succ] at hq
+    by_cases h : q < 2 ^ d
+    · rw [if_pos (by omega), if_pos h]
+      exact getP_leaf d t.1 q r h hr
+    · rw [if_neg (by omega), if_neg h]
+      have e : 8 * q + r - 8 * 2 ^ d = 8 * (q - 2 ^ d) + r := by omega
+      rw [e]
+      exact getP_leaf d t.2 _ r (by omega) hr
+
+/-- `chk off c nxt` at every leaf `c` (file offset `off`, successor leaf `nxt`) meeting
+    `[lo, hi)`; subtrees outside the range are skipped. -/
+def walkT (chk : Nat → Nat → Nat → Bool) (lo hi : Nat) : (d : Nat) → PTree d → Nat → Nat → Bool
+  | 0, c, off, nxt => chk off c nxt
+  | d + 1, t, off, nxt =>
+    (decide (off + 8 * 2 ^ (d + 1) ≤ lo) || decide (hi ≤ off)) ||
+      (walkT chk lo hi d t.1 off (leafAt d t.2 0) && walkT chk lo hi d t.2 (off + 8 * 2 ^ d) nxt)
+
+theorem walkT_sound {chk : Nat → Nat → Nat → Bool} {lo hi : Nat} :
+    ∀ (d : Nat) (t : PTree d) (off nxt : Nat), walkT chk lo hi d t off nxt = true →
+    ∀ q < 2 ^ d, lo < off + 8 * q + 8 → off + 8 * q < hi →
+      chk (off + 8 * q) (leafAt d t q) (if q + 1 < 2 ^ d then leafAt d t (q + 1) else nxt) = true
+  | 0, c, off, nxt, h, q, hq, _, _ => by
+    have : q = 0 := by simp at hq; omega
+    subst this
+    simpa [walkT, leafAt] using h
+  | d + 1, t, off, nxt, h, q, hq, h1, h2 => by
+    simp only [walkT, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at h
+    rw [Nat.pow_succ] at hq h
+    have l0 : ∀ q', q' < 2 ^ d → leafAt (d + 1) t q' = leafAt d t.1 q' := fun q' h' => by
+      simp only [leafAt]; rw [if_pos h']
+    have l1 : ∀ q', 2 ^ d ≤ q' → leafAt (d + 1) t q' = leafAt d t.2 (q' - 2 ^ d) := fun q' h' => by
+      simp only [leafAt]; rw [if_neg (by omega)]
+    rcases h with (h | h) | ⟨hl, hr⟩
+    · omega
+    · omega
+    · rw [Nat.pow_succ]
+      by_cases hq' : q < 2 ^ d
+      · have := walkT_sound d t.1 off _ hl q hq' h1 h2
+        rw [l0 q hq']
+        by_cases hq1 : q + 1 < 2 ^ d
+        · rw [if_pos hq1] at this
+          rw [if_pos (by omega), l0 _ hq1]
+          exact this
+        · rw [if_neg hq1] at this
+          have e : q + 1 = 2 ^ d := by omega
+          rw [if_pos (by omega), l1 _ (by omega), e, Nat.sub_self]
+          exact this
+      · have := walkT_sound d t.2 (off + 8 * 2 ^ d) nxt hr (q - 2 ^ d) (by omega) (by omega)
+          (by omega)
+        have e1 : off + 8 * 2 ^ d + 8 * (q - 2 ^ d) = off + 8 * q := by omega
+        rw [e1] at this
+        rw [l1 q (by omega)]
+        by_cases hq1 : q + 1 < 2 ^ d * 2
+        · have e2 : q + 1 - 2 ^ d = q - 2 ^ d + 1 := by omega
+          rw [if_pos (by omega)] at this
+          rw [if_pos hq1, l1 _ (by omega), e2]
+          exact this
+        · rw [if_neg (by omega)] at this
+          rw [if_neg hq1]
+          exact this
+
+/-- What a successful `fetchG` read: an aligned pc at or above the base, the two low bytes, and
+    the halfword they form (the whole word when compressed). -/
+theorem fetchG_some {get : Nat → Option Byte} {base pc : Word} {raw : Width × BitVec 32}
+    (h : fetchG get base pc = some raw) :
+    aligned pc 2 ∧ ¬ pc < base ∧ ∃ a b, get (pc - base).toNat = some a ∧
+      get ((pc - base).toNat + 1) = some b ∧ raw.2.toNat % 65536 = a.toNat + 256 * b.toNat ∧
+      (raw.1 = .compressed → raw.2.toNat < 65536) := by
+  unfold fetchG at h
+  split at h
+  · cases h
+  · rename_i hc
+    simp only [Bool.or_eq_true, Bool.not_eq_true', decide_eq_false_iff_not, decide_eq_true_eq,
+      not_or, Decidable.not_not] at hc
+    refine ⟨hc.1, hc.2, ?_⟩
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨a, ha, b, hb, h⟩ := h
+    have ha8 := a.isLt
+    have hb8 := b.isLt
+    refine ⟨a, b, ha, hb, ?_⟩
+    split at h
+    · cases h
+      simp only [BitVec.toNat_ofNat]
+      exact ⟨by omega, fun _ => by omega⟩
+    · split at h
+      · cases h
+      · simp only [Option.bind_eq_some_iff] at h
+        obtain ⟨c, _, d, _, h⟩ := h
+        cases h
+        have hc8 := c.isLt
+        have hd8 := d.isLt
+        simp only [BitVec.toNat_ofNat]
+        constructor
+        · omega
+        · intro h; cases h
+
+/-- The byte at file offset `x` from the leaf `c` at file offset `off` or its successor `nxt`. -/
+def leafPair (off c nxt x : Nat) : UInt8 := leafByte (if x < off + 8 then c else nxt) (x % 8)
+
+/-- The text (`TS` bytes at file offset `T0` of a file of `FS` bytes) read through the tree. -/
+def treeGet (d : Nat) (t : PTree d) (T0 TS FS j : Nat) : Option Byte :=
+  if j < TS then (if T0 + j < FS then getP d t (T0 + j) else none).map toByte else none
+
+/-- The same text read from two leaves only. -/
+def pairGet (T0 TS FS off c nxt j : Nat) : Option Byte :=
+  if j < TS then (if T0 + j < FS then some (leafPair off c nxt (T0 + j)) else none).map toByte
+  else none
+
+/-- The check of the halfword at file offset `x` (pc `base + x - T0`): `cfiOk` read from the two
+    leaves, only where the halfword is jump-like or the fall-through meets `D`. -/
+def hwChk (base T0 TS FS : Nat) (D : Dom) (e : Word) (off c nxt x : Nat) : Bool :=
+  if jumpLike ((leafPair off c nxt x).toNat + 256 * (leafPair off c nxt (x + 1)).toNat) ||
+      decide (D.mem (BitVec.ofNat 64 (base + (x - T0)) + 2)) ||
+      decide (D.mem (BitVec.ofNat 64 (base + (x - T0)) + 4)) then
+    cfiOk (fetchG (pairGet T0 TS FS off c nxt) (BitVec.ofNat 64 base)) D e
+      (BitVec.ofNat 64 (base + (x - T0)))
+  else true
+
+/-- `hwChk` at the halfword `off + r`, if it lies in the text and in `[lo, hi)`. -/
+def hwAt (base T0 TS FS : Nat) (D : Dom) (e : Word) (lo hi off c nxt r : Nat) : Bool :=
+  !(decide (lo ≤ off + r) && decide (off + r < hi) && decide (T0 ≤ off + r) &&
+      decide (off + r < T0 + TS)) ||
+    hwChk base T0 TS FS D e off c nxt (off + r)
+
+/-- The four halfwords of the leaf at `off`. -/
+def chkLeaf (base T0 TS FS : Nat) (D : Dom) (e : Word) (lo hi off c nxt : Nat) : Bool :=
+  hwAt base T0 TS FS D e lo hi off c nxt 0 && hwAt base T0 TS FS D e lo hi off c nxt 2 &&
+    hwAt base T0 TS FS D e lo hi off c nxt 4 && hwAt base T0 TS FS D e lo hi off c nxt 6
+
+theorem pairGet_some {T0 TS FS off c nxt j : Nat} {a : Byte}
+    (h : pairGet T0 TS FS off c nxt j = some a) : a = toByte (leafPair off c nxt (T0 + j)) := by
+  unfold pairGet at h
+  split at h
+  · split at h
+    · simp only [Option.map_some, Option.some.injEq] at h; exact h.symm
+    · cases h
+  · cases h
+
+theorem cfiOk_congr {f g : Word → Option (Width × BitVec 32)} {D : Dom} {e pc : Word}
+    (h : f pc = g pc) : cfiOk f D e pc = cfiOk g D e pc := by
+  simp only [cfiOk, h]
+
+theorem cfiOk_none {f : Word → Option (Width × BitVec 32)} {D : Dom} {e pc : Word}
+    (h : f pc = none) : cfiOk f D e pc = true := by
+  simp [cfiOk, h]
+
+/-- Where the halfword is not jump-like and the fall-through misses `D`, `cfiOk` holds. -/
+theorem cfiOk_fall {get : Nat → Option Byte} {base : Word} {D : Dom} {e pc : Word}
+    (h2 : ¬ D.mem (pc + 2)) (h4 : ¬ D.mem (pc + 4))
+    (hj : ∀ a b, get (pc - base).toNat = some a → get ((pc - base).toNat + 1) = some b →
+      jumpLike (a.toNat + 256 * b.toNat) = false) :
+    cfiOk (fetchG get base) D e pc = true := by
+  cases hf : fetchG get base pc with
+  | none => exact cfiOk_none hf
+  | some raw =>
+    obtain ⟨_, _, a, b, ha, hb, hlow, hc⟩ := fetchG_some hf
+    have hjr : jumpLike (raw.2.toNat % 65536) = false := by rw [hlow]; exact hj a b ha hb
+    unfold cfiOk
+    rw [hf]
+    cases hd : decodeFetched raw with
+    | none => simp [hd]
+    | some op =>
+      rcases succs_fall pc hd hc hjr with hs | hs
+      · simp [hd, hs]
+      · obtain ⟨wd, x⟩ := raw
+        cases wd <;> simp_all [RV64Mixed.Width.bytes]
+
+/-- The two-leaf reader agrees with the tree reader on the four bytes at text offset `j`
+    (file offset `x = T0 + j` in leaf `q`, `x % 8` even so the four bytes lie in leaves `q` and
+    `q + 1`). -/
+theorem pairGet_eq {d : Nat} {t : PTree d} {T0 TS FS q j : Nat} (hFS : FS ≤ 8 * 2 ^ d)
+    (hq : (T0 + j) / 8 = q) (hr : (T0 + j) % 8 ≤ 6) (k : Nat) (hk : k < 4) :
+    pairGet T0 TS FS (8 * q) (leafAt d t q) (if q + 1 < 2 ^ d then leafAt d t (q + 1) else 0)
+      (j + k) = treeGet d t T0 TS FS (j + k) := by
+  unfold pairGet treeGet
+  by_cases h1 : j + k < TS
+  · rw [if_pos h1, if_pos h1]
+    by_cases h2 : T0 + (j + k) < FS
+    · rw [if_pos h2, if_pos h2]
+      congr 1
+      unfold leafPair
+      by_cases h3 : T0 + (j + k) < 8 * q + 8
+      · rw [if_pos h3]
+        have e : T0 + (j + k) = 8 * q + (T0 + (j + k)) % 8 := by omega
+        have hq' : q < 2 ^ d := by omega
+        rw [e, getP_leaf d t q _ hq' (Nat.mod_lt _ (by omega)), ← e]
+      · rw [if_neg h3]
+        have hq1 : q + 1 < 2 ^ d := by omega
+        rw [if_pos hq1]
+        have e : T0 + (j + k) = 8 * (q + 1) + (T0 + (j + k)) % 8 := by omega
+        rw [e, getP_leaf d t (q + 1) _ hq1 (Nat.mod_lt _ (by omega)), ← e]
+    · rw [if_neg h2, if_neg h2]
+  · rw [if_neg h1, if_neg h1]
+
+/-- **H-cfi's scan from leaf walks**: when walks of the tree (`walkT` with `chkLeaf`) cover every
+    file offset of the text, `cfiOk` holds at every pc of the text image read through the tree. -/
+theorem cfiOk_of_walks {d : Nat} {t : PTree d} {base T0 TS FS : Nat} {D : Dom} {e : Word}
+    (hFS : FS ≤ 8 * 2 ^ d) (hTS : T0 + TS ≤ FS) (hT0 : T0 % 2 = 0) (hb : base % 2 = 0)
+    (hw : base + TS < 2 ^ 64)
+    (hwalk : ∀ x, T0 ≤ x → x < T0 + TS → ∃ lo hi, lo ≤ x ∧ x < hi ∧
+      walkT (chkLeaf base T0 TS FS D e lo hi) lo hi d t 0 0 = true) :
+    ∀ pc, cfiOk (fetchG (treeGet d t T0 TS FS) (BitVec.ofNat 64 base)) D e pc = true := by
+  intro pc
+  cases hf : fetchG (treeGet d t T0 TS FS) (BitVec.ofNat 64 base) pc with
+  | none => exact cfiOk_none hf
+  | some raw =>
+    obtain ⟨hal, hge, a, b, ha, _, _, _⟩ := fetchG_some hf
+    have hjT : (pc - BitVec.ofNat 64 base).toNat < TS := by
+      unfold treeGet at ha; split at ha
+      · assumption
+      · cases ha
+    have hbase : (BitVec.ofNat 64 base).toNat = base := by
+      simp only [BitVec.toNat_ofNat]; omega
+    have hge' : base ≤ pc.toNat := by
+      simp only [BitVec.lt_def, hbase] at hge; omega
+    have hj : (pc - BitVec.ofNat 64 base).toNat = pc.toNat - base := by
+      rw [BitVec.toNat_sub, hbase]; omega
+    rw [hj] at hjT
+    generalize hJ : pc.toNat - base = j at hjT hj
+    have hpc : BitVec.ofNat 64 (base + j) = pc := by
+      apply BitVec.eq_of_toNat_eq; simp only [BitVec.toNat_ofNat]; omega
+    have hjeven : j % 2 = 0 := by
+      unfold aligned at hal; omega
+    obtain ⟨lo, hi, hlo, hhi, hwk⟩ := hwalk (T0 + j) (by omega) (by omega)
+    have ws := walkT_sound d t 0 0 hwk ((T0 + j) / 8) (by omega) (by omega) (by omega)
+    simp only [Nat.zero_add] at ws
+    generalize hq : (T0 + j) / 8 = q at ws
+    have hr : (T0 + j) % 8 = 0 ∨ (T0 + j) % 8 = 2 ∨ (T0 + j) % 8 = 4 ∨ (T0 + j) % 8 = 6 := by
+      omega
+    have hx : 8 * q + (T0 + j) % 8 = T0 + j := by omega
+    have hh : hwChk base T0 TS FS D e (8 * q) (leafAt d t q)
+        (if q + 1 < 2 ^ d then leafAt d t (q + 1) else 0) (T0 + j) = true := by
+      simp only [chkLeaf, Bool.and_eq_true] at ws
+      obtain ⟨⟨⟨w0, w2⟩, w4⟩, w6⟩ := ws
+      have pick : ∀ r, hwAt base T0 TS FS D e lo hi (8 * q) (leafAt d t q)
+          (if q + 1 < 2 ^ d then leafAt d t (q + 1) else 0) r = true → 8 * q + r = T0 + j →
+          hwChk base T0 TS FS D e (8 * q) (leafAt d t q)
+            (if q + 1 < 2 ^ d then leafAt d t (q + 1) else 0) (T0 + j) = true := by
+        intro r h e
+        simp only [hwAt, Bool.or_eq_true, Bool.not_eq_true', Bool.and_eq_false_iff,
+          decide_eq_false_iff_not, e] at h
+        rcases h with (((h | h) | h) | h) | h
+        all_goals first | exact h | omega
+      rcases hr with h | h | h | h
+      · exact pick 0 w0 (by omega)
+      · exact pick 2 w2 (by omega)
+      · exact pick 4 w4 (by omega)
+      · exact pick 6 w6 (by omega)
+    have hagree := fun k (hk : k < 4) =>
+      pairGet_eq (t := t) (TS := TS) hFS hq (by omega) k hk
+    have hxj : T0 + j - T0 = j := by omega
+    generalize (if q + 1 < 2 ^ d then leafAt d t (q + 1) else 0) = nxt at hh hagree
+    unfold hwChk at hh
+    rw [hxj, hpc] at hh
+    split at hh
+    · rw [cfiOk_congr (fetchG_congr (g := treeGet d t T0 TS FS) (base := BitVec.ofNat 64 base)
+        (pc := pc) (h := pairGet T0 TS FS (8 * q) (leafAt d t q) nxt) (fun k hk => by
+          rw [hj]; exact (hagree k hk).symm))]
+      exact hh
+    · rename_i hn
+      simp only [Bool.or_eq_true, decide_eq_true_eq, not_or] at hn
+      obtain ⟨⟨hn1, hn2⟩, hn3⟩ := hn
+      refine cfiOk_fall hn2 hn3 fun a' b' ha' hb' => ?_
+      rw [hj] at ha' hb'
+      have h0 := hagree 0 (by omega)
+      simp only [Nat.add_zero] at h0
+      rw [← h0] at ha'
+      rw [← hagree 1 (by omega)] at hb'
+      have ea := pairGet_some ha'
+      have eb := pairGet_some hb'
+      subst ea eb
+      have e1 : T0 + (j + 1) = T0 + j + 1 := by omega
+      rw [e1] at *
+      simp only [toByte, BitVec.toNat_ofNat]
+      have u1 := (leafPair (8 * q) (leafAt d t q) nxt (T0 + j)).toNat_lt
+      have u2 := (leafPair (8 * q) (leafAt d t q) nxt (T0 + j + 1)).toNat_lt
+      rw [Nat.mod_eq_of_lt u1, Nat.mod_eq_of_lt u2]
+      simpa using hn1
 
 section
 variable (E : SysEnv) (imgL : Image) (P : Dom) (s0 : RV64Mixed.State)

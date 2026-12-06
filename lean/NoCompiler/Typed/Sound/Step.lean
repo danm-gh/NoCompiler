@@ -30,38 +30,15 @@ theorem Inv.write {S : STy} {s : State} {ι ι' : Val} {F : TokFp} (hI : Inv f T
     · intro p hp'; rcases List.mem_append.1 hp' with h | h
       · exact hps p h
       · exact hI'.facts p (by simp only [STy.setReg, if_neg h0] at h; exact h)
-    · intro p hp'
-      have hp'' : p ∈ (S.setReg rd e).regs := hp'
-      simp only [STy.setReg, if_neg h0] at hp''
-      simp only [State.setPc_reg, State.reg_setReg]
-      split
-      · rename_i hz
-        have hm : p ∈ S.regs := by
-          cases e with
-          | some e0 =>
-            simp only [List.mem_cons, List.mem_filter] at hp''
-            rcases hp'' with h | ⟨h, -⟩
-            · subst h; exact absurd hz h0
-            · exact h
-          | none => simp only [List.mem_filter] at hp''; exact hp''.1
-        have := hI'.regs p hm
-        simp only [State.reg, hz, if_true] at this; exact this
-      · split
-        · rename_i hz hq
-          cases e with
-          | some e0 =>
-            simp only [List.mem_cons, List.mem_filter, bne_iff_ne] at hp''
-            rcases hp'' with hp'' | ⟨-, hne⟩
-            · subst hp''; exact he e0 rfl h0
-            · exact absurd hq hne
-          | none => simp only [List.mem_filter, bne_iff_ne] at hp''; exact absurd hq hp''.2
-        · cases e with
-          | some e0 =>
-            simp only [List.mem_cons, List.mem_filter] at hp''
-            rcases hp'' with hp'' | ⟨hm, -⟩
-            · subst hp''; rename_i hq; exact absurd rfl hq
-            · exact hI'.regs p hm
-          | none => simp only [List.mem_filter] at hp''; exact hI'.regs p hp''.1
+    · have hother : ∀ x, x ≠ rd → ((s.setReg rd v).setPc pc).reg x = s.reg x := fun x hx => by
+        rw [State.setPc_reg, State.reg_setReg_other _ _ _ _ hx]
+      show Generic.Typed.RegsHold (S.setReg rd e).regs _ ι'
+      simp only [STy.setReg, if_neg h0]
+      cases e with
+      | some e0 =>
+        refine Generic.Typed.RegsHold.set hI'.regs hother ?_
+        rw [State.setPc_reg, State.reg_setReg_same _ _ _ h0]; exact he e0 rfl h0
+      | none => exact Generic.Typed.RegsHold.drop hI'.regs hother
     · simpa [STy.addFacts, STy.setReg, h0] using hI'.valid
     · simpa [STy.addFacts, STy.setReg, h0] using hI'.sep
     · simpa [STy.addFacts, STy.setReg, h0] using hI'.stack
