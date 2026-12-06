@@ -941,20 +941,19 @@ private theorem flowJump_sound {prof : Profile} {ρ : Env} {q q' : Side} {s : St
   · cases hjump
     refine ⟨?_, hq.2⟩
     exact congrArg (BitVec.zeroExtend 64) haddr.symm
-  · rename_i mask
+  · rename_i t _
     split at hjump
-    · rename_i hm
+    · rename_i hret
       cases hjump
-      subst mask
       refine ⟨?_, hq.2⟩
       change addr.zeroExtend 64 = retPc32 (ρ.w 14)
-      have heq : (retPc32 (ρ.w 14)).truncate 32 = addr := haddr
+      have heq : (retPc32 (ρ.w 14)).truncate 32 = addr := by
+        rw [← isEntryRetPc32_sound hret]; exact haddr
       rw [← heq, zeroExtend_truncate_eq]
       unfold retPc32
       rw [BitVec.toNat_and]
       exact Nat.lt_of_le_of_lt Nat.and_le_right (show (0xFFFFFFFE#64).toNat < 2 ^ 32 by decide)
     · cases hjump
-  · cases hjump
 
 private theorem rep_writeIT {prof : Profile} {ρ : Env} {σ : Side} {s : State}
     (h : Rep prof ρ σ s) (it : BitVec 8) :

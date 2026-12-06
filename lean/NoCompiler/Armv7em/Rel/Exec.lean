@@ -219,15 +219,31 @@ def storeRegsT (p : Word) (m base : Tm) (σ : Side) : List Reg4 → Tm
     let m' := .st 4 m base (rd32 p σ r)
     storeRegsT p m' (zx32T (nf (.rop .add base (.lit 4#64)))) σ rs
 
+/-- Syntactic check that `t` denotes the 32-bit entry link register `r14` (either unmasked
+    `.var 14`, or masked to 32 bits as stored by `push {..., lr}` and loaded by `pop {..., pc}`). -/
+def isEntryLink32 : Tm → Bool
+  | .var 14 => true
+  | .rop .and (.var 14) (.lit 0xFFFFFFFF#64) => true
+  | .rop .and (.lit 0xFFFFFFFF#64) (.var 14) => true
+  | _ => false
+
+/-- Syntactic check that `t` denotes the cleared 32-bit return address `r14 & 0xFFFFFFFE`. -/
+def isEntryRetPc32 : Tm → Bool
+  | .rop .and t (.lit 0xFFFFFFFE#64) => isEntryLink32 t
+  | .rop .and (.lit 0xFFFFFFFE#64) t => isEntryLink32 t
+  | _ => false
+
 /-- Return/interworking jump through a symbolic target `t` (matching `bxWritePC`). -/
 def bxRes (σ : Side) (nextIT : BitVec 8) (t : Tm) : Res :=
-  match t with
-  | .var i => if i == 14 then .next (setIT { σ with pc := none } nextIT) else .stuck
-  | .lit w =>
-    match bxWritePC (w.truncate 32) with
-    | some tgt => .next (setIT { σ with pc := some (tgt.zeroExtend 64) } nextIT)
-    | none => .dead
-  | _ => .stuck
+  if isEntryLink32 t then
+    .next (setIT { σ with pc := none } nextIT)
+  else
+    match t with
+    | .lit w =>
+      match bxWritePC (w.truncate 32) with
+      | some tgt => .next (setIT { σ with pc := some (tgt.zeroExtend 64) } nextIT)
+      | none => .dead
+    | _ => .stuck
 
 /-! ## Single-instruction symbolic execution -/
 
@@ -507,9 +523,7 @@ def guardAlignment (σ : Side) (scratch : Option Tm) : Shared.CExp 32 Lower.Reg 
 /-- Recognize the 32-bit entry link with its Thumb bit cleared. -/
 def flowJump (σ : Side) : Tm → Option Side
   | .lit target => some { σ with pc := some ((target.truncate 32).zeroExtend 64) }
-  | .rop .and (.var 14) (.lit mask) =>
-    if mask = 0xFFFFFFFE#64 then some { σ with pc := none } else none
-  | _ => none
+  | t => if isEntryRetPc32 t then some { σ with pc := none } else none
 
 def flowCarry (σ : Side) (scratch : Option Tm) : Shared.CExp 32 Lower.Reg → Option Tm
   | .flag .c => none
