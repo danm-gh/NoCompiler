@@ -20,9 +20,13 @@ that these images are what the ELF files deliver (docs/deployment/elf-image.md):
 namespace NoCompiler.Deployment.Image
 open Lean Elab Term
 
-/-- The bytes of an ELF file, read during elaboration (the kernel then checks the literal). -/
+/-- The bytes of an ELF file, read during elaboration (the kernel then checks the literal). A
+relative path is relative to the directory of the Lean file (checked-in instances). -/
 elab "elf_file " file:str : term => do
-  let bytes ← IO.FS.readBinFile file.getString
+  let given := System.FilePath.mk file.getString
+  let here := System.FilePath.mk (← getFileName)
+  let path := if given.isAbsolute then given else (here.parent.getD ".") / given
+  let bytes ← IO.FS.readBinFile path
   let literals : Array (TSyntax `term) := bytes.data.map fun b =>
     ⟨Syntax.mkNumLit (toString b.toNat)⟩
   elabTerm (← `(ByteArray.mk #[$[$literals],*])) none
