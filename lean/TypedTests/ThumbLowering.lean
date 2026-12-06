@@ -353,6 +353,21 @@ example : loadTrackedSlot (-4) = some (.lit 37) := by decide +kernel
 -- Semantic negative: the stack read would extend past the entry SP.
 example : loadTrackedSlot 0 = none := by decide +kernel
 
+private def stackReturn (trackLink : Bool) : Bool :=
+  let fn := literalFn 0
+  let start := (fn.tyAt 0).getD { regs := [] }
+  let beforePop := start.setReg Reg4.sp ((NoCompiler.Typed.IExpr.var 9).sub (.lit 4))
+  let beforePop := if trackLink then beforePop.setSlot4 (-4) (.var 0) else beforePop
+  let sig := { fn.sig with stack := 4, borrow := [] }
+  let fn := { fn with sig, types := [(0, start), (1, beforePop)] }
+  fn.check .base ⟨0x1000#32, #[0xb500#16, 0xbd00#16]⟩
+
+-- PUSH saves the entry link. POP restores SP and returns through the tracked word.
+example : stackReturn true = true := by decide +kernel
+
+-- Unsupported without a certificate that identifies the saved link word.
+example : stackReturn false = false := by decide +kernel
+
 example : run (.strd Reg4.r0 Reg4.r1 Reg4.r2 (.off 4)) { entry with itState := 0 } =
     some (some 0x1004#32, [.wr 4#32 4, .wr 8#32 4]) := by decide +kernel
 

@@ -507,38 +507,39 @@ def isa (prof : Profile) : IsaLowering 32 where
     cases exec prof i s <;> rfl
 
 /-- Strip the taken IT wrappers, retaining data-dependent branches in the micro-op tree. -/
-def takenBody (width : Nat) : List Op → Option (List Op)
+def takenBody (width : Nat) (allowBranch : Bool) : List Op → Option (List Op)
   | [.ite cond yes no] => do
-    let yes' ← takenBody width yes
-    let no' ← takenBody width no
+    let yes' ← takenBody width allowBranch yes
+    let no' ← takenBody width allowBranch no
     some [.ite cond yes' no']
   | .opaque .itActive [none] [] :: .guard (.eq (.reg none) (.lit zero)) :: ops => do
     if zero != 0#32 then none else
-      let body ← takenBody width ops
+      let body ← takenBody width allowBranch ops
       some (outsideIT ++ body)
-  | ops => linearBody width ops
+  | ops => linearBody width allowBranch ops
 termination_by ops => sizeOf ops
 
-theorem takenBody_run {width : Nat} {ops body : List Op} {s : State}
-    (h : takenBody width ops = some body)
-    (hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = false) :
+theorem takenBody_run {width : Nat} {allowBranch : Bool} {ops body : List Op} {s : State}
+    (h : takenBody width allowBranch ops = some body)
+    (hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = false)
+    (hbranch : allowBranch = true → (s.inITBlock && !s.lastInITBlock) = false) :
     MOp.run sem ops (view s) = seqR (MOp.run sem body (view s)) (fun m => (.ok (m.setReg none 0), [])) := by
   unfold takenBody at h
   split at h
   next cond yes no =>
-    cases hy : takenBody width yes <;> cases hn : takenBody width no <;>
+    cases hy : takenBody width allowBranch yes <;> cases hn : takenBody width allowBranch no <;>
       simp [hy, hn] at h
     subst body
     rw [runSingleCond, runSingleCond]
     split
-    · exact takenBody_run hy hs
-    · exact takenBody_run hn hs
+    · exact takenBody_run hy hs hbranch
+    · exact takenBody_run hn hs hbranch
   next zero ops =>
     by_cases hz : zero = 0#32 <;> simp [hz] at h
     subst zero
-    cases hbody : takenBody width ops <;> simp [hbody] at h
+    cases hbody : takenBody width allowBranch ops <;> simp [hbody] at h
     subst body
-    have ih := takenBody_run hbody hs
+    have ih := takenBody_run hbody hs hbranch
     have hpfx : MOp.run sem outsideIT (view s) =
         (if s.itState.toNat &&& 15 = 0 then .ok (view s) else .fault, []) := by
       by_cases hit : s.itState.toNat &&& 15 = 0
@@ -552,7 +553,12 @@ theorem takenBody_run {width : Nat} {ops body : List Op} {s : State}
       outsideIT ++ ops from rfl, MOp.run_append, MOp.run_append, hpfx]
     by_cases hit : s.itState.toNat &&& 15 = 0 <;> simp [hit, seqR, ih]
   next =>
-    rw [linearBody_sound h, withIT_linear_run, hs]
+    obtain ⟨branch, rfl, hb⟩ := linearBody_sound h
+    have hl : (s.inITBlock && branch && !s.lastInITBlock) = false := by
+      cases hbr : branch
+      · simp
+      · simpa using hbranch (hb hbr)
+    rw [withIT_branch_run, hl, hs]
     rfl
 termination_by sizeOf ops
 
