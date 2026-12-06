@@ -806,4 +806,19 @@ theorem refineWS {E : SysEnv} {imgL imgR : Image} {P : Dom} {s0 : RV64Mixed.Stat
     (exitStackHyp_of_ret hret hw) (sysHypW_of_regs hloc hsm hsd hss hdead hno hfetch)
 
 
+/-! ## Empty exception lists -/
+
+theorem deadJumpHyp_nil {E : SysEnv} {imgL : Image} {P : Dom} {s0 : RV64Mixed.State}
+    {K : DeadMap} : DeadJumpHyp E imgL P s0 K [] := by
+  intro _ _ _ _ hx; simp at hx
+
+theorem deadStackReadHyp_nil {E : SysEnv} {imgL : Image} {P : Dom} {s0 : RV64Mixed.State}
+    {S : StackMap} : DeadStackReadHyp E imgL P s0 S [] := by
+  intro _ _ _ hx; simp at hx
+
+theorem deadStackJumpHyp_nil {E : SysEnv} {imgL : Image} {P : Dom} {s0 : RV64Mixed.State}
+    {S : StackMap} : DeadStackJumpHyp E imgL P s0 S [] := by
+  intro _ _ _ _ hx; simp at hx
+
+
 end NoCompiler.Rel.ReplaceMixed
