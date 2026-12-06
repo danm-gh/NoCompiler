@@ -69,3 +69,4 @@ modules. Shared-module counts below cover `point.rs`, `transfer.rs`,
 | Query dispatch, affine bounds and signature scopes | 3,913 | 4,059 | 7,972 | 1,106 |
 | Edge obligations and guarded memory access | 3,908 | 4,054 | 7,962 | 1,154 |
 | Arithmetic transfers and backwards requirements | 3,881 | 3,942 | 7,823 | 1,232 |
+| Loan pairing and independent certificate rendering | 3,873 | 3,931 | 7,804 | 1,253 |

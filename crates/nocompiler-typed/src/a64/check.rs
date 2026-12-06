@@ -328,6 +328,9 @@ impl Report {
     }
 }
 
+// Base, length, mode and source capability index.
+type Loan = (Lin, Lin, crate::syntax::Mode, usize);
+
 type F<T> = Result<T, CheckError>;
 
 fn lin_max(e: &Lin) -> u32 {
@@ -1885,7 +1888,7 @@ impl Ck<'_> {
             // the borrowed ranges: each inside a held capability (the Lean `lends`), apart where
             // one is written (`lendsApart`)
             let caps = self.caps.clone();
-            let mut lent: Vec<(Lin, Lin, crate::syntax::Mode, usize)> = Vec::new();
+            let mut lent: Vec<Loan> = Vec::new();
             for b in g.entry_caps() {
                 let CapKind::Bytes {
                     base, len, mode, ..
@@ -1923,26 +1926,10 @@ impl Ck<'_> {
                 );
                 }
             }
-            for (i, p) in lent.iter().enumerate() {
-                for (j, q) in lent.iter().enumerate() {
-                    if i == j
-                        || p.3 != q.3
-                        || (p.2 == crate::syntax::Mode::Ro && q.2 == crate::syntax::Mode::Ro)
-                    {
-                        continue;
-                    }
-                    let pe = p.0.add(&p.1).ok_or_else(ovf)?;
-                    let qe = q.0.add(&q.1).ok_or_else(ovf)?;
-                    let apart =
-                        crate::transfer::ranges_apart((&p.0, &pe), (&q.0, &qe)).ok_or_else(ovf)?;
-                    if !self.ent(s, &apart) {
-                        return self.err(
-                            Rule::CallCap,
-                            line,
-                            format!("{what}: two borrowed ranges, one written, may overlap"),
-                        );
-                    }
-                }
+            if !self.loans_separate(s, &lent, line)? {
+                return self.err(
+                    Rule::CallCap, line, format!("{what}: two borrowed ranges, one written, may overlap"),
+                );
             }
         }
         // the type after the call (the Lean `afterCallAt`)
@@ -2017,6 +2004,20 @@ impl Ck<'_> {
     /// The own capability each clause of a callee on own capabilities is lent from (the Lean
     /// `tokLend`): a held unguarded token of the name, or a held writable heap unit whose range
     /// is the clause's; all distinct, a borrowed token the only own one of its name.
+    fn loans_separate(&mut self, s: &Ty, loans: &[Loan], line: usize) -> F<bool> {
+        for (a, b) in crate::transfer::same_origin_pairs(loans, true, |loan| loan.3) {
+            if a.2 == crate::syntax::Mode::Ro && b.2 == crate::syntax::Mode::Ro {
+                continue;
+            }
+            let apart = crate::transfer::loans_apart((&a.0, &a.1), (&b.0, &b.1))
+                .ok_or_else(|| index_overflow(line))?;
+            if !self.ent(s, &apart) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     fn loan_source(
         &mut self,
         s: &Ty,
@@ -3675,7 +3676,7 @@ fn ret_out(ck: &mut Ck, s: &Ty, line: usize) -> F<()> {
     // the given ranges: each inside a taken one, apart where one is written (the Lean
     // `givesOk`)
     let ovf = || index_overflow(line);
-    let mut gives: Vec<(Lin, Lin, bool, usize)> = Vec::new();
+    let mut gives: Vec<Loan> = Vec::new();
     for c in &sig.give {
         let CapKind::Bytes {
             base, len, mode, ..
@@ -3699,24 +3700,12 @@ fn ret_out(ck: &mut Ck, s: &Ty, line: usize) -> F<()> {
                 ),
             );
         };
-        gives.push((b, l, *mode == crate::syntax::Mode::Rw, i));
+        gives.push((b, l, *mode, i));
     }
-    for (i, p) in gives.iter().enumerate() {
-        for (j, q) in gives.iter().enumerate() {
-            if i == j || p.3 != q.3 || (!p.2 && !q.2) {
-                continue;
-            }
-            let pe = p.0.add(&p.1).ok_or_else(ovf)?;
-            let qe = q.0.add(&q.1).ok_or_else(ovf)?;
-            let apart = crate::transfer::ranges_apart((&p.0, &pe), (&q.0, &qe)).ok_or_else(ovf)?;
-            if !ck.ent(s, &apart) {
-                return ck.err(
-                    Rule::RetOut,
-                    line,
-                    "two given ranges from one taken range, one written, may overlap",
-                );
-            }
-        }
+    if !ck.loans_separate(s, &gives, line)? {
+        return ck.err(
+            Rule::RetOut, line, "two given ranges from one taken range, one written, may overlap",
+        );
     }
     Ok(())
 }

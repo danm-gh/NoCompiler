@@ -3562,33 +3562,25 @@ impl<'a> FnCheck<'a> {
                 CapKind::Token(_) => None,
             }
         };
-        for i in 0..ms.len() {
-            for j in i + 1..ms.len() {
-                if ms[i].cap_id != ms[j].cap_id {
-                    continue;
-                }
-                if ms[i].token || ms[j].token || ms[i].take || ms[j].take {
-                    return self.err(Rule::CallCap, format!("{what}: one capability matched to two clauses, one of them take or a token"));
-                }
-                let (Some((b1, n1, m1)), Some((b2, n2, m2))) = (range(&ms[i]), range(&ms[j]))
-                else {
-                    return Err(ovf(self.line).into());
-                };
-                if m1 == Mode::Ro && m2 == Mode::Ro {
-                    continue;
-                }
-                let disj = crate::transfer::ranges_apart(
-                    (&b1, &b1.add(&n1).ok_or_else(ovf_)?),
-                    (&b2, &b2.add(&n2).ok_or_else(ovf_)?),
-                )
+        for (first, second) in crate::transfer::same_origin_pairs(ms, false, |m| m.cap_id) {
+            if first.token || second.token || first.take || second.take {
+                return self.err(Rule::CallCap, format!("{what}: one capability matched to two clauses, one of them take or a token"));
+            }
+            let (Some((b1, n1, m1)), Some((b2, n2, m2))) = (range(first), range(second))
+            else {
+                return Err(ovf(self.line).into());
+            };
+            if m1 == Mode::Ro && m2 == Mode::Ro {
+                continue;
+            }
+            let disj = crate::transfer::loans_apart((&b1, &n1), (&b2, &n2))
                 .ok_or_else(ovf_)?;
-                if !self.prove(st, &disj, "rw loans disjoint") {
-                    let msg = format!(
-                        "{what}: a rw loan overlaps another loan from the same capability{}",
-                        self.fail_detail(st)
-                    );
-                    return self.err(Rule::CallCap, msg);
-                }
+            if !self.prove(st, &disj, "rw loans disjoint") {
+                let msg = format!(
+                    "{what}: a rw loan overlaps another loan from the same capability{}",
+                    self.fail_detail(st)
+                );
+                return self.err(Rule::CallCap, msg);
             }
         }
         Ok(())

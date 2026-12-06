@@ -270,3 +270,24 @@ pub(crate) fn cases(a: (Formula, Formula), b: (Formula, Formula)) -> Formula {
 pub(crate) fn iff(a: Formula, b: Formula) -> Formula {
     cases((a.clone(), b.clone()), (Formula::negate(a), Formula::negate(b)))
 }
+
+/// Pairs of claims on the same source capability, in certificate order.
+pub(crate) fn same_origin_pairs<T, Id: Eq>(
+    claims: &[T],
+    symmetric: bool,
+    origin: impl Fn(&T) -> Id + Copy,
+) -> impl Iterator<Item = (&T, &T)> {
+    claims.iter().enumerate().flat_map(move |(i, claim)| {
+        let start = if symmetric { 0 } else { i + 1 };
+        claims.iter().enumerate().skip(start).filter_map(move |(j, other)| {
+            (i != j && origin(claim) == origin(other)).then_some((claim, other))
+        })
+    })
+}
+
+pub(crate) fn loans_apart(
+    (base, len): (&Lin, &Lin),
+    (other_base, other_len): (&Lin, &Lin),
+) -> Option<Formula> {
+    ranges_apart((base, &base.add(len)?), (other_base, &other_base.add(other_len)?))
+}
