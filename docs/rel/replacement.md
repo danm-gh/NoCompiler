@@ -432,6 +432,10 @@ whose code outside the region has no typed certificate):
       it reads is outside the Bool zone `zb`.
     - `missHyp_of_known` leaves the hypothesis `MissHypRest` for the other loads only.
       `missHyp_of_all` covers the case where every covered load is discharged.
+    - Frame loads (`sp`-relative): `missHyp_of_sp` reduces them to one hypothesis, H-sp
+      (`SpHyp`): at the reached shared states, `sp` lies in `[slo, shi)`. A Bool check per load
+      (`spLoadB`, without wrap-around) shows that the bytes read miss the zone `[zlo, zhi)` for
+      every such `sp`. `loadMissSB` combines it with `loadMissB`.
   - H-fp (`FpHyp`): at a reached region entry, the candidate's permission reads no byte of `Z`.
     It is discharged by `noFpB` when the candidate has no entry capability and no stack frame
     (`fpHyp_of_noFp`).
@@ -553,7 +557,13 @@ RV64 (`Rel/ReplaceCtxRV64`, used by `wholeRefineE`):
 - Run completeness is partial. `E` is keyed by the whole state, so a run that reaches the same
   state twice and gets two different kernel answers is not a `stepE E` run. That needs a
   syscall that leaves no trace event (a failing one) and a program that then comes back to the
-  same state. A history-keyed environment (answers indexed by the trace) closes this gap.
+  same state. An example is an `EAGAIN` retry loop that reloads its arguments.
+
+This is extended only when a concrete proof fails, and then minimally (decision of 2026-12-06).
+`SysEnv` is sound as it is: what it lacks is run completeness only, and person and unzip do not
+need that. If a proof does need it, the extension is not a history list. It is an abstract
+environment state, like the world of CompCert's `Events.v`: a relation
+`E → Req → Resp → E → Prop`, with the environment state carried in the run state.
 
 ## 8. Trace refinement (separate milestone)
 
