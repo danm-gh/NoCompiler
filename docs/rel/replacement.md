@@ -216,6 +216,10 @@ Implemented (shared `MOp` form, every ISA with an `IsaLowering`):
   static successors `succList` valid and `agr q ⊆ a`); `Ctx.RowsOk` (every covered pc passes);
   `Ctx.relSim`: a `RelSim` for `Ctx.Inv`, hypotheses `hmiss`, `hG` (left invariant) and `hreg`
   (region segments, from `RegionRefines` later). Small tables: `Ctx.ctxOk` over a list of pcs.
+  Declared returns (`Cert.ret`, `Cert.out`): a covered pc whose instruction has a dynamic target
+  (`ret`, `bx lr`) passes when its post set covers `out`; `relSim`'s `hret` (from a left
+  invariant: the target is the entry return address) says the target leaves both programs and its
+  agreeing set is within `out`.
 - `Rel/ReplaceCtxSeg.lean` (large programs): the table as a search tree of segments (`STree`),
   each a separate constant with its rows (`ITree`, O(log n) lookup) and its own code maps. One
   `decide` per segment (`segOk`, `codeOk`); `rowsOk_of_segsB` assembles `RowsOk` from the
