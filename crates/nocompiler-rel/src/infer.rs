@@ -67,6 +67,8 @@ pub fn loops(code: &Code) -> Vec<Vec<u64>> {
             Some(Instr::Jal(rd, _)) | Some(Instr::Jalr(rd, _, _)) => rd.0 != 0,
             _ => true,
         },
+        // a branch compares registers: the latch itself is a cut point
+        |pc| pc,
     )
 }
 
@@ -100,13 +102,16 @@ fn reaches(
 }
 
 /// Loop heads (targets of backward edges that close a cycle: an acyclic backward branch is not a
-/// loop) and the block leaders of each loop body after its head. `falls pc`: the instruction at
-/// `pc` can continue at `pc + 4`.
+/// loop) and the block leaders of each loop body after its head, then its latches. `falls pc`:
+/// the instruction at `pc` can continue at `pc + 4`; `latch pc`: the point that stands for the
+/// back edge at `pc` (a branch on flags: the instruction before it, as the flags are not part of
+/// a cut's invariant).
 pub(crate) fn loop_points(
     lo: u64,
     hi: u64,
     target: impl Fn(u64) -> Option<u64>,
     falls: impl Fn(u64) -> bool,
+    latch: impl Fn(u64) -> u64,
 ) -> Vec<Vec<u64>> {
     let mut targets = Vec::new();
     let mut leaders = Vec::new();
@@ -145,8 +150,9 @@ pub(crate) fn loop_points(
             // loop and its original have done the same work (k:1 alignment)
             let mut latches: Vec<u64> = targets
                 .iter()
-                .filter(|x| x.0 == h && !v.contains(&x.1))
-                .map(|x| x.1)
+                .filter(|x| x.0 == h)
+                .map(|x| latch(x.1))
+                .filter(|p| !v.contains(p) && h <= *p)
                 .collect();
             latches.sort();
             latches.dedup();

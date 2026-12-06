@@ -93,6 +93,15 @@ impl Cfg {
                     Flow::Branch(_) | Flow::Return
                 )
             },
+            // `b.cond` reads the flags, which a cut does not relate: the instruction before it
+            |pc| {
+                let i = &self.insns[((pc - self.entry) / 4) as usize].0;
+                if matches!(i.flow, Flow::CondBranch(_)) && i.mnemonic.starts_with("b.") {
+                    pc - 4
+                } else {
+                    pc
+                }
+            },
         )
     }
 }
@@ -389,7 +398,7 @@ mod tests {
         let memory = MemoryMap::new();
         let loops = cfg.loops();
         let p = Program::new(&cfg).unwrap();
-        assert_eq!(loops, vec![vec![0x1008, 0x1010]]);
+        assert_eq!(loops, vec![vec![0x1008, 0x100c]]);
         let (end, marks) = p.trace(&entry, &memory, &loops, 16).unwrap();
         assert_eq!(
             marks
