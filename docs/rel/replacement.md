@@ -738,11 +738,15 @@ Test `RelTests/PersonL4` covers person `MultiplyByQuantizedMultiplier`, **candid
 - `person_l4` loads `examples/deploy/person-orig.elf` and its B2 patch.
 - It proves `TotalRefine` between the two processes, conditional on H-safe, H-term, H-cfi,
   H-entry, H-miss and H-sys. `person_prefix` drops H-term.
-- **Status: vacuous for now.** Person's real run executes 196 distinct instruction words that
-  RV64Mixed does not decode (coord 17:40), such as compressed `c.lui`/`c.lw`/`c.sw`/`c.addiw`,
-  `fence`, the A extension, F/D arithmetic and fcsr. In the model the original therefore gets
-  stuck early, during glibc start, and H-safe is false.
-  - The theorems become meaningful once C extends RV64Mixed.
+- **Status: the decode gap is closed** (C's `rv64mixed/decode-ext`, merged into this stack). Person's
+  real run executed 196 distinct instruction words that RV64Mixed did not decode (coord 17:40),
+  such as compressed `c.lui`/`c.lw`/`c.sw`/`c.addiw`, `fence`, the A extension, F/D arithmetic and
+  fcsr. All of them now decode:
+  - LR/SC/AMO are modelled.
+  - F/D arithmetic, fcsr accesses and `fence` run as one deterministic but unspecified step
+    (`unmodeledStep`). Both sides take the same step, so the theorems hold for every such step.
+  - H-safe for person's run in the model is no longer refuted by a missing decode. It is still a
+    hypothesis (input contract), not checked.
   - The syscall gap is closed by `stepM`.
 - `elfL`'s header fields were written from `readelf`; `RelTests.PersonParsed.elfL_parsed` checks in
   the kernel that the header-only parser (#154) reads exactly them from the file
@@ -826,8 +830,7 @@ H-safe and H-term are.
 
 Person keeps (a) for now. Its glibc is not typed, and person also executes instructions the
 mixed model does not decode yet (coord 17:40: compressed c.lui/c.lw/c.sw/c.addiw/c.addw/c.subw,
-fence, the A extension, F/D arithmetic, fcsr). Until C extends RV64Mixed, H-safe is false for
-person's real run, and so is H-total.
+fence, the A extension, F/D arithmetic, fcsr). C's `rv64mixed/decode-ext` closes that gap (§13).
 
 ## 15. Discharging H-cfi and H-miss by scans (Rel/ReplaceMixedCfi, Rel/ReplaceMixedMiss)
 
