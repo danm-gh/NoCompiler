@@ -1713,6 +1713,7 @@ theorem sym_sound (prof : Profile) : Rel.Gen.Sym (mach prof) (isa prof) where
           · exact fullViaLowering_sound hld hrep hex
           · exact fullViaLowering_sound hld hrep hex
           · exact fullViaLowering_sound hld hrep hex
+          · exact fullViaLowering_sound hld hrep hex
           · split
             · exact takenViaLowering_sound hld hrep hinF hex false 8
             · split

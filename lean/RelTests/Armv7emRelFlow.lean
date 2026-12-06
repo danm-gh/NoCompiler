@@ -351,6 +351,18 @@ example : (match outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1004 0
     | .next σ => some (σ.mem.M NoCompiler.Rel.Env.zero 0xffffffff)
     | _ => none) = some 0x44 := by decide +kernel
 
+private def registerShift (st : ShiftType) (value count : Word) : NoCompiler.Rel.Res :=
+  let σ := NoCompiler.Rel.Gen.set (NoCompiler.Rel.Gen.set operands 1 (.lit value)) 2 (.lit count)
+  outsideSym .base NoCompiler.Rel.Tm.ld 0x1000 0x1004 0
+    (.shiftReg st Reg4.r0 Reg4.r1 Reg4.r2 true false 4) σ
+
+example : resultReg Reg4.r0 (registerShift .lsr 0x80000000 0x101) = some 0x40000000 :=
+  by decide +kernel
+example : resultReg Reg4.r0 (registerShift .asr 0x80000000 255) = some 0xffffffff :=
+  by decide +kernel
+example : resultFlag slotC (registerShift .lsl 1 32) = some true := by decide +kernel
+example : resultFlag slotC (registerShift .lsl 1 33) = some false := by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound
 

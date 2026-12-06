@@ -52,6 +52,19 @@ example : (condition (fun _ => none) none (carryTerms false)
 
 example : word (fun _ => none) none (.flag .c : VExp 32 Unit) = none := by decide +kernel
 
+private def shiftTerm (w : Nat) (op : Shared.BinOp) (value count : Word) : Option (BitVec w) :=
+  let env := { Env.zero with w := fun n => if n = 0 then value else count }
+  (word (fun r : Nat => some (.var r)) none
+    (.bin op (.reg 0) (.reg 1) : VExp w Nat)).map fun t => (t.W env).setWidth w
+
+example : shiftTerm 64 .shl 1 65 = some 0 := by decide +kernel
+example : shiftTerm 64 .shl 1 63 = some 0x8000000000000000 := by decide +kernel
+example : shiftTerm 32 .lshr 0xfedcba9880000000 31 = some 1 := by decide +kernel
+example : shiftTerm 32 .lshr 0xfedcba9880000000 32 = some 0 := by decide +kernel
+example : shiftTerm 32 .ashr 0x80000000 128 = some 0xffffffff := by decide +kernel
+example : shiftTerm 32 .ashr 0x80000000 1 = some 0xc0000000 := by decide +kernel
+example : shiftTerm 8 .ashr 0x80 4 = some 0xf8 := by decide +kernel
+
 #print axioms NoCompiler.Generic.Rel.wordUsing_sound
 #print axioms NoCompiler.Generic.Rel.word_sound
 #print axioms NoCompiler.Generic.Rel.condition_sound

@@ -750,7 +750,7 @@ def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Wor
   | .tstImm .. | .cmpImm .. | .cmnImm ..
   | .tstReg .. | .cmpReg .. | .cmnReg ..
   | .bfc .. | .bfi .. | .bfx ..
-  | .adcReg .. | .sbcReg .. => fullViaLowering prof ld i σ
+  | .adcReg .. | .sbcReg .. | .shiftReg .. => fullViaLowering prof ld i σ
   | i =>
     if plainData i then takenViaLowering prof ld i false 8 σ
     else if plainBlock i then fullViaLowering prof ld i σ
@@ -764,7 +764,7 @@ def itLowered (i : Instr) : Bool :=
   | .nop .. | .adr .. | .tstImm .. | .cmpImm .. | .cmnImm ..
   | .tstReg .. | .cmpReg .. | .cmnReg ..
   | .bfc .. | .bfi .. | .bfx ..
-  | .adcReg .. | .sbcReg .. => true
+  | .adcReg .. | .sbcReg .. | .shiftReg .. => true
   | _ => plainData i
 
 def itGuarded (i : Instr) : Bool :=
