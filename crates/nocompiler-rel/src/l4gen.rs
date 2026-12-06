@@ -22,6 +22,7 @@ use std::process::{Command, ExitCode};
 
 use nocompiler_rv::isa::{IOp, Instr, Reg, decode};
 
+mod deadstack;
 mod deadx;
 
 /// All 31 registers, in the order the region certificate lists them.
