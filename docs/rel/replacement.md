@@ -390,6 +390,67 @@ Relational call contracts (`Core/RelCall.lean`; one call model, agreed with D in
     loops the checker cannot align, would need a call summary in the checker (an unchanged callee
     run from agreeing states, except for the return address) instead.
 
+Untyped shared code (`Rel/ReplaceUntypedRV64`; M4 (c), the shape of person: a static binary
+whose code outside the region has no typed certificate):
+- Table `CtxCertU`: `CtxCert` plus `jt`, the declared targets of the shared code's dynamic jumps
+  (`Cert.jt`). There are no declared returns. `ctxOkU` is the shared `Ctx.ctxOk` plus the
+  `ecall` rule of `codeOk`.
+- `mainOkU`: no covered pc is a region entry; each region passes `regionChecks` and `regionFitsC`
+  with stack zone `0` and has no `ecall` in its right domain; the start pc is a valid point with
+  no known `ra`. The memories agree everywhere (`Z = ∅`).
+- The left invariant is reachability from `s0` (`Reached`: `Core.Steps` of the original inside
+  its domain). What the typed `main` gave in `wholeRefine` is now a hypothesis about the
+  original's reachable states:
+  - H-total (`htot`): the original's run terminates;
+  - H-entry (`EntryHyp`): at a reached region entry, `sp` is 16-aligned and the region's
+    signature precondition holds;
+  - H-jt (`JtHyp`): a reached dynamic jump, where the row's known register values hold, lands
+    in its declared targets. The left invariant `ReachedK` carries those values (shown by the
+    rows with `Ctx.kv_step`). `jtHyp_of_known` discharges H-jt by the Bool check `jtKnownB`: each
+    `jt` pc is `jalr rd, off(ra)` with a known `ra` (e.g. after `auipc ra` of a call pair) and its
+    target set is the computed one.
+- `wholeRefineUM` (any `Mach M`) and `wholeRefineUE` (fixed environment `E`): `TotalRefine`
+  from `ctxOkU`, `mainOkU`, the region tables and these hypotheses.
+- These are program properties of the original, not derived from certificates. By §10 such a
+  statement is conditional and is not a public theorem until they are discharged.
+- Dynamic jumps without target sets (`CtxCertU.dyns`): a `jalr` pc that is not covered but is a
+  table entry where every register agrees (`dynOkB`), taken one step at a time. The two sides
+  take the same instruction on states equal outside `Z`. Where it lands is the hypothesis H-dyn
+  (`DynHyp`): a valid point with no claimed `ra`, i.e. control-flow integrity of the shared
+  code's returns and indirect jumps. This avoids enumerating `jt` sets (person: about 2600
+  `jalr`).
+- In-place replacement (`wholeSimZ`, `wholeRefineZM`/`ZE`): the two images differ in the
+  replaced code bytes (`Deployment/InPlace`: `coupled_inplace`), so the memories agree outside a
+  zone `Z` (`InvZ`). Three more hypotheses, each trivial for `Z = ∅` (`wholeRefineUM` is the
+  case `Z = ∅`):
+  - H-miss (`MissHyp`): no load of the shared code at a reached state reads `Z`.
+  - H-fp (`FpHyp`): at a reached region entry, the candidate's permission reads no byte of `Z`.
+    It is discharged by `noFpB` when the candidate has no entry capability and no stack frame
+    (`fpHyp_of_noFp`).
+  - H-sys (`SysHyp`): the environment answers alike two requests that differ only in `Z`. It is
+    discharged by `sysHyp_of_noEcall` when the shared code has no `ecall`.
+  - A region runs its certificate from the left state itself, and the candidate's run moves to
+    the right state by a step congruence modulo `Z` (`Rel/ReplaceCongrRV64`: `step_congrZ`,
+    `run_congrZ`). The congruence comes from the lowering's `Lowered.exec_congr` with every
+    register agreeing (`post_all`), along the candidate's typed `Exec`.
+- From the Linux handoff (`Rel/ReplaceInPlaceRV64`): `agz_inplace` turns `coupled_inplace` into
+  `AgZ` on the replaced code bytes `[lo, hi)` (`codeZone`). `refine_inplace` then gives
+  `TotalRefine` from the left process's initial state to the right one's. Test
+  `RelTests/L4InPlace` (docs/deployment/coupled.md).
+- Test: `RelTests/ReplaceUntypedCtx` (the binaries of `ReplaceTwoCtx`, with `main` treated as
+  untyped and its `ret` a declared jump to `0x10000`; `replace_inplace`: `Z` is `f`'s code
+  bytes; `replace_dyn`: the `ret` in `dyns`; `replace_known_call`: a call through
+  `auipc ra, 0; jalr ra, 20(ra)`, H-jt discharged by `jtKnownB`). Negatives:
+  - no target declared;
+  - a target inside the region;
+  - a missing call site in `ras`;
+  - a start pc that is not a valid point;
+  - a declared dynamic jump that is not a `jalr`;
+  - a dynamic jump that is also covered;
+  - a wrong known `ra` at the call's `jalr`;
+  - a target set other than the computed target;
+  - no known `ra`.
+
 ## 6. Safety
 
 Implemented (`Rel/ReplaceSafe.lean`, generic over `IsaLowering`; P1-E 1):

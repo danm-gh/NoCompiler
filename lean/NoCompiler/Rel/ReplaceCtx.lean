@@ -828,6 +828,50 @@ theorem relSimOn {stepL stepR : L.State → L.State → Prop} {hand : BitVec w �
         · rw [hin.1] at h; cases h
       exact hreg l r ⟨g, ag, pt⟩ hp hent hin
 
+/-- **The known values along one covered step** (unary, from the rows): from a covered pc whose
+    known values hold, a step that is not a declared return, and that lands in the declared
+    targets when there are some, reaches a pc whose known values and value sets hold. -/
+theorem kv_step (hok : RowsOk C codeL codeR regs) {l l' : L.State} (hp : C.cov (pcOf L l) = true)
+    (hkv : KHolds (C.kv (pcOf L l)) (L.view l)) (hs : step L codeL P l l')
+    (hret : C.ret (pcOf L l) = false)
+    (hjt : (C.jt (pcOf L l)).isEmpty = false → pcOf L l' ∈ C.jt (pcOf L l)) :
+    KHolds (C.kv (pcOf L l')) (L.view l') ∧ KIn (C.kvIn (pcOf L l')) (L.view l') := by
+  have row := hok _ hp
+  obtain ⟨i0, hci0, _, he⟩ := hs
+  generalize hpp : pcOf L l = p at row hkv hret hjt hci0
+  simp only [rowOk, Bool.and_eq_true] at row
+  obtain ⟨_, row⟩ := row
+  split at row
+  · next i j hci hcj =>
+    rw [hci0] at hci
+    cases hci
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at row
+    obtain ⟨_, row⟩ := row
+    split at row
+    · next ops hl =>
+      have hrun := run_ok_of_exec hl he
+      have hk := (run_kv L.I ops (pk := some p) (fun q e => by cases e; exact hpp) hkv hrun).2
+      split at row
+      · next a ss _ hsucc =>
+        have hpc' : pcOf L l' ∈ ss :=
+          run_pc L.I ops hsucc (by
+            show (L.view l).pc ∈ [p]
+            rw [← hpp]; exact List.mem_singleton_self _) hrun
+        have chk := List.all_eq_true.mp row _ hpc'
+        simp only [Bool.and_eq_true] at chk
+        exact ⟨kvSub_sound chk.1.2 hk, kinSub_sound chk.2 hk⟩
+      · next a _ _ =>
+        simp only [Bool.or_eq_true, Bool.and_eq_true] at row
+        rcases row with ⟨hretp, _⟩ | ⟨hne, hall⟩
+        · rw [hret] at hretp; cases hretp
+        · have hmem := hjt (by simpa using hne)
+          have chk := List.all_eq_true.mp hall _ hmem
+          simp only [Bool.and_eq_true] at chk
+          exact ⟨kvSub_sound chk.1.2 hk, kinSub_sound chk.2 hk⟩
+      · cases row
+    · cases row
+  · cases row
+
 /-- **Soundness of the context check** on the lowered machines (`relSimOn` with `step`). -/
 theorem relSim (hok : RowsOk C codeL codeR regs) (hregs : ∀ r, r ∈ regs)
     (hmiss : ∀ l i ops, G l → C.cov (pcOf L l) = true → codeL (pcOf L l) = some i → L.lower i = some ops →
