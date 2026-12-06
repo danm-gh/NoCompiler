@@ -398,34 +398,18 @@ theorem saturating_run (prof : Profile) (signed : Bool) (rd rn : Reg4) (satBits 
   simp [dataResult, boundEval, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs]
 
-def multiplyHalfAccumulate (rd rn rm ra : Reg4) (nTop mTop : Bool) : List Op :=
-  dataWrite false [rd] [rn, rm, ra] (fun args flags =>
-    match args with
-    | [x, y, z] => let (v, sat) := mulHalfAdd x y z nTop mTop
-        ([v], { flags with q := flags.q || sat })
-    | _ => ([], flags)) 4
-
-theorem multiplyHalfAccumulate_run (prof : Profile) (rd rn rm ra : Reg4) (nTop mTop : Bool) (s : State) (hp : prof.dsp = true) :
-    MOp.run sem (multiplyHalfAccumulate rd rn rm ra nTop mTop) (view s) =
-      ((exec prof (.smlaxy rd rn rm ra nTop mTop) s).elim .fault (fun t => .ok (view t)), []) := by
-  unfold multiplyHalfAccumulate
-  rw [dataWrite_run]
-  by_cases hr : rd = Reg4.pc <;>
-  by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
-  simp [dataResult, assignWords, installFlags, preserveNZCV, view, exec, Instr.feature, Profile.allowsFeature,
-    itIllegal, Instr.isBranch, spWriteGuard, Instr.width, State.setReg, setQ_eq, eq_comm (a := Reg4.pc), hr, hs, hp]
-
 private def signedHalf (r : Reg4) (top : Bool) : VExp 32 Reg :=
   .sext 16 (.bin .lshr (readReg r) (.lit (if top then 16 else 0)))
 
-private theorem signedHalf_eval (s : State) (r : Reg4) (top : Bool) :
-    (signedHalf r top).eval (view s) = BitVec.ofInt 32 (signExtendHalf (s.reg r) top) := by
+private theorem signedHalf_eval (s : State) (r : Reg4) (top : Bool) (m : MState 32 Reg Aux)
+    (hread : (readReg r).eval m = s.reg r) :
+    (signedHalf r top).eval m = BitVec.ofInt 32 (signExtendHalf (s.reg r) top) := by
   have ext (x : BitVec 16) : BitVec.ofInt 32 x.toInt = x.signExtend 32 := by
     rw [← BitVec.toInt_signExtend_of_le (v := 32) (by decide : 16 ≤ 32), BitVec.ofInt_toInt]
   have zero : (0 : Word32).toNat = 0 := rfl
   have sixteen : (16 : Word32).toNat = 16 := rfl
   cases top <;>
-    simp only [signedHalf, VExp.eval, BinOp.eval, evalReadReg, signExtendHalf,
+    simp only [signedHalf, VExp.eval, BinOp.eval, hread, signExtendHalf,
       Bool.false_eq_true, ite_false, ite_true, ext, zero, sixteen, BitVec.ushiftRight_zero,
       ← BitVec.setWidth_ushiftRight_eq_extractLsb]
 
@@ -436,11 +420,73 @@ theorem multiplyHalves_run (prof : Profile) (rd rn rm : Reg4) (nTop mTop : Bool)
     MOp.run sem (multiplyHalves rd rn rm nTop mTop) (view s) =
       ((exec prof (.smulxy rd rn rm nTop mTop) s).elim .fault (fun t => .ok (view t)), []) := by
   rw [multiplyHalves, writeValue_run]
-  simp only [VExp.eval, BinOp.eval, signedHalf_eval, ← BitVec.ofInt_mul]
+  simp only [VExp.eval, BinOp.eval, signedHalf_eval s _ _ _ (evalReadReg s _), ← BitVec.ofInt_mul]
   by_cases hr : rd = Reg4.pc <;>
   by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true <;>
   simp [moveResult, mulHalf, exec, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width, hr, hs, hp]
+
+private def halfAccFlags (nTop mTop : Bool) (args : List Word32) (flags : Flags) :
+    List Word32 × Flags :=
+  match args with
+  | [x, y, z] => ([], { flags with q := flags.q || (mulHalfAdd x y z nTop mTop).2 })
+  | _ => ([], flags)
+
+private def halfAccValue (rn rm ra : Reg4) (nTop mTop : Bool) : VExp 32 Reg :=
+  .bin .add (.bin .mul (signedHalf rn nTop) (signedHalf rm mTop)) (readReg ra)
+
+def multiplyHalfAccumulate (rd rn rm ra : Reg4) (nTop mTop : Bool) : List Op :=
+  withIT false 4
+    ([.guard (if rd = Reg4.pc then .not .tt else .tt),
+      .setReg none (readReg Reg4.pc),
+      .opaque (.data (halfAccFlags nTop mTop)) [] ([rn, rm, ra].map source),
+      .setReg (some rd) (halfAccValue rn rm ra nTop mTop)] ++ fallthrough 4)
+
+theorem multiplyHalfAccumulate_run (prof : Profile) (rd rn rm ra : Reg4) (nTop mTop : Bool)
+    (s : State) (hp : prof.dsp = true) :
+    MOp.run sem (multiplyHalfAccumulate rd rn rm ra nTop mTop) (view s) =
+      ((exec prof (.smlaxy rd rn rm ra nTop mTop) s).elim .fault (fun t => .ok (view t)), []) := by
+  rw [multiplyHalfAccumulate, withIT_linear_run]
+  let temp := s.pc + 4#32
+  let result := mulHalfAdd (s.reg rn) (s.reg rm) (s.reg ra) nTop mTop
+  let flagged := s.setQ result.2
+  have hread (r : Reg4) :
+      (readReg r).eval ((view flagged).setReg none temp) = s.reg r := by
+    by_cases hr : r = Reg4.pc <;>
+      simp [flagged, setQ_eq, readReg, VExp.eval, BinOp.eval, view, MState.setReg, State.reg, hr]
+  have hvalue : (halfAccValue rn rm ra nTop mTop).eval ((view flagged).setReg none temp) =
+      result.1 := by
+    simp only [halfAccValue, VExp.eval, BinOp.eval, signedHalf_eval s _ _ _ (hread _),
+      hread, ← BitVec.ofInt_mul, result, mulHalfAdd]
+    rw [BitVec.ofInt_add, BitVec.ofInt_toInt]
+  have hq : MOp.exec1 sem ((view s).setReg none temp)
+      (.opaque (.data (halfAccFlags nTop mTop)) [] ([rn, rm, ra].map source)) =
+        (.ok ((view flagged).setReg none temp), []) := by
+    simp only [temp, MOp.exec1, MOp.step, List.map_cons, List.map_nil, source_value]
+    simp [sem, halfAccFlags, MState.setRegs, MState.setReg, flagged, setQ_eq, result, view]
+  by_cases hs : (s.inITBlock && !condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV) = true
+  · simp [hs, exec, Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch, Instr.width, hp]
+  by_cases hr : rd = Reg4.pc
+  · simp [hs, hr, MOp.run_cons, MOp.exec1, MOp.step, CExp.eval, seqR, exec,
+      Instr.feature, Profile.allowsFeature, itIllegal, Instr.isBranch, spWriteGuard, hp]
+  let written := (flagged.setReg rd result.1)
+  have hw : MOp.exec1 sem ((view flagged).setReg none temp)
+      (.setReg (some rd) (halfAccValue rn rm ra nTop mTop)) =
+        (.ok ((view written).setReg none temp), []) := by
+    simp only [MOp.exec1, MOp.step, hvalue]
+    simp [written, view, MState.setReg, State.setReg, hr]
+    funext r
+    cases r <;> simp
+  have hguard : MOp.exec1 sem (view s) (.guard .tt) = (.ok (view s), []) := rfl
+  have hpc : MOp.exec1 sem (view s) (.setReg none (readReg Reg4.pc)) =
+      (.ok ((view s).setReg none temp), []) := rfl
+  have hseq (m : MState 32 Reg Aux) (k : MState 32 Reg Aux → Out 32 Reg Aux × List (Ev 32)) :
+      seqR (.ok m, []) k = k m := by simp [seqR]
+  simp only [hs, hr, ↓reduceIte, Bool.false_eq_true, List.cons_append, List.nil_append,
+    MOp.run_cons, hguard, hpc, hq, hw, hseq]
+  rw [finishData]
+  simp [written, flagged, result, exec, Instr.feature, Profile.allowsFeature, itIllegal,
+    Instr.isBranch, spWriteGuard, Instr.width, hp, hs, hr, State.setReg, setQ_eq]
 
 def multiplyDual (rd rn rm : Reg4) (exchange : Bool) : List Op :=
   dataWrite false [rd] [rn, rm] (fun args flags =>
