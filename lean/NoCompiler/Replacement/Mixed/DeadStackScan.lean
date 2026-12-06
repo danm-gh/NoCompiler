@@ -723,4 +723,45 @@ theorem sysHypW_of_regs {E : SysEnv} {imgL imgR : Image} {P : Dom} {s0 : RV64Mix
         · exact Or.inr (hcov x hw)
 
 
+/-! ## H-exit for the stack -/
+
+/-- The window `[-N, 0)` below `sp`: the region's stack zone. -/
+def zoneW (N : Nat) : Win := [(0 - BitVec.ofNat 64 N, N)]
+
+theorem inWin_zone {N : Nat} {sp x : Word}
+    (h : (x - (sp - BitVec.ofNat 64 N)).toNat < N) : inWin (zoneW N) sp x :=
+  ⟨_, List.mem_singleton_self _, by
+    have e : sp + (0 - BitVec.ofNat 64 N) = sp - BitVec.ofNat 64 N := by grind
+    rw [e]; exact h⟩
+
+/-- **The return sites' windows hold the region's stack zone** (checked): at each return site,
+    the window covers `[-N, 0)`. -/
+def retWinOk (S : StackMap) (rets : List Word) (N : Nat) : Bool :=
+  rets.all fun q => winLe (zoneW N) (wAt S q)
+
+section
+variable (E : SysEnv) (imgL : Image) (P : Dom) (s0 : RV64Mixed.State)
+
+/-- **H-retsp**: a run of the region from a reached entry ends at a return site (`rets`) with
+    `sp` as on entry. An obligation of the original program: the replaced function returns to
+    its caller with the stack pointer restored (the calling convention). -/
+def RetSpHyp (D : Dom) (e : Word) (rets : List Word) : Prop :=
+  ∀ l0 l', ReachedM E imgL P s0 l0 → inP P l0 → l0.integer.pc = e →
+    Core.Run (stepM E imgL) (fun u => inDom D u.integer) l0 l' →
+    l'.integer.pc ∈ rets ∧ l'.integer.reg Reg.sp = l0.integer.reg Reg.sp
+
+end
+
+/-- **H-exit for the stack** from H-retsp and the return sites' windows (checked). -/
+theorem exitStackHyp_of_ret {E : SysEnv} {imgL : Image} {P : Dom} {s0 : RV64Mixed.State}
+    {D : Dom} {e : Word} {N : Nat} {S : StackMap} {rets : List Word}
+    (hret : RetSpHyp E imgL P s0 D e rets) (hw : retWinOk S rets N = true) :
+    ExitStackHyp E imgL P s0 D e N S := by
+  intro l0 l' reach hl hpc run x hx
+  obtain ⟨hq, hsp⟩ := hret l0 l' reach hl hpc run
+  apply winLe_sound (List.all_eq_true.mp hw _ hq)
+  rw [hsp]
+  exact inWin_zone hx
+
+
 end NoCompiler.Rel.ReplaceMixed
