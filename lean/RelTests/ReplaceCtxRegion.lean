@@ -186,7 +186,7 @@ def hreg (P : Perm 8) :=
     (fun l r l' r' _ _ ⟨hl, hr, h2, hm, ha⟩ => by
       refine ⟨trivial, ⟨fun x hx => ?_, fun f hf => ?_, fun a _ => by show l'.mem a = r'.mem a; rw [hm],
         hl.trans hr.symm, ha⟩,
-        Ctx.pt_of C (by show Ctx.okPt C l'.pc = true; rw [hl]; decide) rfl⟩
+        Ctx.pt_of C (by show Ctx.okPt C l'.pc = true; rw [hl]; decide) rfl rfl⟩
       · have key : ∀ y : Fin 4, (agr 2).1 y = true → y = 2 := by decide
         have hx' : (agr 2).1 x = true := by rw [← hl]; exact hx
         have : x = (2 : R) := key x hx'
@@ -209,7 +209,7 @@ theorem ctx_region_match {P : Perm 8} {l r f : St}
       subst this; exact h0r
     · cases f <;> simp [agr, noFlags] at hf
   have inv : Ctx.Inv C live G Z l r :=
-    ⟨trivial, ag0, Ctx.pt_of C (by show Ctx.okPt C l.pc = true; rw [hl]; decide) rfl⟩
+    ⟨trivial, ag0, Ctx.pt_of C (by show Ctx.okPt C l.pc = true; rw [hl]; decide) rfl rfl⟩
   obtain ⟨g, hg, _, ag, _⟩ := Ctx.match_run (live := live) C (Ctx.rowsOk_of_ctxOk C ctx_ok fun q h => by simpa [C] using h)
     (fun r => List.mem_finRange r)
     (fun _ _ _ _ _ _ _ e _ => by cases e <;> simp [MissesRd])

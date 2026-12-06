@@ -154,4 +154,47 @@ theorem regionRefines_of_typedZH {cL cR : Code} {fL fR : Fn} {X : Cert} {T : Tok
   exact ⟨fun _ l r _ hl hr => eq.2.2 l r (run_iff_core.mpr hl) (run_iff_core.mpr hr),
     fun _ => (exec_top eq.2.1).mono (fun _ _ => trivial)⟩
 
+/-! ## Regions whose functions call other functions (both sides on domains given by `Meets`)
+
+The left function may call functions too (e.g. **unchanged functions** of the original, typed on
+its image): its domain is then `DL` (its code and its callees' domains), its totality comes from
+its `Meets` on `DL` (Theorem D over its callees; used by the caller, `RegionRefines` does not
+need it), and the relational certificate is checked on `DL` and `DR` (the symbolic executor
+follows the calls on both sides). No unary cut facts. -/
+
+/-- With no unary facts, `UniFrom` holds of any two entries. -/
+theorem uniFrom_of_noUni {X : Cert} (h : X.noUni = true) (cL : Code) (DL : Dom) (cR : Code)
+    (DR : Dom) (s t : State) : X.UniFrom cL DL cR DR s t := by
+  intro C hC
+  have := List.all_eq_true.1 h C hC
+  simp only [Bool.and_eq_true, List.isEmpty_iff] at this
+  refine ⟨fun _ _ _ _ _ f hf => ?_, fun _ _ _ _ f hf => ?_⟩
+  · rw [this.1] at hf; cases hf
+  · rw [this.2] at hf; cases hf
+
+/-- The contract of `regionRefines_of_typedC`: both entries on their domains `DL`, `DR`. -/
+def typedZContractC (fL fR : Fn) (DL DR : Dom) (X : Cert) (T : TokEnv) :
+    Core.RegionContract State where
+  Rin s t := Entry DL fL.entry s ∧ (∃ a : Val × TokFp, fL.sig.Pre T a.1 a.2 s) ∧
+    Entry DR fR.entry t ∧ ZoneEntry X.entryZone fR.entry s t
+  Rout s t l r := ObsFrom X.obs s l r t.mem
+
+/-- **Adapter with calls on both sides.** -/
+theorem regionRefines_of_typedC {cL cR : Code} {fL fR : Fn} {X : Cert} {T : TokEnv}
+    {DL DR : Dom} (hMR : Meets cR DR fR.entry T fR.sig)
+    (hck : checkV cL DL fL.entry cR DR fR.entry X = true)
+    (ht : TableOk X.table) (hpre : sigPreOk2 fL.sig fR.sig X.pre = true)
+    (hu : X.noUni = true) (hw : sigWeaker fL.sig fR.sig = true)
+    (hmf : fR.sig.memFree = true) :
+    Core.RegionRefines (Step cL Perm.top) (Step cR Perm.top)
+      (inDom DL) (inDom DR) (typedZContractC fL fR DL DR X T) := by
+  rintro s t ⟨heL, ⟨a, hpL⟩, heR, zt⟩
+  have hpR0 := sigWeaker_sound hw hpL fR.entry
+  have hpR : fR.sig.Pre T a.1 a.2 t := Typed.Sig.pre_of_regs hmf hpR0 (fun r => zt.regs r)
+  have hent : RelEntry DL DR s :=
+    ⟨heL.live, heL.ret, by rw [← zt.regs]; exact heR.ret, heL.retAligned⟩
+  refine ⟨fun _ l r _ hl hr => ?_, fun _ => (exec_top (hMR a t heR hpR)).mono (fun _ _ => trivial)⟩
+  exact checkV_soundZ hck ht heL.pc hent (sigPre2_sound hpre hpL hpR0)
+    (uniFrom_of_noUni hu cL DL cR DR s t) zt (run_iff_core.mpr hl) (run_iff_core.mpr hr)
+
 end NoCompiler.Rel

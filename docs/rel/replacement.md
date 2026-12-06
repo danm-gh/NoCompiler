@@ -234,6 +234,12 @@ Implemented (shared `MOp` form, every ISA with an `IsaLowering`):
   while the pc is known adds a value, every other write removes it; `run_kv`). `Ctx.Inv` carries
   them (`Pt`: valid point and known values, for a running left state; a state stopped inside a
   region, e.g. by an exit, needs neither).
+  Known value sets (`Cert.kvIn`, default none): a register holds one of several values at a pc,
+  e.g. `ra` at the entry of a region called from several sites. Each predecessor row shows that
+  its exact known value is one of them (`kinSub`). On RV64 the table gives the set as `ras`;
+  `regionFitsZ` checks every address in it (`raAt`). Test: `RelTests/ReplaceTwoCtx`, where `f` is
+  called from two sites. Negatives: a set missing a call site, a single known value, no value,
+  and a value inside the region.
   Any step relation (`Ctx.relSimOn`): the `RelSim` holds for step relations that are the lowered
   machine's at covered pcs (`hsL`, `hsR`), e.g. RV64's `Step`, whose `ecall` steps through the
   system-call model, which the covered code does not contain. `Ctx.relSim` is the instance with
@@ -350,8 +356,39 @@ Relational call contracts (`Core/RelCall.lean`; one call model, agreed with D in
 - `RelSim.ofCalls`: the one composition theorem. Every related running pair either takes its own
   segment or is at a callee entry with a met contract (`AtCall`); then the two programs are a
   `RelSim`.
-- The RV64 regions and unchanged callees (`Rel/ReplaceCtxRV64`: `regionSegZ`, `sameRun`) become
-  instances once RV64 has a `CallTarget` step matching its `IsaLowering` (C).
+- RV64 regions are instances (`Rel/ReplaceCtxRV64`, on `rv64Target` of `Rel/CallProof`):
+  - `regionK`: on each side the call shape (the entry, the known return address, the region's
+    domain, the whole permission, no stack bytes delegated) and the region's typed/rel contract
+    (`typedZContractC`: typed entries on both domains, `ObsFrom` at the exits).
+  - `regionK_refines`: the region's checks give `RelContract.Refines`.
+  - `holds_entry`: the shape holds at a region entry (the `Entry` facts and the known `ra`).
+  - `regionSegZ` takes the region's segment from `RelContract.seg`.
+  - The unchanged callees of `main` (`sameRun`) are not yet an instance. They run under the
+    machine of `wholeSim` (`Mach`, which may be `stepE E`), and `RelContract` is stated on
+    `Step c P`.
+- Calls from a replaced region into unchanged functions (`regionChecks … add sh`):
+  - The left function may call functions `sh` of the original: `sh ++ [fL]` is a closed typed
+    program of the original (Theorem D gives the left side's totality on `regionDL fL sh`, its
+    code and its callees' domains). Such a region has no unary cut facts (`X.noUni`).
+  - The candidate's function calls the same functions through `add` (typed on the candidate,
+    `regionDR fR add`).
+  - The relational certificate is checked on `regionDL` and `regionDR`, so the symbolic executor
+    follows the calls on both sides. The callee's code need not be equal on the two sides: what is
+    checked is the relation of the two whole runs.
+  - `regionRefines_of_typedC` (Rel/ReplaceAdapter) is the adapter. `regionFitsZ` requires
+    `regionDL ⊆ C.domL` and `regionDR ⊆ C.domR` with the return address outside both. `main`'s
+    call sites avoid `regionDL` (`awayDB`).
+  - Test: `RelTests/ReplaceCallCtx` (`examples/rel/replace_call_{l,r}.s`: `f` saves `ra`, calls
+    `g`, doubles the result). Negatives:
+    - `g` undeclared on the left;
+    - `g` undeclared on the right;
+    - a different `g` in the candidate;
+    - the original's domain without `g`.
+  - The proposer (`nocompiler-rel prove`) explores one function's range on RV64. The test's
+    certificate comes from copies where `g` is a local label inside `f`, with the same images.
+  - This inlines the callee symbolically, once per call. A callee called many times, or one with
+    loops the checker cannot align, would need a call summary in the checker (an unchanged callee
+    run from agreeing states, except for the return address) instead.
 
 ## 6. Safety
 

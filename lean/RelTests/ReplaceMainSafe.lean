@@ -47,7 +47,7 @@ theorem replace_main_safe {T : Typed.TokEnv} {a : Typed.Val × Typed.TokFp} {s0 
     (he : Entry C.domL Left.fn_main.entry s0) (hR0 : ¬ C.domR.mem (s0.reg 1))
     (hpre : (Left.fn_main.sig.spec T).pre a s0) :
     Core.TotalRefine (stepOf cL) (stepOf cR) (inDom C.domL) (inDom C.domR)
-      (InvT C rets (deadZ 16 0 s0) (JT C cL rs [] 16 Left.fn_main T a s0)) s0 s0 ∧
+      (InvT C rets (deadZ 16 0 s0) (JT C cL rs [] [] 16 Left.fn_main T a s0)) s0 s0 ∧
     SafeS (stepOf cR) (Step cR ((Left.fn_main.sig.spec T).perm a s0)) (inDom C.domR) s0 ∧
     FaultFreeS (stepOf cR) (inDom C.domR) s0 ∧
     Core.Exec (stepOf cR) (inDom C.domR) ((Left.fn_main.sig.spec T).Done a s0) s0 :=

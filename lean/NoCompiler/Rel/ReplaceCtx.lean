@@ -217,6 +217,9 @@ def PcIs (pk : Option (BitVec w)) (s : MState w R A) : Prop := ∀ p, pk = some 
 /-- The known values `K` hold in `s`. -/
 def KHolds (K : List (R × BitVec w)) (s : MState w R A) : Prop := ∀ rv ∈ K, s.reg rv.1 = rv.2
 
+/-- Each register of `K` holds one of its listed values in `s`. -/
+def KIn (K : List (R × List (BitVec w))) (s : MState w R A) : Prop := ∀ rv ∈ K, s.reg rv.1 ∈ rv.2
+
 def kill (ds : List R) (K : List (R × BitVec w)) : List (R × BitVec w) :=
   K.filter fun rv => !decide (rv.1 ∈ ds)
 
@@ -504,11 +507,19 @@ structure Cert (L : IsaLowering w) where
   /-- Known values of the left program's registers at a pc (the return address at a region
       entry), proved by the rows (`kvList`). Default: none. -/
   kv : BitVec w → List (L.R × BitVec w) := fun _ => []
+  /-- Registers of the left program known to hold one of several values at a pc (the return
+      address at a region entry called from several sites), proved by the rows from the known
+      values (`kvList`) of each predecessor. Default: none. -/
+  kvIn : BitVec w → List (L.R × List (BitVec w)) := fun _ => []
 
 variable (C : Cert L)
 
 /-- `K ⊆ K'`. -/
 def kvSub (K K' : List (L.R × BitVec w)) : Bool := K.all fun rv => decide (rv ∈ K')
+
+/-- Every register of `Kin` has, among the exact known values `K`, one of its allowed values. -/
+def kinSub (Kin : List (L.R × List (BitVec w))) (K : List (L.R × BitVec w)) : Bool :=
+  Kin.all fun rv => K.any fun rv' => decide (rv'.1 = rv.1) && decide (rv'.2 ∈ rv.2)
 
 /-- `a ⊆ b`, over the register list `regs`. -/
 def subAb (regs : List L.R) (a b : Ab L.R) : Bool :=
@@ -542,11 +553,12 @@ def rowOk [DecidableEq L.Instr] (codeL codeR : BitVec w → Option L.Instr) (reg
     | some ops =>
       let K := (kvList (some p) (C.kv p) ops).2
       match postList C.ar true (C.agr p).1 (C.agr p).2 ops, succList [p] ops with
-      | some a, some ss => ss.all fun q => okPt C q && subAb regs (C.agr q) a && kvSub (C.kv q) K
+      | some a, some ss => ss.all fun q => okPt C q && subAb regs (C.agr q) a && kvSub (C.kv q) K &&
+        kinSub (C.kvIn q) K
       | some a, none =>
         (C.ret p && subAb regs C.out a) ||
           (!(C.jt p).isEmpty && (C.jt p).all fun q =>
-            okPt C q && subAb regs (C.agr q) a && kvSub (C.kv q) K)
+            okPt C q && subAb regs (C.agr q) a && kvSub (C.kv q) K && kinSub (C.kvIn q) K)
       | _, _ => false
     | none => false
   | _, _ => false
@@ -589,7 +601,8 @@ theorem rowsOk_of_ctxOk [DecidableEq L.Instr] {ps : List (BitVec w)}
     need not be a valid point.) -/
 def Pt (live : L.A → Bool) (l : L.State) : Prop :=
   live (L.view l).aux = true → okPt C (pcOf L l) = true ∧
-    (C.domL (pcOf L l) = true → KHolds (C.kv (pcOf L l)) (L.view l))
+    (C.domL (pcOf L l) = true →
+      KHolds (C.kv (pcOf L l)) (L.view l) ∧ KIn (C.kvIn (pcOf L l)) (L.view l))
 
 /-- The relation between the two runs at compared points. -/
 def Inv (live : L.A → Bool) (G : L.State → Prop) (Z : BitVec w → Prop) (l r : L.State) : Prop :=
@@ -599,10 +612,19 @@ theorem kvSub_sound {K K' : List (L.R × BitVec w)} (h : kvSub K K' = true) {s :
     (hk : KHolds K' s) : KHolds K s :=
   fun rv hrv => hk rv (by simpa using List.all_eq_true.mp h rv hrv)
 
+theorem kinSub_sound {Kin : List (L.R × List (BitVec w))} {K : List (L.R × BitVec w)}
+    (h : kinSub Kin K = true) {s : MState w L.R L.A} (hk : KHolds K s) : KIn Kin s := by
+  intro rv hrv
+  obtain ⟨rv', hm, he⟩ := List.any_eq_true.mp (List.all_eq_true.mp h rv hrv)
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at he
+  rw [← he.1, hk rv' hm]
+  exact he.2
+
 /-- `Pt` at a valid point with no known values declared. -/
 theorem pt_of {live : L.A → Bool} {l : L.State} (ok : okPt C (pcOf L l) = true)
-    (h : C.kv (pcOf L l) = []) : Pt C live l :=
-  fun _ => ⟨ok, fun _ rv hrv => by rw [h] at hrv; cases hrv⟩
+    (h : C.kv (pcOf L l) = []) (h' : C.kvIn (pcOf L l) = []) : Pt C live l :=
+  fun _ => ⟨ok, fun _ => ⟨(fun rv hrv => by rw [h] at hrv; cases hrv),
+    (fun rv hrv => by rw [h'] at hrv; cases hrv)⟩⟩
 
 end Ctx
 
@@ -705,7 +727,7 @@ theorem relSimOn {stepL stepR : L.State → L.State → Prop} {hand : BitVec w �
         split at row
         · next ops hl =>
           -- the right step and the agreement after it, common to every kind of row
-          have hkv : KHolds (C.kv p) (L.view l) := kv' hdL
+          have hkv : KHolds (C.kv p) (L.view l) := (kv' hdL).1
           have key : ∀ l', stepL l l' → step L codeL P l l' ∧ ∃ t', step L codeR P r t' ∧
               (∀ a, postList C.ar true (C.agr p).1 (C.agr p).2 ops = some a →
                 MAgree a.1 a.2 Z (L.view l') (L.view t')) ∧
@@ -770,10 +792,10 @@ theorem relSimOn {stepL stepR : L.State → L.State → Prop} {hand : BitVec w �
                 rw [← hpp]; exact List.mem_singleton_self _) hrun
             have chk := List.all_eq_true.mp row _ hpc'
             simp only [Bool.and_eq_true] at chk
-            obtain ⟨⟨okq, subq⟩, kvq⟩ := chk
+            obtain ⟨⟨⟨okq, subq⟩, kvq⟩, kinq⟩ := chk
             obtain ⟨sr, sf⟩ := subAb_sound hregs subq
             exact ⟨hG l l' g (hpp ▸ hp) hin hs, (ag' a hpost).mono sr sf,
-              fun _ => ⟨okq, fun _ => kvSub_sound kvq hk⟩⟩
+              fun _ => ⟨okq, fun _ => ⟨kvSub_sound kvq hk, kinSub_sound kinq hk⟩⟩⟩
           · next a hpost hsucc =>
             -- a declared return (`hret`) or a declared target set (`hjt`)
             simp only [Bool.or_eq_true, Bool.and_eq_true] at row
@@ -789,9 +811,10 @@ theorem relSimOn {stepL stepR : L.State → L.State → Prop} {hand : BitVec w �
               rw [hpp] at hmem
               have chk := List.all_eq_true.mp hall _ hmem
               simp only [Bool.and_eq_true] at chk
-              obtain ⟨⟨okq, subq⟩, kvq⟩ := chk
+              obtain ⟨⟨⟨okq, subq⟩, kvq⟩, kinq⟩ := chk
               obtain ⟨sr, sf⟩ := subAb_sound hregs subq
-              exact ⟨g', (ag' a hpost).mono sr sf, fun _ => ⟨okq, fun _ => kvSub_sound kvq hk⟩⟩
+              exact ⟨g', (ag' a hpost).mono sr sf,
+                fun _ => ⟨okq, fun _ => ⟨kvSub_sound kvq hk, kinSub_sound kinq hk⟩⟩⟩
           · cases row
         · cases row
       · cases row

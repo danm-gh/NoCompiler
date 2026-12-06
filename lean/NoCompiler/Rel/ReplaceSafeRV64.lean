@@ -102,7 +102,7 @@ theorem safe_of_meets {c : Code} {D : Dom} {entry : Word} {T : Typed.TokEnv} {σ
 
 section
 variable {C : CtxCert} {rets : List Word} {cL cR : Code} {rs : List (Typed.Fn × Typed.Fn × Cert)}
-  {hs : List Typed.Fn} {fM : Typed.Fn} {T : Typed.TokEnv} {A N : Nat}
+  {hs sh : List Typed.Fn} {fM : Typed.Fn} {T : Typed.TokEnv} {A N : Nat}
 
 /-- **Safety and total equivalence of the candidate.** From the certificates of `wholeRefine`
     and the candidate's whole-program typed check `fs` (closed, `main` in its environment with
@@ -111,14 +111,14 @@ variable {C : CtxCert} {rets : List Word} {cL cR : Code} {rs : List (Typed.Fn ×
     - every step the candidate takes inside its domain is allowed by `main`'s permission;
     - no reached state of the candidate is stuck, and every run of it ends (leaving the domain or
       exiting) where `main`'s signature holds. -/
-theorem safe_equiv (hok : ctxOk C rets cL cR = true) (hm : mainOk C cL cR rs hs A N fM rets = true)
+theorem safe_equiv (hok : ctxOk C rets cL cR = true) (hm : mainOk C cL cR rs hs sh A N fM rets = true)
     (ht : ∀ x ∈ rs, TableOk x.2.2.table) (hdet : Core.Det (stepOf cR) (inDom C.domR))
     {fs : List Typed.Fn} (hP : Typed.Prog.check cR [] fs = true)
     (hmain : (fM.entry, fM.sig, C.domR) ∈ Typed.Prog.env [] fs)
     {a : Typed.Val × Typed.TokFp} {s0 : State} (he : Entry C.domL fM.entry s0)
     (hR0 : ¬ C.domR.mem (s0.reg 1)) (hpre : (fM.sig.spec T).pre a s0) :
     Core.TotalRefine (stepOf cL) (stepOf cR) (inDom C.domL) (inDom C.domR)
-      (InvT C rets (deadZ A N s0) (JT C cL rs hs A fM T a s0)) s0 s0 ∧
+      (InvT C rets (deadZ A N s0) (JT C cL rs hs sh A fM T a s0)) s0 s0 ∧
     SafeS (stepOf cR) (Step cR ((fM.sig.spec T).perm a s0)) (inDom C.domR) s0 ∧
     FaultFreeS (stepOf cR) (inDom C.domR) s0 ∧
     Core.Exec (stepOf cR) (inDom C.domR) ((fM.sig.spec T).Done a s0) s0 := by
