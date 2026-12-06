@@ -1,4 +1,5 @@
-import NoCompiler.Armv7em.Machine
+import NoCompiler.Armv7em.Lower
+import NoCompiler.Generic.Rel
 import NoCompiler.Rel.Gen.Check
 
 /-!
@@ -506,6 +507,29 @@ def itIllegalT (i : Instr) (it : BitVec 8) : Bool :=
   | .bCond .. => inIT
   | _ => inIT && i.isBranch && !lastInIT
 
+/-- Interpret the PC and ITSTATE effects shared by Thumb fallthrough paths. -/
+def flowStep (σ : Side) : Lower.Op → Option Side
+  | .setPc (.bin .add .pc (.lit off)) => σ.pc.map fun pc =>
+      { σ with pc := some ((pc.truncate 32 + off).zeroExtend 64) }
+  | .opaque .advanceIT [] [] =>
+    let it := itOf σ
+    some (setIT σ (if (it.toNat &&& 0xF) != 0 then State.itAdvance it else it))
+  | _ => none
+
+def symbolicFlow : Generic.Rel.Symbolic 32 Lower.Reg Lower.Opaque Tm Side where
+  step := flowStep
+  cond _ _ := none
+
+def nopViaLowering (prof : Profile) (width : Nat) (σ : Side) : Res :=
+  (Generic.Rel.sym (Lower.isa prof) symbolicFlow 2 (.nop width) σ).finish some
+
+/-- Execute an instruction outside an IT block. -/
+def outsideSym (prof : Profile) (ld : LdOp → Tm → Tm → Tm) (p nextPc : Word)
+    (it : BitVec 8) (i : Instr) (σ : Side) : Res :=
+  match i with
+  | .nop width => nopViaLowering prof width σ
+  | i => stepExec ld p false nextPc it i σ
+
 /-- Full ARMv7E-M symbolic step: mixed-width fetch/decode, profile check, IT placement check,
     IT condition fork/skip/advance, and instruction execution. -/
 def sym (prof : Profile) (c : Code) (ld : LdOp → Tm → Tm → Tm) (p : Word) (σ : Side) : Res :=
@@ -530,7 +554,7 @@ def sym (prof : Profile) (c : Code) (ld : LdOp → Tm → Tm → Tm) (p : Word) 
             | .next σT => .fork cnd σT skipped
             | _ => .stuck
         else
-          stepExec ld p false nextPc nextIT i σ
+          outsideSym prof ld p nextPc nextIT i σ
 
 /-- Both sides must be outside an IT block at cuts and returns (`itState = 0#8`). -/
 def cutOk (σL σR : Side) : Bool :=
