@@ -1,0 +1,642 @@
+{
+ "isa": "rv64",
+ "group": "c1-loops",
+ "pairs": [
+  {
+   "id": "rv64-c1-loops-rotate",
+   "class": "C1",
+   "transformation": "loops/rotation",
+   "level": "basic",
+   "left": "loops.s:sum_l",
+   "right": "loops.s:rotate_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "top-tested loop against guard + bottom-tested loop"
+  },
+  {
+   "id": "rv64-c1-loops-endptr",
+   "class": "C1",
+   "transformation": "loops/pointer-increment",
+   "level": "basic",
+   "left": "loops.s:sum_l",
+   "right": "loops.s:endptr_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "index against pointer and end pointer"
+  },
+  {
+   "id": "rv64-c1-loops-bound-bad",
+   "class": "C1",
+   "transformation": "loops/pointer-increment",
+   "level": "basic",
+   "left": "loops.s:sum_l",
+   "right": "loops.s:bound_bad",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "i <= n: one element too many",
+   "witness": {
+    "args": {
+     "a1": "0x2"
+    },
+    "regs": {
+     "a0": "0x100020",
+     "a1": "0x2",
+     "a2": "0xb41e7784ebd0fe46",
+     "a3": "0xea44b01ae06663e6",
+     "a4": "0xcb813e688cdae36b",
+     "a5": "0x15632f39eec967bc",
+     "a6": "0x9aedcfc915d6b8e4",
+     "a7": "0xb38d627f158fcbed",
+     "gp": "0xef06f3e12c7cf824",
+     "s0": "0x2d61e264d356843",
+     "s1": "0xfe866067c02bf4e0",
+     "s10": "0xdc7567a73dea5f9f",
+     "s11": "0xa26d8cf2eaa4dc7e",
+     "s2": "0x433c499a4c1de538",
+     "s3": "0x99b77a2307b03b19",
+     "s4": "0xb9799d0bb64f801a",
+     "s5": "0xed9bde026d88891c",
+     "s6": "0xfe515ca72f51c132",
+     "s7": "0x554bdc81206694e0",
+     "s8": "0x73304a9af90401bd",
+     "s9": "0xdb7cd4dc01004f1b",
+     "t0": "0x5cf52b49c516e58b",
+     "t1": "0x4f74cbc21fd87715",
+     "t2": "0x3d96a24eeea17ff8",
+     "t3": "0x38c0916494e7c1a0",
+     "t4": "0xe649f5a0b995d82",
+     "t5": "0x8febaae3ba139e9d",
+     "t6": "0xf34f1bc80fe42263",
+     "tp": "0xcca31abf31bbcc38"
+    },
+    "buffers": [
+     {
+      "name": "p",
+      "base": "0x100000",
+      "data": "8084df9e8e1b41af527d5fd653f185b62ba29d473a846cbfc90197411d949fe7685d366bafa8762e0e283bedc7fd1d825f94a46361d454dd1dc6c4ad365ad7fd0fa13421d185268370591da20e94573a",
+      "rw": false
+     }
+    ]
+   }
+  },
+  {
+   "id": "rv64-c1-loops-unroll2",
+   "class": "C1",
+   "transformation": "loops/unrolling",
+   "level": "medium",
+   "left": "loops.s:sum_l",
+   "right": "loops.s:unroll2_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [
+    "a1 % 2 == 0"
+   ],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "unrolled by two; n even"
+  },
+  {
+   "id": "rv64-c1-loops-unroll2-nopre",
+   "class": "C1",
+   "transformation": "loops/unrolling",
+   "level": "medium",
+   "left": "loops.s:sum_l",
+   "right": "loops.s:unroll2_r",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "the same pair without the precondition n even",
+   "witness": {
+    "args": {
+     "a1": "0x1"
+    },
+    "regs": {
+     "a0": "0x100020",
+     "a1": "0x1",
+     "a2": "0x14218823d5f983e7",
+     "a3": "0xf72179c3f55f93ed",
+     "a4": "0x35b89963d9d33f41",
+     "a5": "0x681a60952c5427e9",
+     "a6": "0x58c5268bcb5e7aec",
+     "a7": "0xf16bae77abdb5aa3",
+     "gp": "0x3581c34fa959809e",
+     "s0": "0x1ecca14d57d0b12c",
+     "s1": "0x8a4c395e647ee395",
+     "s10": "0xb5e85c50fdf7775e",
+     "s11": "0xb29cf20847c0238d",
+     "s2": "0xd4fcc21766f1328d",
+     "s3": "0xd96f674d750f9035",
+     "s4": "0x8232a786cc670ee9",
+     "s5": "0xc808ee1379675391",
+     "s6": "0x11c11637128e2249",
+     "s7": "0xd5510cad169a1736",
+     "s8": "0xa4ae04427c933a69",
+     "s9": "0x75a4158fa07a5043",
+     "t0": "0xa919e7d56fcdde44",
+     "t1": "0xe0b9fba0c8921961",
+     "t2": "0xdd439533d1cfb01c",
+     "t3": "0x4b49a0cbf720d94e",
+     "t4": "0x9c1a5d38c5c442d1",
+     "t5": "0x7140a3d96f3b66ef",
+     "t6": "0x95573fc1abb4bbe9",
+     "tp": "0xd552eb758f1d750c"
+    },
+    "buffers": [
+     {
+      "name": "p",
+      "base": "0x100000",
+      "data": "e4cf433896a598ff989d35ea40510fc61e1e3b9c4cb94cba415150c3d4966fd78f490ad17a48076573e937787741927a0bdd703bdc63d723318880e2b61b595c03d795d3de71c6e1",
+      "rw": false
+     }
+    ]
+   }
+  },
+  {
+   "id": "rv64-c1-loops-unroll4",
+   "class": "C1",
+   "transformation": "loops/unrolling-remainder",
+   "level": "advanced",
+   "left": "loops.s:sum_l",
+   "right": "loops.s:unroll4_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "unrolled by four with a remainder loop; any n"
+  },
+  {
+   "id": "rv64-c1-loops-licm",
+   "class": "C1",
+   "transformation": "loops/invariant-code-motion",
+   "level": "basic",
+   "left": "loops.s:licm_l",
+   "right": "loops.s:licm_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:64"
+    },
+    {
+     "reg": "a2",
+     "type": "u64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a1",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": ""
+  },
+  {
+   "id": "rv64-c1-loops-ivsr",
+   "class": "C1",
+   "transformation": "loops/induction-variable-strength-reduction",
+   "level": "medium",
+   "left": "loops.s:ivsr_l",
+   "right": "loops.s:ivsr_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "count:64"
+    },
+    {
+     "reg": "a1",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "s += i*k against t += k"
+  },
+  {
+   "id": "rv64-c1-loops-gauss",
+   "class": "C1",
+   "transformation": "loops/closed-form",
+   "level": "advanced",
+   "left": "loops.s:gauss_l",
+   "right": "loops.s:gauss_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "count:200"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "sum of i < n against n(n-1)/2 modulo 2^64"
+  },
+  {
+   "id": "rv64-c1-loops-fuse",
+   "class": "C1",
+   "transformation": "loops/fusion",
+   "level": "advanced",
+   "left": "loops.s:fuse_l",
+   "right": "loops.s:fuse_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:q"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    },
+    {
+     "name": "q",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "two loops (sum p, sum q) against one"
+  },
+  {
+   "id": "rv64-c1-loops-fission",
+   "class": "C1",
+   "transformation": "loops/fission",
+   "level": "advanced",
+   "left": "loops.s:fuse_r",
+   "right": "loops.s:fuse_l",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:q"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    },
+    {
+     "name": "q",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "one loop against two"
+  },
+  {
+   "id": "rv64-c1-loops-fuse-bad",
+   "class": "C1",
+   "transformation": "loops/fusion",
+   "level": "advanced",
+   "left": "loops.s:fuse_l",
+   "right": "loops.s:fuse_bad",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "ptr:q"
+    },
+    {
+     "reg": "a2",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    },
+    {
+     "name": "q",
+     "bytes": "8*a2",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "results combined with + instead of xor",
+   "witness": {
+    "args": {
+     "a2": "0x40"
+    },
+    "regs": {
+     "a0": "0x100020",
+     "a1": "0x200020",
+     "a2": "0x40",
+     "a3": "0x24396ce039e5a99c",
+     "a4": "0x92bedad20eb08418",
+     "a5": "0xe18f9907c25b66ca",
+     "a6": "0xc74aa090e3466535",
+     "a7": "0x96a7bdc7e6e5fc7",
+     "gp": "0xacaeeaeb4d10e707",
+     "s0": "0xf6ac96a285f6e018",
+     "s1": "0xfedd2640efd10c4",
+     "s10": "0x515ec1bb3f60a467",
+     "s11": "0x80b7e3476c89ca9f",
+     "s2": "0x2c99df299e227b59",
+     "s3": "0x7d81f9bf74cdb8ac",
+     "s4": "0x8fd5063072aceaad",
+     "s5": "0x7a5941655ebd2e8e",
+     "s6": "0x97e28f7a0b4137eb",
+     "s7": "0x8ec76882d85cab2f",
+     "s8": "0xe078fc9dda86b2bc",
+     "s9": "0x7d2eeb37ed84af1f",
+     "t0": "0xe4bff64a60de845b",
+     "t1": "0x6ba89f388c923fd9",
+     "t2": "0xdf93576266bf330e",
+     "t3": "0x9d2a1311c33a55f1",
+     "t4": "0xb242b82bafc4f7a6",
+     "t5": "0x9e396e05ade0b589",
+     "t6": "0x1d88de631faad078",
+     "tp": "0xa1f244fdf029b444"
+    },
+    "buffers": [
+     {
+      "name": "p",
+      "base": "0x100000",
+      "data": "f306efb595e92b59bbb56f2505a5fd75856c0dd1961c9a0a18168978824ba0837ef888de266358c1d5bdd0ca98e54258a675a32c97f65d98e004d3140c3e0b4c03344dc050e0077a3918666f917b20d8d4189e7cfcb40a2bde54e677d2a01cc89fdb654f61aa16e574acc28eb830f5cdd6f5aeb9025eec2b1ecc35e8377107c41bfb48450d7a58c357d7d4e8523b510e5ad3fc4538335ed47f6ff62c9f0e5c0922a9d0003af159748f9d65dcc32519bfdd125b28a373875abfa64b0329412d0bb16c0620af3ef3187d8ba43a152ad9c50882bac3aee2659f333486c907ed5b817c69bf43680a3ba48ae39543328e624436afab0f71320cfc7f9c82ec92ccc6854f0d8bf6d2839489b6c9a2066909282e1c87caffd3308ce8cf3fd821a8806f83a67397c949fd8ae6b36a5806a9a280281cf6e15e8735b8ce370050ba2b25afb45cbea1db3e0253da8903c78c33222ac5fae21a476cc20fe015c40a571cd5fa343cde5cc9a1767c17a5543b7c3e9311b53d3075376a883e4ade6e8bdc60d1d8eda4aeacdd19745f4527173f3f51fd2c5203149afc22a7c9d83264071e42a16d0be5dce86f41b833bc9a2664f25cccf5d2c3274d9ab964e4b3c1d56e801ad9790cff98e0702408e8d2a507033ad44d8da75c29b20f8249809f2a2de1f3f831d6b3be02e9e05fa7c53829b61ff9b11f6a48d8dca28c357849d236d47ddbea847b364f4494b7b0ba3e0629c6689e0dcb5866cd30c041ba7bf972b2b6d979aaa9aa8b57eeabab8039494da96c889dc4c5ca7471c10fdc51cb1ec8352ec488935d2875",
+      "rw": false
+     },
+     {
+      "name": "q",
+      "base": "0x200000",
+      "data": "4501bb0067f0b4016eb913dfa8a6a5eb8f695f4ee6e2c9248f3603f62bfae9083b5d64e9b23cc8ae9552829bbbba0dcf20bc0fc2e85f0c42b7e03d7cb3ae7bba34b7cf3f199773e31650c253f026d0cbc7d90cf8a736bc1215eb70dcb76e744436b704f8832bb4e6d7d3d63db65b16fdc07f60baec93e2eac27f7ff48d25aefc253e9d6fe69ed6483f4d3a2a6564e9bb7cea572d7edc2b34b9f0f7c2f0da40f24fe1dcfb6cc67d85ac7f3db5deed366e7406d399cb47a48173253cb720da06fa451e3056b2c3cc6b35fd092f7798e977213f432582a2fe50e8ee5c7f3e504a819769b3b912d2e453e83509a03a5c78c28b4ab73628cb6fbcf01b2889aa08559efd37379506ac5fd2ec7ddb370b8e12f93f51176b721682f462c701f4d98823b1912f32f07a2c31cd4a8c7ceffc5d52a76fb22aa95a3941df60e7d69d410957f4ed48e629acb44476bfb0bc03a095c06f830e727f06a1abe7d04e400adfcadaacfc52c1a031aa423b78244d78b15eb382babd9b474ac2863a4fb46a73841aaf1b778b9391808400c0b697f40bd523b715e0bd687950dfc8507ab9007b15ebbd2496e23dcc5c8220a5f1c79673808881ea46aeb1aeffc61be316d025118835a99aca610174345f1cde496d12ea3b4eb88dc1d80d954bbaadbcfff158a0b27f9665ed98c11f8501c985b097897fbef36533ccdcd2f0b1f7fb8aaf7b3fe9cb532b03037fb353f3ab3a5eaa92a4ed39e806cce4ab58e97abee16f46b5bfd77b2372539cea9664bef2af8fb03f17c427c3445be30d27fedb510f8f0f3f564ecc4de168",
+      "rw": false
+     }
+    ]
+   }
+  }
+ ]
+}

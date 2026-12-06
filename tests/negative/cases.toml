@@ -225,7 +225,6 @@ label = "semantic-negative"
 plan = "§4 binding: a jump into the middle of an instruction (P1-C0 2: start addresses only at instruction boundaries)"
 what = "image proof starting at the second halfword of ldrd (0x800000e)"
 run = ["{bin}/nocompiler", "safe", "image-proof", "fixtures/armv7em/kernels-cortex-m4.elf", "--start", "0x800000e", "--end", "0x8000016"]
-xfail = "accepted on main 1717c3ae; fixed by D's fix/thumb-image-boundaries (b7e9e35c): remove this xfail with that PR"
 
 [[case]]
 id = "thumb-image-end-mid-instruction"

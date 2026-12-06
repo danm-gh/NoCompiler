@@ -19,6 +19,7 @@
 //!
 //! Needs clang, ld.lld, qemu-arm (with M-profile user-mode support, qemu ≥ 8) and lake (CLANG,
 //! LLD, QEMU_ARM, LAKE override them); skips, loudly, when one is missing.
+//! Set NOCOMPILER_REQUIRE_THUMB_ORACLES=1 to make missing or unusable oracles fail the test.
 //! NOCOMPILER_ARMV7EM_SEM_PROGRAMS sets the number of programs (default 64).
 
 use std::fmt::Write as _;
@@ -773,14 +774,30 @@ fn mask_apsr(d: &mut [u8]) {
 
 #[test]
 fn armv7em_lean_semantics_agree_with_qemu_cortex_m() {
+    let require_oracles = std::env::var("NOCOMPILER_REQUIRE_THUMB_ORACLES").as_deref() == Ok("1");
     let clang = tool("CLANG", &["clang"]);
     let lld = tool("LLD", &["ld.lld", "ld.lld-20", "ld.lld-19", "ld.lld-18"]);
     let qemu = tool("QEMU_ARM", &["qemu-arm", "qemu-arm-static"]);
     let lake = tool("LAKE", &["lake"]);
-    let (Some(clang), Some(lld), Some(qemu), Some(lake)) = (clang, lld, qemu, lake) else {
-        eprintln!(
-            "SKIPPED armv7em_lean_semantics_agree_with_qemu_cortex_m: needs clang, ld.lld, qemu-arm and lake"
+    let (Some(clang), Some(lld), Some(qemu), Some(lake)) =
+        (clang.clone(), lld.clone(), qemu.clone(), lake.clone())
+    else {
+        let missing: Vec<&str> = [
+            ("clang", &clang),
+            ("ld.lld", &lld),
+            ("qemu-arm", &qemu),
+            ("lake", &lake),
+        ]
+        .into_iter()
+        .filter(|(_, t)| t.is_none())
+        .map(|(n, _)| n)
+        .collect();
+        let message = format!(
+            "Thumb differential test needs clang, ld.lld, qemu-arm and lake; not runnable with --version: {}",
+            missing.join(", ")
         );
+        assert!(!require_oracles, "{message}");
+        eprintln!("SKIPPED: {message}");
         return;
     };
     let n: u64 = std::env::var("NOCOMPILER_ARMV7EM_SEM_PROGRAMS")
@@ -818,12 +835,14 @@ fn armv7em_lean_semantics_agree_with_qemu_cortex_m() {
             .arg(dir.join("probe.elf"))
             .output();
         if !out.as_ref().is_ok_and(|o| o.status.success()) {
-            eprintln!(
-                "SKIPPED armv7em_lean_semantics_agree_with_qemu_cortex_m: {qemu} -cpu {cpu} cannot run a \
+            let message = format!(
+                "{qemu} -cpu {cpu} cannot run a \
                  Thumb program that only exits (qemu >= 8 needed): {}",
                 out.map(|o| String::from_utf8_lossy(&o.stderr).into_owned())
                     .unwrap_or_else(|e| e.to_string())
             );
+            assert!(!require_oracles, "{message}");
+            eprintln!("SKIPPED: {message}");
             return;
         }
     }

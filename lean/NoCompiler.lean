@@ -59,6 +59,11 @@ import NoCompiler.Rel.Infer
 import NoCompiler.Rel.Refine
 import NoCompiler.Rel.Point
 import NoCompiler.Rel.Replacement
+import NoCompiler.Rel.ReplaceAdapter
+import NoCompiler.Rel.ReplaceGen
+import NoCompiler.Rel.ReplaceGenA64
+import NoCompiler.Rel.ReplaceCongr
+import NoCompiler.Rel.ReplaceCtx
 import NoCompiler.Core.CallProof
 import NoCompiler.Rel.CallProof
 import NoCompiler.Rel.Compose
@@ -96,6 +101,8 @@ import NoCompiler.A64.Lemmas
 import NoCompiler.A64.Sound.Main
 import NoCompiler.A64.Sound.Prog
 import NoCompiler.Core.Equiv
+import NoCompiler.Core.Refine
+import NoCompiler.Core.RelComposition
 import NoCompiler.Rel.Gen.Sound
 import NoCompiler.A64.Rel.Main
 import NoCompiler.A64.Rel.SigPre
