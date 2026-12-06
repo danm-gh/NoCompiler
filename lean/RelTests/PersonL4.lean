@@ -246,7 +246,7 @@ theorem person_l4 (E : SysEnv) {inL inR : Linux.Input} {chL chR : LinuxRV64.Choi
     (hsys : SysHypM E imgL imgR (initM elfL inL chL fp) Z) :
     Loaded imgL (initM elfL inL chL fp) ∧ Loaded imgR (initM elfR inR chR fp) ∧
     Core.TotalRefine (stepM E imgL) (stepM E imgR) live live
-      (InvM E imgL (initM elfL inL chL fp) Z) (initM elfL inL chL fp) (initM elfR inR chR fp) :=
+      (InvM E imgL (initM elfL inL chL fp) (regionDL fnL []) fnL.entry Z) (initM elfL inL chL fp) (initM elfR inR chR fp) :=
   ⟨loaded_of (img := imgL) fun i hi => byteL i (imgL_size ▸ hi),
     loaded_of (img := imgR) fun i hi => byteR i (imgR_size ▸ hi),
     refineM T RelTests.RequantRegion.region_ok tab_ok outs_ok zone_ok noFp_ok bindL bindR dom_ok

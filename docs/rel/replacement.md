@@ -707,7 +707,9 @@ instructions) without an agreement table. The certificate observes all 31 regist
 
   Its hypotheses are program properties of the original:
   - H-total;
-  - H-cfi (`CfiHyp`): only entry jumps reach the region;
+  - H-cfi (`CfiHyp`): a step from a reached state outside the region enters it only at its
+    entry. The original's own states inside the region are not constrained; the relation
+    `InvM` carries `AtEntry` at segment boundaries;
   - H-entry (`EntryHypM`: `sp` 16-aligned, `ra` 4-aligned and outside the region);
   - H-miss (`MissHypM`);
   - H-sys (`SysHypM`).
