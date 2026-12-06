@@ -31,8 +31,6 @@ pub(crate) use nocompiler_typed::toolchain::memory_limit;
 
 const BAD_INPUT: u8 = 3;
 
-
-
 fn input_error(error: impl std::fmt::Display) -> ExitCode {
     eprintln!("{error}");
     ExitCode::from(BAD_INPUT)

@@ -158,13 +158,7 @@ pub fn run(cmd: &mut Command) -> Result<std::process::Output, String> {
 
 /// Link the object (entry `_start` if the file defines it) with a stub `ret` for every symbol it
 /// leaves undefined.
-pub fn link(
-    text: &str,
-    obj: &Path,
-    elf: &Path,
-    tmp: &Path,
-    stem: &str,
-) -> Result<(), String> {
+pub fn link(text: &str, obj: &Path, elf: &Path, tmp: &Path, stem: &str) -> Result<(), String> {
     let entry: Vec<&str> = if text.lines().any(|l| l.starts_with("_start:")) {
         vec!["-e", "_start"]
     } else {

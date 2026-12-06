@@ -344,10 +344,11 @@ impl ProofReport {
         let s = |k: &str| legacy.get(k).and_then(Value::as_str);
         let status = s("status").or(s("result")).unwrap_or("");
         let theorem = s("theorem").map(str::to_owned);
-        let axioms: Option<Vec<String>> = legacy
-            .get("axioms")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect());
+        let axioms: Option<Vec<String>> = legacy.get("axioms").and_then(Value::as_array).map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_owned))
+                .collect()
+        });
         let trust = match s("trust").or(s("mode")) {
             Some("native") => Trust::Native,
             _ => Trust::Kernel,
@@ -484,7 +485,11 @@ mod tests {
             json!({"status": "generated", "theorem": "T", "axioms": []}),
             json!({"status": "verified-l4", "theorem": "T", "axioms": ["Lean.ofReduceBool"]}),
         ] {
-            let r = ProofReport::from_legacy(&legacy(bad.clone()), Property::Replacement, Scope::WholeProgram);
+            let r = ProofReport::from_legacy(
+                &legacy(bad.clone()),
+                Property::Replacement,
+                Scope::WholeProgram,
+            );
             assert!(!r.is_proved(), "{bad}");
             let j = r.to_json();
             assert_eq!(j["status"], "not-established", "{bad}");

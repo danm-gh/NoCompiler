@@ -28,9 +28,6 @@ const EM_RISCV: u16 = 243;
 const EM_AARCH64: u16 = 183;
 const EM_ARM: u16 = 40;
 
-
-
-
 /// Detect whether any Thumb-2 wide instruction in `halfwords[lo..hi]` uses ARMv7E-M DSP encodings
 /// (`qadd`/`qsub`/`qdadd`/`qdsub` or `smla*`/`smul*`/`smlad*`/`smlsd*` / `ssat`/`usat` etc.).
 fn has_thumb_dsp(halfwords: &[u16], lo: usize, hi: usize) -> bool {
@@ -61,7 +58,6 @@ fn has_thumb_dsp(halfwords: &[u16], lo: usize, hi: usize) -> bool {
     }
     false
 }
-
 
 /// Read a Thumb-2 (`EM_ARM` ELF32 `ET_EXEC`) side by symbol name or explicit `START:END` range.
 pub(crate) fn read_thumb_side(

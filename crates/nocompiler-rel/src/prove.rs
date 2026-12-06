@@ -32,7 +32,6 @@ pub(crate) use nocompiler_typed::toolchain::{
     cflags_for, clang, env_or, lean_dir, link, run, set_setting, target_of, typed_command,
 };
 
-
 /// This program, for one of its own subcommands: `nocompiler-rel SUB` when run as that binary,
 /// `nocompiler equiv SUB` when run as the unified `nocompiler`.
 pub fn self_command(sub: &str) -> Result<Command, String> {
@@ -49,11 +48,6 @@ pub fn self_command(sub: &str) -> Result<Command, String> {
     Ok(cmd)
 }
 
-
-
-
-
-
 /// The flags for settings, and the variables they set.
 const SETTING_FLAGS: [(&str, &str); 6] = [
     ("--mem", "REL_MEM"),
@@ -63,7 +57,6 @@ const SETTING_FLAGS: [(&str, &str); 6] = [
     ("--bv-secs", "REL_BV_SECS"),
     ("--lemma-secs", "REL_LEMMA_SECS"),
 ];
-
 
 // ---------------------------------------------------------------------------------------------
 // Options
@@ -290,16 +283,6 @@ pub struct Side {
     pub export: Option<(String, String, String)>,
     pub signed: bool,
 }
-
-
-
-
-
-
-
-
-
-
 
 /// The first function a file names: its signature's, else its first label.
 fn default_fn(text: &str) -> Option<String> {
@@ -634,7 +617,6 @@ pub fn side(spec: &str, tag: &str, tmp: &Path) -> Result<Side, String> {
         signed: is_signed,
     })
 }
-
 
 const RET: u32 = 0x0000_8067; // jalr x0, 0(ra)
 

@@ -16,8 +16,8 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::lean_runtime::{self, Limits, Mode};
 use crate::axioms::AxiomPolicy;
+use crate::lean_runtime::{self, Limits, Mode};
 
 const AUDIT_REPORT: &str = "NOCOMPILER_AUDIT ";
 

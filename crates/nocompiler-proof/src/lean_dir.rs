@@ -2,7 +2,6 @@
 
 use std::path::{Path, PathBuf};
 
-
 /// The Lean project to check proofs with when no `--lean-dir` names one. First match wins:
 ///
 /// 1. `NOCOMPILER_LEAN_DIR`;

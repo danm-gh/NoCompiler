@@ -28,6 +28,6 @@ pub mod safe_prove;
 pub mod sig;
 pub mod syntax;
 pub mod target;
-pub mod toolchain;
 pub mod thumb;
+pub mod toolchain;
 mod transfer;

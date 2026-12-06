@@ -236,8 +236,6 @@ pub fn certgen_text(lean_dir: &Path, input: &str) -> Result<String, String> {
     crate::certgen::generate(lean_dir, input)
 }
 
-
-
 #[cfg(test)]
 mod partial_audit_tests {
     use super::*;
