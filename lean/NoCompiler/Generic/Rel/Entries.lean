@@ -130,4 +130,30 @@ theorem checkRelated_sound {I : Isa Img DomT} {dec : Path → Tm → Option Bool
     hI hdec hc (fun _ _ _ _ _ hp => hp) (fun _ _ _ _ _ _ _ _ _ _ _ _ => trivial)
     hpc hlive hinit hr hretL hretR hretOk pre trivial runL runR
 
+/-- The replacement-region contract for a certificate with related concrete entries. -/
+def relatedRegionContract (keep : List Reg) (I : Isa Img DomT) (X : Cert)
+    (DL DR : DomT) (eL eR : Word) (shared : List Nat) (PreR : M.S → Prop) :
+    Core.RegionContract M.S where
+  Rin s t :=
+    M.pc s = eL ∧ M.live s ∧ M.xinit s ∧
+    ¬ M.inDom DL (M.retPc (M.reg s I.ra)) ∧ ¬ M.inDom DR (M.retPc (M.reg s I.ra)) ∧
+    M.retOk (M.reg s I.ra) ∧ RelatedEntry X shared eR s t ∧
+    (∀ fact ∈ X.pre, fact.B (relatedEnv X s t) = true) ∧ PreR t
+  Rout s t l r := FinalFrom keep I X.outs X.zone s l r (M.mem t)
+
+/-- A checked related-entry certificate supplies partial refinement, and the caller supplies
+    candidate totality under its unary precondition. -/
+theorem regionRefines_of_checkRelated
+    {I : Isa Img DomT} {dec : Path → Tm → Option Bool} {keep : List Reg}
+    {cL cR : Img} {DL DR : DomT} {eL eR : Word} {X : Cert} {shared : List Nat}
+    {PreR : M.S → Prop} (hI : Sym M I) (hdec : DecSound dec)
+    (hck : checkRelated I dec keep cL DL eL cR DR eR X shared = true)
+    (totR : ∀ t, PreR t → Core.Exec (M.step cR) (M.inD DR) (fun _ => True) t) :
+    Core.RegionRefines (M.step cL) (M.step cR) (M.inD DL) (M.inD DR)
+      (relatedRegionContract keep I X DL DR eL eR shared PreR) := by
+  rintro s t ⟨hpc, hlive, hinit, hretL, hretR, hretOk, hentry, hpre, htotal⟩
+  exact ⟨fun _ _ _ _ hl hr =>
+    checkRelated_sound hI hdec hck hpc hlive hinit hentry hretL hretR hretOk hpre hl hr,
+    fun _ => totR t htotal⟩
+
 end NoCompiler.Generic.Rel

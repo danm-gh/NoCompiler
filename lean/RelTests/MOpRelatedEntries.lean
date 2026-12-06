@@ -47,5 +47,6 @@ example :
 
 #print axioms NoCompiler.Generic.Rel.checkRelatedUsing_sound
 #print axioms NoCompiler.Generic.Rel.checkRelated_sound
+#print axioms NoCompiler.Generic.Rel.regionRefines_of_checkRelated
 
 end RelTests.MOpRelatedEntries
