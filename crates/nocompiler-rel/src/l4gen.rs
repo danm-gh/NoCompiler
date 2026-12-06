@@ -109,6 +109,26 @@ pub struct L4Args {
     pub export_only: bool,
 }
 
+/// The kind of a hypothesis the generated L4 theorem keeps, by its binder name in the templates
+/// (`Main.lean.in`, `MainDead.lean.in`, `l4multi/Main.lean.in`; a multi-region binder carries the
+/// region's number). The L4 theorem starts from the ELF entry with arbitrary input, so nothing
+/// is an input precondition: what the original program's runs must satisfy is an obligation of
+/// the original program, not a contract of its inputs.
+pub(crate) fn l4_hypothesis_kind(name: &str) -> nocompiler_proof::report::AssumptionKind {
+    use nocompiler_proof::report::AssumptionKind as K;
+    match name.trim_end_matches(|c: char| c.is_ascii_digit()) {
+        // both processes start from the same input, choices and auxiliary vector
+        "h" | "aux" => K::Deployment,
+        // the kernel's answers depend only on what the call reads
+        "hloc" => K::Environment,
+        // the candidate's readable footprint misses the replaced bytes
+        "hrd" => K::CandidateObligation,
+        // H-safe, H-term, H-dyn, H-call, H-callsp, H-pre, H-sp, H-miss-rest, H-sysmiss,
+        // H-sysdead, and any binder a template adds later: about the original's runs
+        _ => K::OriginalProgramObligation,
+    }
+}
+
 /// The statement a hand-written region proof gives (`--region-proof`), over `L4Gen.<NAME>.R`
 /// (`open NoCompiler NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64 NoCompiler.Rel.ReplaceMixed`
 /// and the instance's `R`). `Elf.region_equiv` takes it with `obsV` unfolded.

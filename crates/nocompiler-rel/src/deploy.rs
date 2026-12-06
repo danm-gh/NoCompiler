@@ -1210,9 +1210,9 @@ end RelCheck
             "hypotheses": [
                 {"name": "legal", "category": "environment"},
                 {"name": "handler", "category": "environment"},
-                {"name": "pre", "category": "input-contract"},
-                {"name": "mapped", "category": "input-contract"},
-                {"name": "protectCode", "category": "input-contract"}
+                {"name": "pre", "category": "input-precondition"},
+                {"name": "mapped", "category": "deployment"},
+                {"name": "protectCode", "category": "deployment"}
             ]
         }),
     );

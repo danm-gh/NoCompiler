@@ -3394,7 +3394,8 @@ const EM_AARCH64: u16 = 183;
 const EM_RISCV: u16 = 243;
 
 /// The hypotheses of the generated L4 theorem (`l4_contracts` in `DIR/Main.lean`): each binder
-/// `(hX : …)`, as an input contract of the original program or an environment assumption.
+/// `(hX : …)` with its kind (`l4gen::l4_hypothesis_kind`: deployment, environment, an obligation
+/// of the original program or of the candidate).
 fn l4_assumptions(dir: &str) -> Vec<Value> {
     let Ok(text) = std::fs::read_to_string(std::path::Path::new(dir).join("Main.lean")) else {
         return vec![];
@@ -3424,13 +3425,9 @@ fn l4_assumptions(dir: &str) -> Vec<Value> {
                         let name = name.trim();
                         if name.starts_with('h') || name == "aux" {
                             let ty = ty.split_whitespace().collect::<Vec<_>>().join(" ");
-                            let head = ty.split_whitespace().next().unwrap_or("");
-                            let kind =
-                                if matches!(head, "EnvLocal" | "Linux.Coupled") || name == "aux" {
-                                    "environment"
-                                } else {
-                                    "input-contract"
-                                };
+                            // the kind from the binder's name (the templates' table), the
+                            // statement for reading only
+                            let kind = crate::l4gen::l4_hypothesis_kind(name).as_str();
                             out.push(json!({"name": name, "kind": kind, "statement": ty}));
                         }
                     }
@@ -3643,18 +3640,19 @@ fn report_level(res: &mut serde_json::Map<String, Value>) {
 }
 
 /// One entry of a result's `hypotheses` as an assumption `{name, kind, statement?}`: `kind` is
-/// `environment` (loading, launch, handoff) or `input-contract` (what the caller guarantees).
+/// `input-precondition` (what the caller of the function guarantees: entry states, return
+/// address, precondition), `deployment` (how the code is loaded and protected) or `environment`
+/// (the machine and the system around it).
 fn assumption(h: &Value) -> Value {
     let name = h
         .get("name")
         .or(Some(h))
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let kind = match h.get("category").and_then(Value::as_str) {
-        Some("input-contract") => "input-contract",
-        Some(_) => "environment",
-        None if matches!(name, "entries" | "retR" | "pre") => "input-contract",
-        None => "environment",
+    let kind = match (name, h.get("category").and_then(Value::as_str)) {
+        ("leftReady" | "rightReady" | "mapped" | "protectCode", _) => "deployment",
+        ("entries" | "retR" | "pre", _) | (_, Some("input-contract")) => "input-precondition",
+        _ => "environment",
     };
     let mut a = json!({"name": name, "kind": kind});
     if let Some(w) = h.get("what") {

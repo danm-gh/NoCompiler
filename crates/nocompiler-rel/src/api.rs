@@ -143,4 +143,23 @@ mod tests {
         assert!(s.contains("(obsOf [10, 1, 2])"));
         assert!(crate::l4gen::obligation_opens("L4Gen.X").ends_with("open L4Gen.X.R"));
     }
+
+    /// P8: no L4 hypothesis is an input contract; program properties are obligations.
+    #[test]
+    fn l4_hypotheses_are_classified() {
+        use crate::l4gen::l4_hypothesis_kind as k;
+        use nocompiler_proof::report::AssumptionKind as K;
+        for n in [
+            "hsafe", "hterm", "hdyn", "hcall", "hcallsp", "hpre", "hsp", "hrest", "hsysmiss",
+            "hsysdead", "hdyn2", "hcall10",
+        ] {
+            assert_eq!(k(n), K::OriginalProgramObligation, "{n}");
+            assert!(k(n).is_obligation());
+        }
+        assert_eq!(k("hrd"), K::CandidateObligation);
+        assert_eq!(k("h"), K::Deployment);
+        assert_eq!(k("aux"), K::Deployment);
+        assert_eq!(k("hloc"), K::Environment);
+        assert!(!k("hloc").is_obligation());
+    }
 }
