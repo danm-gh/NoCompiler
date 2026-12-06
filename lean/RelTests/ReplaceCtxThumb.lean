@@ -75,7 +75,51 @@ theorem sim {P : Perm 32} {live : Lower.Aux → Bool} :
   Ctx.relSim C (Ctx.rowsOk_of_ctxOk C ctx_ok fun q h => by simpa [C] using h) regs_all
     (fun _ _ _ _ _ _ _ e _ => by cases e <;> simp [MissesRd])
     (fun _ _ _ _ _ => trivial)
+    (fun _ _ _ _ h _ => by simp [C] at h)
     (fun _ _ _ _ hent _ => by simp [C] at hent)
+
+/-! A declared return: the shared code ends with `bx lr` (dynamic target). -/
+
+def sharedRet : BitVec 32 → Option Instr := fun p =>
+  if p = 0x1008 then some (.bx 14) else shared p
+
+/-- The agreeing sets with `lr` (read by `bx lr`). -/
+def agrRet : BitVec 32 → Ab Lower.Reg := fun p =>
+  if p = 0x1000 then (regsOf [0, 1, 2, 14], allFlags)
+  else if p = 0x1004 then (regsOf [1, 2, 14], allFlags)
+  else if p = 0x1008 then (regsOf [2, 14], allFlags)
+  else (regsOf [2], allFlags)
+
+/-- The table with `bx lr` at 0x1008 a declared return; `r2` must agree after it. -/
+def CR : Ctx.Cert L :=
+  { C with agr := agrRet, ret := fun q => q == 0x1008, out := (regsOf [2], allFlags) }
+
+theorem ctx_ok_ret : Ctx.ctxOk CR [0x1000, 0x1004, 0x1008] sharedRet sharedRet regs = true := by
+  decide +kernel
+
+/-- **The `RelSim` with a declared return.** `hret` is what a left invariant supplies: the
+    return target (the caller's `lr`) is outside both programs and needs at most `out`. -/
+theorem sim_ret {P : Perm 32} {live : Lower.Aux → Bool} {G : L.State → Prop}
+    (hG : ∀ l l', G l → CR.cov (Ctx.pcOf L l) = true → Ctx.step L sharedRet P l l' → G l')
+    (hret : ∀ l l', G l → CR.cov (Ctx.pcOf L l) = true → CR.ret (Ctx.pcOf L l) = true →
+      Ctx.step L sharedRet P l l' → CR.domL (Ctx.pcOf L l') = false ∧
+        CR.domR (Ctx.pcOf L l') = false ∧
+        (∀ r, (CR.agr (Ctx.pcOf L l')).1 r = true → CR.out.1 r = true) ∧
+        (∀ f, (CR.agr (Ctx.pcOf L l')).2 f = true → CR.out.2 f = true)) :
+    RelSim (Ctx.step L sharedRet P) (Ctx.step L sharedRet P) (Ctx.inX (L := L) dom live)
+      (Ctx.inX (L := L) dom live) (Ctx.Inv CR G (fun _ => False))
+      (Ctx.Inv CR G (fun _ => False)) :=
+  Ctx.relSim CR (Ctx.rowsOk_of_ctxOk CR ctx_ok_ret fun q h => by simpa [CR, C] using h) regs_all
+    (fun _ _ _ _ _ _ _ e _ => by cases e <;> simp [MissesRd])
+    hG hret
+    (fun _ _ _ _ hent _ => by simp [CR, C] at hent)
+
+/-- Not a declared return: the dynamic target is rejected. -/
+example : Ctx.ctxOk C [0x1000, 0x1004, 0x1008] sharedRet sharedRet regs = false := by decide +kernel
+
+/-- A declared return whose `out` asks for `r1`, which the code does not make agree. -/
+example : Ctx.ctxOk ({ CR with out := (regsOf [1, 2], allFlags) } : Ctx.Cert L)
+    [0x1000, 0x1004, 0x1008] sharedRet sharedRet regs = false := by decide +kernel
 
 /-! Negatives -/
 

@@ -216,6 +216,10 @@ Implemented (shared `MOp` form, every ISA with an `IsaLowering`):
   static successors `succList` valid and `agr q ⊆ a`); `Ctx.RowsOk` (every covered pc passes);
   `Ctx.relSim`: a `RelSim` for `Ctx.Inv`, hypotheses `hmiss`, `hG` (left invariant) and `hreg`
   (region segments, from `RegionRefines` later). Small tables: `Ctx.ctxOk` over a list of pcs.
+  Declared returns (`Cert.ret`, `Cert.out`): a covered pc whose instruction has a dynamic target
+  (`ret`, `bx lr`) passes when its post set covers `out`; `relSim`'s `hret` (from a left
+  invariant: the target is the entry return address) says the target leaves both programs and its
+  agreeing set is within `out`.
 - First real-ISA instance: `RelTests/ReplaceCtxThumb` (Thumb-2, `Armv7em.Lower.isa`). The
   table is checked by `decide` and `Ctx.relSim` gives the `RelSim`. On Thumb the flags and the
   scratch register must agree (the IT decision). The IT-skip path makes a destination agree only
