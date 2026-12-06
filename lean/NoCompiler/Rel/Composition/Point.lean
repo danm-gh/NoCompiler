@@ -559,8 +559,9 @@ theorem equiv_of_meets_leftZ {cL cR : Code} {DL DR : Dom} {eL eR : Word} {σL σ
 
 /-- **Total equivalence from entries that differ in a zone** (checker adapter over
     `equiv_of_meets_leftZ`). `equiv_of_typed_left` for a certificate with an entry zone: the
-    right function entered in `t`, which is the left entry `s` (at the right entry) except in the `X.entryZone` bytes below `sp`. Its signature reads no
-    memory contents (`memFree`), so it admits `t`. -/
+    right function entered in `t`, which is the left entry `s` (at the right entry) except in
+    the `X.entryZone` bytes below `sp`. Its signature reads no memory contents (`memFree`), so
+    it admits `t`. -/
 theorem equiv_of_typed_leftZ {cL cR : Code} {fL fR : Fn} {X : Cert} {T : TokEnv}
     (hcL : fL.check cL = true) (hcR : fR.check cR = true) (hnL : fL.callees = [])
     (hnR : fR.callees = []) (hpL' : fL.sig.isPartial = false) (hpR' : fR.sig.isPartial = false)
