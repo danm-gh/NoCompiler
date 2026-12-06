@@ -36,6 +36,8 @@ A1, A2, A3, A4 = [a("r0", "u64")], [a("r0", "u64"), a("r1", "u64")], \
 S1, S2 = [a("r0", "i64")], [a("r0", "i64"), a("r1", "i64")]
 W2, W3 = [a("r0", "i32"), a("r1", "i32")], [a("r0", "i32"), a("r1", "i32"), a("r2", "i32")]
 
+CRC = [a("r0", "range:0:0xffffffff"), a("r1", "range:0:255")]
+VSUM = [a("r0", "ptr:p"), a("r1", "count:64")]
 PSUM, BSUM = [a("r0", "ptr:p"), a("r1", "count:64")], [b("p", "8*r1")]
 PQ = [a("r0", "ptr:p"), a("r1", "ptr:q"), a("r2", "u64"), a("r3", "u64")]
 FUSE = [a("r0", "ptr:p"), a("r1", "ptr:q"), a("r2", "count:64")]
@@ -194,6 +196,52 @@ GROUPS = {
           notes="two calls to the helper against the inlined arithmetic"),
         P("frame", "calls/frame-setup", "basic", EQ, A2, stack=16,
           notes="a frame record with the frame pointer against none"),
+    ]),
+    "c1-isel": ("isel.s", [
+        P("shadd", "instruction-selection/address-arithmetic", "basic", EQ,
+          [a("r0", "ptr:p"), a("r1", "count:7")], bufs=[b("p", 64)],
+          notes="shift and add against sh3add / a scaled register offset"),
+        P("rot", "instruction-selection/rotate", "basic", EQ, A1),
+        P("rot_bad", "instruction-selection/rotate", "basic", NEG, A1, left="rot_l",
+          right="rot_bad", notes="rotated the wrong way"),
+        P("bswap", "instruction-selection/byte-swap", "medium", EQ, A1,
+          notes="shifts and masks against rev8 / rev"),
+        P("zext", "instruction-selection/zero-extension", "basic", EQ, A1),
+        P("popcnt", "instruction-selection/popcount", "medium", EQ, A1,
+          notes="clear-lowest-bit loop against cpop / cnt+addv (AArch64 SIMD)"),
+        P("popcnt_tab", "instruction-selection/table-lookup", "medium", EQ, A1,
+          left="popcnt_l", right="popcnt_tab", notes="loop against a 256-entry byte table"),
+        P("popcnt_tabbad", "instruction-selection/table-lookup", "medium", NEG, A1,
+          left="popcnt_l", right="popcnt_tabbad", notes="one table entry wrong (0xB7)"),
+        P("clz", "instruction-selection/count-leading-zeros", "medium", EQ, A1,
+          notes="shift loop against clz"),
+        P("crc_tab", "instruction-selection/crc32", "advanced", EQ, CRC, left="crc_l",
+          right="crc_tab", outs=["r0:w32"],
+          notes="CRC-32 byte update: eight shift-and-xor steps against a 256-entry table"),
+        P("crc_tabbad", "instruction-selection/crc32", "advanced", NEG, CRC, left="crc_l",
+          right="crc_tabbad", outs=["r0:w32"], notes="one bit of one table entry wrong (0x5A)"),
+        P("crc_insn", "instruction-selection/crc32", "advanced", EQ, CRC, left="crc_l",
+          right="crc_insn", outs=["r0:w32"], isas=("a64",),
+          notes="bitwise update against the CRC32B instruction (same polynomial, no inversion)"),
+        P("satadd", "instruction-selection/saturation", "medium", EQ, W2, outs=["r0:w32"],
+          notes="int32 saturating add: branches against min/max (RV64) / overflow flag (AArch64)"),
+        P("satadd_simd", "instruction-selection/saturation-simd", "advanced", EQ, W2,
+          left="satadd_l", right="satadd_simd", outs=["r0:w32"], isas=("a64",),
+          notes="branches against the scalar SIMD SQADD"),
+        P("vadd4", "instruction-selection/simd", "advanced", EQ,
+          [a("r0", "ptr:d"), a("r1", "ptr:x"), a("r2", "ptr:y")], outs=[],
+          bufs=[b("d", 16, "rw", 4), b("x", 16, "ro", 4), b("y", 16, "ro", 4)], isas=("a64",),
+          notes="four scalar 32-bit adds against one vector add; d, x, y disjoint"),
+        P("dot16", "instruction-selection/dotprod", "advanced", EQ,
+          [a("r0", "ptr:x"), a("r1", "ptr:y")], outs=["r0:w32"],
+          bufs=[b("x", 16, "ro", 1), b("y", 16, "ro", 1)], isas=("a64",),
+          notes="signed byte dot product: scalar loop against SDOT + ADDV"),
+        P("vsum", "instruction-selection/simd-loop", "advanced", EQ, VSUM, outs=["r0:w32"],
+          bufs=[b("p", "4*r1", "ro", 4)], where=["r1 % 4 == 0"], isas=("a64",),
+          notes="sum of 32-bit words: scalar loop against a vector accumulator; n multiple of 4"),
+        P("vsum_nopre", "instruction-selection/simd-loop", "advanced", NEG, VSUM, outs=["r0:w32"],
+          bufs=[b("p", "4*r1", "ro", 4)], left="vsum_l", right="vsum_r", isas=("a64",),
+          notes="the same pair without the precondition n % 4 == 0"),
     ]),
 }
 

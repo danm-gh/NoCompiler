@@ -1,0 +1,785 @@
+{
+ "isa": "a64",
+ "group": "c1-isel",
+ "pairs": [
+  {
+   "id": "a64-c1-isel-shadd",
+   "class": "C1",
+   "transformation": "instruction-selection/address-arithmetic",
+   "level": "basic",
+   "left": "isel.s:shadd_l",
+   "right": "isel.s:shadd_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:7"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "64",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "shift and add against sh3add / a scaled register offset"
+  },
+  {
+   "id": "a64-c1-isel-rot",
+   "class": "C1",
+   "transformation": "instruction-selection/rotate",
+   "level": "basic",
+   "left": "isel.s:rot_l",
+   "right": "isel.s:rot_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": ""
+  },
+  {
+   "id": "a64-c1-isel-rot-bad",
+   "class": "C1",
+   "transformation": "instruction-selection/rotate",
+   "level": "basic",
+   "left": "isel.s:rot_l",
+   "right": "isel.s:rot_bad",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "rotated the wrong way",
+   "witness": {
+    "args": {
+     "x0": "0x8000"
+    },
+    "regs": {
+     "x0": "0x8000",
+     "x1": "0x7b6cd49ad1af4fe0",
+     "x10": "0x26fea8480b8cf83d",
+     "x11": "0x9292fd69a8318df3",
+     "x12": "0x7ab4dc4ab5f14674",
+     "x13": "0xe71308d19595b780",
+     "x14": "0x8773a862253eb057",
+     "x15": "0x7a6ff060ccff046",
+     "x16": "0x244753ba326a5496",
+     "x17": "0x2cece1e7f1d6e2cb",
+     "x18": "0xd778073850231d40",
+     "x19": "0xc9c02f174dd7cffb",
+     "x2": "0x1246f9cab37180fc",
+     "x20": "0xe83b82409ec2f552",
+     "x21": "0x86d525321d2b0e29",
+     "x22": "0x5d3ed0c34e852b11",
+     "x23": "0xb5d2f12bbfa7d2cf",
+     "x24": "0xd46c6adfcc7df90",
+     "x25": "0x2d77f40a7df43a2a",
+     "x26": "0x2e5cb1902576fce7",
+     "x27": "0x9246f287e3f7e48d",
+     "x28": "0x6366468ed9974943",
+     "x29": "0x55dd91592d24a2af",
+     "x3": "0xfd9ebaf3da189878",
+     "x4": "0xde22646d021879ad",
+     "x5": "0xcefc4091ed24be21",
+     "x6": "0xe6406c213f0361ac",
+     "x7": "0x89fb7f9156e3730d",
+     "x8": "0x38af3da3afb6dcd2",
+     "x9": "0x33c3fda1e5793d21"
+    },
+    "buffers": []
+   }
+  },
+  {
+   "id": "a64-c1-isel-bswap",
+   "class": "C1",
+   "transformation": "instruction-selection/byte-swap",
+   "level": "medium",
+   "left": "isel.s:bswap_l",
+   "right": "isel.s:bswap_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "shifts and masks against rev8 / rev"
+  },
+  {
+   "id": "a64-c1-isel-zext",
+   "class": "C1",
+   "transformation": "instruction-selection/zero-extension",
+   "level": "basic",
+   "left": "isel.s:zext_l",
+   "right": "isel.s:zext_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": ""
+  },
+  {
+   "id": "a64-c1-isel-popcnt",
+   "class": "C1",
+   "transformation": "instruction-selection/popcount",
+   "level": "medium",
+   "left": "isel.s:popcnt_l",
+   "right": "isel.s:popcnt_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "clear-lowest-bit loop against cpop / cnt+addv (AArch64 SIMD)"
+  },
+  {
+   "id": "a64-c1-isel-popcnt-tab",
+   "class": "C1",
+   "transformation": "instruction-selection/table-lookup",
+   "level": "medium",
+   "left": "isel.s:popcnt_l",
+   "right": "isel.s:popcnt_tab",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "loop against a 256-entry byte table"
+  },
+  {
+   "id": "a64-c1-isel-popcnt-tabbad",
+   "class": "C1",
+   "transformation": "instruction-selection/table-lookup",
+   "level": "medium",
+   "left": "isel.s:popcnt_l",
+   "right": "isel.s:popcnt_tabbad",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "one table entry wrong (0xB7)",
+   "witness": {
+    "args": {
+     "x0": "0x9ba95c48b7332382"
+    },
+    "regs": {
+     "x0": "0x9ba95c48b7332382",
+     "x1": "0x90a190fe7b726e8c",
+     "x10": "0x6fda8fb85ab98dc4",
+     "x11": "0xf6be55a673c9ec2f",
+     "x12": "0xc7623167c30cbc4f",
+     "x13": "0x23783e8c1ebc3670",
+     "x14": "0x84151956efd80462",
+     "x15": "0x5e34ff2decd6e2a2",
+     "x16": "0xc5c8b12201b8207",
+     "x17": "0x1bc3acedcd1dc003",
+     "x18": "0x5b203d2cb3d1afd",
+     "x19": "0x94c399ce31a66d4d",
+     "x2": "0x51d538c290b745eb",
+     "x20": "0x37e87e61da0e7a28",
+     "x21": "0xe1542ea805565489",
+     "x22": "0xe3cbb4bc006c3425",
+     "x23": "0x1041921de3d30bac",
+     "x24": "0x8d08948b752d21d5",
+     "x25": "0x965de9ce3c1fec5",
+     "x26": "0x13f258416330ee22",
+     "x27": "0xc5cf07203aa9f836",
+     "x28": "0x3038a9ccd4c8138d",
+     "x29": "0x3b5f853089b16982",
+     "x3": "0xfe718eed92c83341",
+     "x4": "0xc5f90a476f84226",
+     "x5": "0x7287e906d50120a6",
+     "x6": "0xf822230b93177918",
+     "x7": "0xdc1f4c99e1138ace",
+     "x8": "0xaf12effce57659c2",
+     "x9": "0x898b629bcfc413ee"
+    },
+    "buffers": []
+   }
+  },
+  {
+   "id": "a64-c1-isel-clz",
+   "class": "C1",
+   "transformation": "instruction-selection/count-leading-zeros",
+   "level": "medium",
+   "left": "isel.s:clz_l",
+   "right": "isel.s:clz_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "x0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "shift loop against clz"
+  },
+  {
+   "id": "a64-c1-isel-crc-tab",
+   "class": "C1",
+   "transformation": "instruction-selection/crc32",
+   "level": "advanced",
+   "left": "isel.s:crc_l",
+   "right": "isel.s:crc_tab",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "range:0:0xffffffff"
+    },
+    {
+     "reg": "x1",
+     "type": "range:0:255"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "CRC-32 byte update: eight shift-and-xor steps against a 256-entry table"
+  },
+  {
+   "id": "a64-c1-isel-crc-tabbad",
+   "class": "C1",
+   "transformation": "instruction-selection/crc32",
+   "level": "advanced",
+   "left": "isel.s:crc_l",
+   "right": "isel.s:crc_tabbad",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "range:0:0xffffffff"
+    },
+    {
+     "reg": "x1",
+     "type": "range:0:255"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "one bit of one table entry wrong (0x5A)",
+   "witness": {
+    "args": {
+     "x0": "0xf3cb0409",
+     "x1": "0x53"
+    },
+    "regs": {
+     "x0": "0xf3cb0409",
+     "x1": "0x53",
+     "x10": "0xa14eb1b2b70f033a",
+     "x11": "0xdc470f8fed0800e0",
+     "x12": "0xf1b7b33425f71bd5",
+     "x13": "0x664f612d1d76e5cb",
+     "x14": "0x56558fd294ea9739",
+     "x15": "0xd662c5b7337d1c13",
+     "x16": "0xba117fc5749ade91",
+     "x17": "0x88d55fb2aa896380",
+     "x18": "0x908dc12399fb06e9",
+     "x19": "0xae6f40da78b2b58",
+     "x2": "0x36918ae749778765",
+     "x20": "0xc4e20310db4f192",
+     "x21": "0x2b4d163dd3ddb31e",
+     "x22": "0x7ef6a15b5d076f6e",
+     "x23": "0x5faeb90fab92abe4",
+     "x24": "0x4574aafa3418466f",
+     "x25": "0x3e05a4c83a72df10",
+     "x26": "0x911fdbd32520df3f",
+     "x27": "0xc445b3f791f3635f",
+     "x28": "0xdfc9af8978be3af3",
+     "x29": "0xcce1763afc38ab8e",
+     "x3": "0xc7628bb0656c00d0",
+     "x4": "0xa4e865552ec1510e",
+     "x5": "0x2fa5801deee62eda",
+     "x6": "0xf17a4ff17e65e3e0",
+     "x7": "0xf162b0547fbc718d",
+     "x8": "0xe493db77f1a9086",
+     "x9": "0x8ef7a680fd354105"
+    },
+    "buffers": []
+   }
+  },
+  {
+   "id": "a64-c1-isel-crc-insn",
+   "class": "C1",
+   "transformation": "instruction-selection/crc32",
+   "level": "advanced",
+   "left": "isel.s:crc_l",
+   "right": "isel.s:crc_insn",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "range:0:0xffffffff"
+    },
+    {
+     "reg": "x1",
+     "type": "range:0:255"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "bitwise update against the CRC32B instruction (same polynomial, no inversion)"
+  },
+  {
+   "id": "a64-c1-isel-satadd",
+   "class": "C1",
+   "transformation": "instruction-selection/saturation",
+   "level": "medium",
+   "left": "isel.s:satadd_l",
+   "right": "isel.s:satadd_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i32"
+    },
+    {
+     "reg": "x1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "int32 saturating add: branches against min/max (RV64) / overflow flag (AArch64)"
+  },
+  {
+   "id": "a64-c1-isel-satadd-simd",
+   "class": "C1",
+   "transformation": "instruction-selection/saturation-simd",
+   "level": "advanced",
+   "left": "isel.s:satadd_l",
+   "right": "isel.s:satadd_simd",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "i32"
+    },
+    {
+     "reg": "x1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "branches against the scalar SIMD SQADD"
+  },
+  {
+   "id": "a64-c1-isel-vadd4",
+   "class": "C1",
+   "transformation": "instruction-selection/simd",
+   "level": "advanced",
+   "left": "isel.s:vadd4_l",
+   "right": "isel.s:vadd4_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:d"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:x"
+    },
+    {
+     "reg": "x2",
+     "type": "ptr:y"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "d",
+     "bytes": "16",
+     "access": "rw",
+     "align": 4
+    },
+    {
+     "name": "x",
+     "bytes": "16",
+     "access": "ro",
+     "align": 4
+    },
+    {
+     "name": "y",
+     "bytes": "16",
+     "access": "ro",
+     "align": 4
+    }
+   ],
+   "where": [],
+   "may_alias": [],
+   "outs": [],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "four scalar 32-bit adds against one vector add; d, x, y disjoint"
+  },
+  {
+   "id": "a64-c1-isel-dot16",
+   "class": "C1",
+   "transformation": "instruction-selection/dotprod",
+   "level": "advanced",
+   "left": "isel.s:dot16_l",
+   "right": "isel.s:dot16_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:x"
+    },
+    {
+     "reg": "x1",
+     "type": "ptr:y"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "x",
+     "bytes": "16",
+     "access": "ro",
+     "align": 1
+    },
+    {
+     "name": "y",
+     "bytes": "16",
+     "access": "ro",
+     "align": 1
+    }
+   ],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "signed byte dot product: scalar loop against SDOT + ADDV"
+  },
+  {
+   "id": "a64-c1-isel-vsum",
+   "class": "C1",
+   "transformation": "instruction-selection/simd-loop",
+   "level": "advanced",
+   "left": "isel.s:vsum_l",
+   "right": "isel.s:vsum_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "4*x1",
+     "access": "ro",
+     "align": 4
+    }
+   ],
+   "where": [
+    "x1 % 4 == 0"
+   ],
+   "may_alias": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "sum of 32-bit words: scalar loop against a vector accumulator; n multiple of 4"
+  },
+  {
+   "id": "a64-c1-isel-vsum-nopre",
+   "class": "C1",
+   "transformation": "instruction-selection/simd-loop",
+   "level": "advanced",
+   "left": "isel.s:vsum_l",
+   "right": "isel.s:vsum_r",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "x0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "x1",
+     "type": "count:64"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "4*x1",
+     "access": "ro",
+     "align": 4
+    }
+   ],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "x0:32"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "AAPCS64 (bits above an argument's width unspecified; 32-bit results in w0)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "the same pair without the precondition n % 4 == 0",
+   "witness": {
+    "args": {
+     "x1": "0xe"
+    },
+    "regs": {
+     "x0": "0x100020",
+     "x1": "0xe",
+     "x10": "0x19aa12afe149b2ee",
+     "x11": "0xab8ba900c448546b",
+     "x12": "0xbbf2187d09c9f3f8",
+     "x13": "0xc704100455e67016",
+     "x14": "0x8ac4c37d6e703f01",
+     "x15": "0x238f31e4dc0a6fea",
+     "x16": "0xd5f9859b31362c02",
+     "x17": "0xb1dcd7c5719a5808",
+     "x18": "0x45c2b96c8b9b9abc",
+     "x19": "0xedf6cd8e568adf33",
+     "x2": "0x7d970ad6ca1c57bf",
+     "x20": "0xccde04f79b403906",
+     "x21": "0x76f63aa7f728d756",
+     "x22": "0xd55582d7abd52cd7",
+     "x23": "0xfe4d4004ed27b7f2",
+     "x24": "0x719997393d5f3428",
+     "x25": "0xea4eb51fe26b492c",
+     "x26": "0xec52ad77b62f03ed",
+     "x27": "0x62c217e60994c8eb",
+     "x28": "0xc3f17aa17fed54d2",
+     "x29": "0x296bcc65ada3f55e",
+     "x3": "0xcb69efda1c806c68",
+     "x4": "0x90f5b1f3961e25e9",
+     "x5": "0xbb05569cb886b749",
+     "x6": "0x829709b588d0ee5f",
+     "x7": "0x9eddf6c52d24f2b0",
+     "x8": "0xeeb03888884c29f3",
+     "x9": "0xcf9061c897ee93a8"
+    },
+    "buffers": [
+     {
+      "name": "p",
+      "base": "0x100000",
+      "data": "57f789c46df597df605592b442cec2d227df2a5934edf69b01c8e6ed8597f5a7d549230e282975874cb38ba8e8d3c018a97a26d2edc11589ec2d87bb7ed7e05269a24b358178236669751b4dea7b06bc46b3bd814eab2d1bf84aba6fbc50b618ec8bf8574917fbc8450fdd06f4e8b9eded8c2b84aaaf5a6d",
+      "rw": false
+     }
+    ]
+   }
+  }
+ ]
+}

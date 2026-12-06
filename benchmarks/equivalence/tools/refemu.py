@@ -372,6 +372,7 @@ def a64_run(code, entry, regs, mem, fuel=1_000_000, vregs=None):
     from unicorn import arm64_const as A
 
     uc = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+    uc.ctl_set_cpu_model(A.UC_CPU_ARM64_MAX)  # dotprod, crc32 and the other v8.x extensions
     page = 0x1000
     pages = set()
 

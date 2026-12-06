@@ -141,13 +141,16 @@ def draw1(pair, isa, rng, edge):
     return Inputs(regs, [(b[0], b[1], b[2], b[3]) for b in bufs if b[1] is not None]), env
 
 
-def run_side(isa, img, fn, inp, vregs=None):
+def run_side(isa, img, fn, inp, stack=None, vregs=None):
     mem = refemu.Memory()
     for base, data in img.data:
         mem.map(base, data, writable=False)
     for _, base, data, w in inp.buffers:
         mem.map(base, data, writable=w)
-    mem.map(SP - STACK, bytes(STACK))
+    # only the declared stack is mapped (exactly on RV64, rounded to pages by unicorn on AArch64)
+    size = STACK if stack is None else stack
+    if size:
+        mem.map(SP - size, bytes(size))
     regs = dict(inp.regs)
     regs["sp"] = SP
     if isa == "rv64":
@@ -173,8 +176,9 @@ def observe(pair, isa, inp, res):
 
 
 def compare(pair, isa, imgs, inp):
-    rl = run_side(isa, imgs[0], pair["left"].split(":")[1], inp)
-    rr = run_side(isa, imgs[1], pair["right"].split(":")[1], inp)
+    st = pair.get("stack")
+    rl = run_side(isa, imgs[0], pair["left"].split(":")[1], inp, st)
+    rr = run_side(isa, imgs[1], pair["right"].split(":")[1], inp, st)
     if rl.error or rr.error:
         return "error", "left: %s; right: %s" % (rl.error, rr.error)
     ol, orr = observe(pair, isa, inp, rl), observe(pair, isa, inp, rr)

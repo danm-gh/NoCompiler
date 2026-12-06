@@ -1,0 +1,489 @@
+{
+ "isa": "rv64",
+ "group": "c1-isel",
+ "pairs": [
+  {
+   "id": "rv64-c1-isel-shadd",
+   "class": "C1",
+   "transformation": "instruction-selection/address-arithmetic",
+   "level": "basic",
+   "left": "isel.s:shadd_l",
+   "right": "isel.s:shadd_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "ptr:p"
+    },
+    {
+     "reg": "a1",
+     "type": "count:7"
+    }
+   ],
+   "buffers": [
+    {
+     "name": "p",
+     "bytes": "64",
+     "access": "ro",
+     "align": 8
+    }
+   ],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "shift and add against sh3add / a scaled register offset"
+  },
+  {
+   "id": "rv64-c1-isel-rot",
+   "class": "C1",
+   "transformation": "instruction-selection/rotate",
+   "level": "basic",
+   "left": "isel.s:rot_l",
+   "right": "isel.s:rot_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": ""
+  },
+  {
+   "id": "rv64-c1-isel-rot-bad",
+   "class": "C1",
+   "transformation": "instruction-selection/rotate",
+   "level": "basic",
+   "left": "isel.s:rot_l",
+   "right": "isel.s:rot_bad",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "rotated the wrong way",
+   "witness": {
+    "args": {
+     "a0": "0x1d92241bebac6964"
+    },
+    "regs": {
+     "a0": "0x1d92241bebac6964",
+     "a1": "0x795223d16c21d96c",
+     "a2": "0x157b37412210643e",
+     "a3": "0x557b4edd4e3a306b",
+     "a4": "0x95adf7790d792186",
+     "a5": "0x392b7b86857531de",
+     "a6": "0x90454c8ad37baca2",
+     "a7": "0x95373398f8a97ba5",
+     "gp": "0x785105b8da930d07",
+     "s0": "0xb888dc56028841a1",
+     "s1": "0x5654c4d5bfa94bb3",
+     "s10": "0xf390058287c1b38",
+     "s11": "0x5f4e2b84087051e4",
+     "s2": "0xa60a5cb0933fb06a",
+     "s3": "0x4c1da1eb3e3dd364",
+     "s4": "0x2f5629917d431af9",
+     "s5": "0xf8406056a0bbdf77",
+     "s6": "0xa60156b9add7e44d",
+     "s7": "0x19fd09a6d1d76486",
+     "s8": "0xc95bbbd8a65bd85c",
+     "s9": "0xdb0e844603de251e",
+     "t0": "0x57ba4b14115d7a0d",
+     "t1": "0xdf99574b2a8e7a67",
+     "t2": "0x197bef5e80f663f7",
+     "t3": "0x681b2a1905c5d90c",
+     "t4": "0xb7122e2fe734a1ee",
+     "t5": "0x5a0c55a4e93aebb4",
+     "t6": "0xe1f3bd8f9285e644",
+     "tp": "0xf2fa59bb0e60e273"
+    },
+    "buffers": []
+   }
+  },
+  {
+   "id": "rv64-c1-isel-bswap",
+   "class": "C1",
+   "transformation": "instruction-selection/byte-swap",
+   "level": "medium",
+   "left": "isel.s:bswap_l",
+   "right": "isel.s:bswap_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "shifts and masks against rev8 / rev"
+  },
+  {
+   "id": "rv64-c1-isel-zext",
+   "class": "C1",
+   "transformation": "instruction-selection/zero-extension",
+   "level": "basic",
+   "left": "isel.s:zext_l",
+   "right": "isel.s:zext_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": ""
+  },
+  {
+   "id": "rv64-c1-isel-popcnt",
+   "class": "C1",
+   "transformation": "instruction-selection/popcount",
+   "level": "medium",
+   "left": "isel.s:popcnt_l",
+   "right": "isel.s:popcnt_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "clear-lowest-bit loop against cpop / cnt+addv (AArch64 SIMD)"
+  },
+  {
+   "id": "rv64-c1-isel-popcnt-tab",
+   "class": "C1",
+   "transformation": "instruction-selection/table-lookup",
+   "level": "medium",
+   "left": "isel.s:popcnt_l",
+   "right": "isel.s:popcnt_tab",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "loop against a 256-entry byte table"
+  },
+  {
+   "id": "rv64-c1-isel-popcnt-tabbad",
+   "class": "C1",
+   "transformation": "instruction-selection/table-lookup",
+   "level": "medium",
+   "left": "isel.s:popcnt_l",
+   "right": "isel.s:popcnt_tabbad",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "one table entry wrong (0xB7)",
+   "witness": {
+    "args": {
+     "a0": "0x2ab75bbacd6670a5"
+    },
+    "regs": {
+     "a0": "0x2ab75bbacd6670a5",
+     "a1": "0xcc7f4a444d0ac279",
+     "a2": "0xe1d67ce2eec40b77",
+     "a3": "0xf9a0fe07189f797b",
+     "a4": "0x9c6732b7d7c55bca",
+     "a5": "0xfc7593ec31a1b4b9",
+     "a6": "0xbb3186e188897602",
+     "a7": "0x2cebf1789bbf45c1",
+     "gp": "0xe43a5e04528b4b24",
+     "s0": "0xb1443f57c1b65e77",
+     "s1": "0xdf4683b2cc4fcb82",
+     "s10": "0xb70efa8e54b677d2",
+     "s11": "0xc8cba3accf57fcad",
+     "s2": "0x6ff30295ccae416f",
+     "s3": "0x8c44b36885c4a091",
+     "s4": "0xace66d4ca5be7513",
+     "s5": "0x4aeb76b7d3768ad2",
+     "s6": "0xb096dfdd4536c490",
+     "s7": "0x4629e6e85ec317b",
+     "s8": "0x7c8be8cbd937dff5",
+     "s9": "0x50d27d5eb3e72a0f",
+     "t0": "0xd66a8990294bb2f7",
+     "t1": "0xd61486e87e871ff",
+     "t2": "0xa8fb6cc37d6326c4",
+     "t3": "0x63880c21a79266de",
+     "t4": "0xf087294296e31db9",
+     "t5": "0xf40fc0e0a38a4345",
+     "t6": "0xd9347891a040c00c",
+     "tp": "0x71682438ad7145d3"
+    },
+    "buffers": []
+   }
+  },
+  {
+   "id": "rv64-c1-isel-clz",
+   "class": "C1",
+   "transformation": "instruction-selection/count-leading-zeros",
+   "level": "medium",
+   "left": "isel.s:clz_l",
+   "right": "isel.s:clz_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "u64"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "shift loop against clz"
+  },
+  {
+   "id": "rv64-c1-isel-crc-tab",
+   "class": "C1",
+   "transformation": "instruction-selection/crc32",
+   "level": "advanced",
+   "left": "isel.s:crc_l",
+   "right": "isel.s:crc_tab",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "range:0:0xffffffff"
+    },
+    {
+     "reg": "a1",
+     "type": "range:0:255"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "CRC-32 byte update: eight shift-and-xor steps against a 256-entry table"
+  },
+  {
+   "id": "rv64-c1-isel-crc-tabbad",
+   "class": "C1",
+   "transformation": "instruction-selection/crc32",
+   "level": "advanced",
+   "left": "isel.s:crc_l",
+   "right": "isel.s:crc_tabbad",
+   "label": "semantic-negative",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "range:0:0xffffffff"
+    },
+    {
+     "reg": "a1",
+     "type": "range:0:255"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "one bit of one table entry wrong (0x5A)",
+   "witness": {
+    "args": {
+     "a0": "0x1af6ccb2",
+     "a1": "0xe8"
+    },
+    "regs": {
+     "a0": "0x1af6ccb2",
+     "a1": "0xe8",
+     "a2": "0x50224977be2fd37e",
+     "a3": "0x21136d57fdfaeb71",
+     "a4": "0x2c00231b3f49cb3",
+     "a5": "0x20da3eba940851ec",
+     "a6": "0x6d58bfefcbe63509",
+     "a7": "0x5ab80af6276f543c",
+     "gp": "0xc63a33d9b6df4d9",
+     "s0": "0x73ec785086cbcb7c",
+     "s1": "0xe62fe6bfc952ec46",
+     "s10": "0xcc1e134fac08c105",
+     "s11": "0x5b569bb97f62e00b",
+     "s2": "0xde3cf676c3af33b5",
+     "s3": "0x58603f454039dabd",
+     "s4": "0xf796bef8f48d31a6",
+     "s5": "0xf40e0f2956abc7ab",
+     "s6": "0xeed7001057d654bf",
+     "s7": "0x6fbdd6de4702f388",
+     "s8": "0xd0d0cfbc4b3cbf64",
+     "s9": "0xce4c1b3a092dbbac",
+     "t0": "0x34871bab972088dc",
+     "t1": "0x7aa1bfa3b007489e",
+     "t2": "0xeff0bb437ab2a68b",
+     "t3": "0x4fe05a40d7c5e9a5",
+     "t4": "0xf840136e2225a125",
+     "t5": "0xbe55430d6a20ff73",
+     "t6": "0xbfc52142fc2650da",
+     "tp": "0x1d84bbab6f75ca28"
+    },
+    "buffers": []
+   }
+  },
+  {
+   "id": "rv64-c1-isel-satadd",
+   "class": "C1",
+   "transformation": "instruction-selection/saturation",
+   "level": "medium",
+   "left": "isel.s:satadd_l",
+   "right": "isel.s:satadd_r",
+   "label": "equivalent",
+   "args": [
+    {
+     "reg": "a0",
+     "type": "i32"
+    },
+    {
+     "reg": "a1",
+     "type": "i32"
+    }
+   ],
+   "buffers": [],
+   "where": [],
+   "may_alias": [],
+   "outs": [
+    "a0"
+   ],
+   "stack": 0,
+   "pre": {
+    "abi": "RV64 LP64 psABI (32-bit arguments and results sign-extended)",
+    "ub": "none",
+    "fp": "none"
+   },
+   "source": "hand-written",
+   "notes": "int32 saturating add: branches against min/max (RV64) / overflow flag (AArch64)"
+  }
+ ]
+}
