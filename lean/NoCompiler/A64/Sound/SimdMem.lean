@@ -283,10 +283,6 @@ theorem capStore_holds {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} 
 
 /-! ### `ld1`/`st1` (multiple structures, one to four whole registers) -/
 
-theorem vt_shift (vt : BitVec 5) (j : Nat) :
-    vt + 1#5 + BitVec.ofNat 5 j = vt + BitVec.ofNat 5 (j + 1) := by
-  apply BitVec.eq_of_toNat_eq; simp [BitVec.toNat_add]; omega
-
 /-- Loading the registers `vt, vt+1, …` (none of v8 to v15) keeps the type, the pc, the status. -/
 theorem simdLoadRegs_holds {f : Fn} {E : Env} {ι : Val} (sz : SimdMemSize) (m : Memory) :
     ∀ (n : Nat) (vt : BitVec 5) (a : Word) (s : Arm64.State) (S : Ty), Holds f E S s ι →

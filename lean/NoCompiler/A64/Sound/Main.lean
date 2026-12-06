@@ -208,9 +208,8 @@ theorem point_sound {f : Fn} {c : Code} {D : Dom} (hnp : f.sig.isPartial = false
       obtain ⟨g, S', Dg, a, t, hgp, hedge, hstep, hrun⟩ :=
         blr_parts C h hpc (caps_sep hst hpre hι) he.sp hcall hi' hi0
       have hg : g.isPartial = false := by rw [hnp] at hgp; simpa using hgp
-      refine .step hd ⟨_, hstep⟩ (fun s' hs' => ?_)
-      rw [step_det hi' trivial hs']
-      refine Core.Reach.mono (fun s2 hs2 => ?_) (hrun.reach hprot hg)
+      refine Core.Reach.mono (fun s2 hs2 => ?_)
+        (hrun.afterStep hprot hg hd hstep (fun _ hs' => step_det hi' trivial hs'))
       rcases hs2 with ⟨hpc2, ι2, h2, hlow⟩ | ⟨hex, hm2⟩
       rotate_left
       · exact .inl ⟨hex.not_inD, .inr hex, hm2.frame, hm2.mono.1, hm2.mono.2⟩
