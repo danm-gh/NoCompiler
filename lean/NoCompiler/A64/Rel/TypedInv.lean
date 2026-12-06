@@ -1,3 +1,4 @@
+import NoCompiler.Generic.Point
 import NoCompiler.A64.Sound.Main
 import NoCompiler.A64.Rel.TypedView
 
@@ -142,13 +143,17 @@ theorem steps_at {f : Fn} {c : Code} {D : Dom} (hst : f.structOk = true)
     (hs : Core.Steps (A64.Step c Perm.top) (InD D) s u)
     (h0 : ¬ InD D s ∨ ∃ a, At f (f.env T ιp F s0) a s) :
     ¬ InD D u ∨ ∃ a, At f (f.env T ιp F s0) a u := by
-  induction hs with
-  | refl => exact h0
-  | step hd hstep _ ih =>
-    apply ih
-    rcases h0 with h0 | ⟨a, ha⟩
-    · exact absurd hd h0
-    · exact point_step hst hck hleaf he hpre hmap a _ _ ha hstep
+  classical
+  have h := Generic.reach_inv (inD := InD D)
+    (atPoint := fun v => ∃ a, At f (f.env T ιp F s0) a v)
+    (s := s) (t := u) (step := A64.Step c Perm.top)
+    (fun hd => h0.resolve_left (fun hn => hn hd))
+    (fun hd hstep ⟨a, ha⟩ hnext =>
+      (point_step hst hck hleaf he hpre hmap a _ _ ha hstep).resolve_left (fun hn => hn hnext))
+    hs
+  by_cases hd : InD D u
+  · exact .inr (h hd)
+  · exact .inl hd
 
 theorem pcOf_sub {f : Fn} (hst : f.structOk = true) {k : Nat} (hk : k < f.size) :
     (f.pcOf k - f.entry).toNat = 4 * k := by

@@ -1,3 +1,4 @@
+import NoCompiler.Generic.Typed
 import NoCompiler.A64.Lower.MixedFlow
 import NoCompiler.A64.Lower.VectorAccessFlow
 import NoCompiler.A64.Lower.ScalarFlow
@@ -51,9 +52,7 @@ def Flags.modulus (fl : Flags) : Nat := if fl.w32 then 2 ^ 32 else 2 ^ 64
 
 /-- The type of a program point: registers (a register not listed is any word), facts, the
     flags, and where the entailments get their certificates. -/
-structure Ty where
-  regs : List (Reg × IExpr)
-  facts : List Constr
+structure Ty extends Generic.Typed.Ty Reg where
   flags : Option Flags := none
   certs : CertMode := .search
   /-- The stack: the 8-byte word at `sp₀ + c` (the entry sp) has type `e`, for each `(c, e)`. -/

@@ -1,3 +1,4 @@
+import NoCompiler.Generic.Typed
 import NoCompiler.A64.Lemmas
 import NoCompiler.Core.Rank
 import NoCompiler.Typed.Sound.Inv
@@ -79,8 +80,8 @@ structure OwnOk (f : Fn) (E : Env) (own : List HCap) (m : Arm64.Memory) (ι : Va
 
 /-- The type `S` describes state `s` under valuation `ι`. -/
 structure Holds (f : Fn) (E : Env) (S : Ty) (s : Arm64.State) (ι : Val) : Prop where
-  regs : ∀ p ∈ S.regs, HasInt ι (reg s p.1) p.2
-  facts : ∀ p ∈ S.facts, p.holds ι
+  regs : Generic.Typed.RegsHold S.regs (reg s) ι
+  facts : Generic.Typed.FactsHold S.facts ι
   flags : FlagsOk ι S.flags s
   prot : ∀ x ∈ f.protectedVars, ι x = E.ι0 x
   mem : MemOk f E s.mem
@@ -617,7 +618,7 @@ theorem sub_sound {f : Fn} {E : Env} {S S' : Ty} {s : Arm64.State} {ι : Val}
   · have := hr p hp
     split at this
     · rename_i e he
-      have hv := h.regs _ (lookup_mem he)
+      have hv : HasInt ι (reg s p.1) e := h.regs _ (lookup_mem he)
       exact hv.congr' (by have := h.entEqMod hs hE this; simpa using this)
     · cases this
   · exact factsSub_sound hs hE h θ _ _ (fun _ hp => hp) hf p hp

@@ -313,10 +313,9 @@ theorem spOk_aligned {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
     | some e =>
       rw [he] at hok
       have hd := h.ent hs hE hok
-      have hv := h.regs _ (lookup_mem he)
+      have hv : HasInt ι (reg s Reg.sp) e := h.regs _ (lookup_mem he)
       have hd' : e.eval ι % 16 = 0 := by simpa [Constr.holds, Constr.eval] using hd
       unfold HasInt at hv
-      simp only at hv
       simp only [State.spAligned, beq_iff_eq]
       apply BitVec.eq_of_toNat_eq
       rw [and15_eq]
