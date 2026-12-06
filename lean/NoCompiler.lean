@@ -64,6 +64,7 @@ import NoCompiler.Rel.ReplaceGen
 import NoCompiler.Rel.ReplaceGenA64
 import NoCompiler.Rel.ReplaceCtxRV64
 import NoCompiler.Rel.TypedInv
+import NoCompiler.Typed.Sound.LinkedPoint
 import NoCompiler.Rel.ReplaceCongr
 import NoCompiler.Rel.ReplaceCtx
 import NoCompiler.Rel.ReplaceSafe
