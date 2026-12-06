@@ -135,3 +135,6 @@ import NoCompiler.Armv7em.Sound.Point
 import NoCompiler.Armv7em.Rel.Main
 import NoCompiler.Armv7em.Rel.Infer
 import NoCompiler.Deployment.L2
+import NoCompiler.Deployment.ThumbStartup
+import NoCompiler.Deployment.ThumbFlash
+import NoCompiler.Deployment.ThumbBootPrefix
