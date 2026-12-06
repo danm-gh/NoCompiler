@@ -98,12 +98,6 @@ private theorem rep_mul32_trunc {ρ : Env} {a b : Tm} {x y : Word32}
   rw [nf_W, Tm.W_rop, ha, hb]
   exact mul_zeroExtend_trunc x y
 
-private theorem rep_and32_trunc {ρ : Env} {a b : Tm} {x y : Word32}
-    (ha : a.W ρ = x.zeroExtend 64) (hb : b.W ρ = y.zeroExtend 64) :
-    ((nf (.rop .and a b)).W ρ).truncate 32 = x &&& y := by
-  rw [nf_W, Tm.W_rop, ha, hb]
-  exact and_zeroExtend_trunc x y
-
 private theorem rep_add4_W {ρ : Env} {ea : Tm} {a : Addr32} (hea : ea.W ρ = a.zeroExtend 64) :
     (zx32T (nf (.rop .add ea (.lit 4#64)))).W ρ = (a + 4#32).zeroExtend 64 := by
   rw [zx32T_W, nf_W, Tm.W_rop, hea, Tm.W_lit]
@@ -281,13 +275,7 @@ theorem stepExec_sound {prof : Profile} {ld : LdOp → Tm → Tm → Tm} {ρ : E
     dsimp only [stepExec]
     by_cases hrd : (rd == Reg4.pc) = true
     · simp [hrd] at hex
-    · simp only [hrd, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex ⊢
-      subst hex
-      have h1 : Rep prof ρ
-          (wr32Raw σ rd (lit32 (alignDown4 (p.truncate 32 + 4#32) + BitVec.ofInt 32 imm)))
-          (s.setReg rd (alignDown4 (s.pc + 4#32) + BitVec.ofInt 32 imm)) := by
-        rw [hpc32]; exact rep_wr32Raw hrep rd rfl
-      exact rep_finish h1 (setReg_itState s rd _) hnextPc
+    · simpa [hrd, Cov, Rel.Gen.Covers]
   | addImm rd rn imm sf sup width =>
     dsimp only [stepExec]
     by_cases hrd : (rd == Reg4.pc) = true
@@ -392,46 +380,6 @@ theorem stepExec_sound {prof : Profile} {ld : LdOp → Tm → Tm → Tm} {ρ : E
         exact rep_finish h2 (setReg_itState s rd _) hnextPc
       · simp only [hsf, Bool.false_eq_true, ↓reduceIte]
         exact rep_finish h1 (setReg_itState s rd _) hnextPc
-  | cmpImm rn imm width =>
-    simp only [Option.some.injEq] at hex; subst hex
-    dsimp only [stepExec]
-    have h1 := rep_subFlags32 hrep (by rw [rd32_W hrep hp rn, truncate_zeroExtend_eq]) (lit32_trunc ρ imm)
-    exact rep_finish h1 rfl hnextPc
-  | cmnImm rn imm =>
-    simp only [Option.some.injEq] at hex; subst hex
-    dsimp only [stepExec]
-    have h1 := rep_addFlags32 hrep (by rw [rd32_W hrep hp rn, truncate_zeroExtend_eq]) (lit32_trunc ρ imm)
-    exact rep_finish h1 rfl hnextPc
-  | cmpReg rn rm sh amt width =>
-    simp only [Option.some.injEq] at hex; subst hex
-    dsimp only [stepExec]
-    have hsv := shiftValT_W ρ (rd32_W hrep hp rm) sh amt s.flagC
-    have h1 := rep_subFlags32 hrep (by rw [rd32_W hrep hp rn, truncate_zeroExtend_eq])
-      (by rw [hsv, truncate_zeroExtend_eq])
-    exact rep_finish h1 rfl hnextPc
-  | cmnReg rn rm sh amt width =>
-    simp only [Option.some.injEq] at hex; subst hex
-    dsimp only [stepExec]
-    have hsv := shiftValT_W ρ (rd32_W hrep hp rm) sh amt s.flagC
-    have h1 := rep_addFlags32 hrep (by rw [rd32_W hrep hp rn, truncate_zeroExtend_eq])
-      (by rw [hsv, truncate_zeroExtend_eq])
-    exact rep_finish h1 rfl hnextPc
-  | tstImm rn imm c? =>
-    simp only [Option.some.injEq] at hex; subst hex
-    dsimp only [stepExec]
-    have hr : ((zx32T (nf (.rop .and (rd32 p σ rn) (lit32 imm)))).W ρ).truncate 32 = s.reg rn &&& imm := by
-      rw [zx32T_W, rep_and32_trunc (rd32_W hrep hp rn) rfl, truncate_zeroExtend_eq]
-    have h1 := rep_nzcFlags32 hrep hr (optCarry_ok c? s.flagC)
-    exact rep_finish h1 rfl hnextPc
-  | tstReg rn rm sh amt width =>
-    simp only [Option.some.injEq] at hex; subst hex
-    dsimp only [stepExec]
-    have hsv := shiftValT_W ρ (rd32_W hrep hp rm) sh amt s.flagC
-    have hr : ((zx32T (nf (.rop .and (rd32 p σ rn) (shiftValT (rd32 p σ rm) sh amt)))).W ρ).truncate 32 =
-        s.reg rn &&& (shiftC (s.reg rm) sh amt s.flagC).1 := by
-      rw [zx32T_W, rep_and32_trunc (rd32_W hrep hp rn) hsv, truncate_zeroExtend_eq]
-    have h1 := rep_nzcFlags32 hrep hr (shiftCarryT_ok (s.reg rm) sh amt s.flagC)
-    exact rep_finish h1 rfl hnextPc
   | logImm op rd rn imm sf c? =>
     dsimp only [stepExec]
     by_cases hrd : (rd == Reg4.pc) = true
@@ -874,72 +822,6 @@ theorem stepExec_sound {prof : Profile} {ld : LdOp → Tm → Tm → Tm} {ρ : E
     · simp only [hodd, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex ⊢
       subst hex
       exact rep_finish hrep rfl rfl
-  | bCond cond imm width =>
-    dsimp only [stepExec]
-    by_cases hin : inIT = true
-    · simp [hinIT_eq, hin] at hex
-    · simp only [hinIT_eq, hin, Bool.false_eq_true, ↓reduceIte] at hex ⊢
-      cases hc : condT σ cond with
-      | none => exact trivial
-      | some cnd =>
-        simp only
-        rw [← hpc32]
-        by_cases hodd : ((s.pc + 4#32) + BitVec.ofInt 32 imm).getLsbD 0 = true
-        · simp [hodd, Cov, Rel.Gen.Covers]
-        · simp only [hodd, Bool.false_eq_true, ↓reduceIte, Cov, Rel.Gen.Covers]
-          have hcB := condT_B hrep hc
-          have hnit : nextIT = s.itState := by simp [nextIT, hin, it]
-          by_cases hcond : condHolds cond s.flagN s.flagZ s.flagC s.flagV = true
-          · simp only [hcond, ↓reduceIte, hodd, Bool.false_eq_true, Option.some.injEq] at hex
-            subst hex
-            left
-            refine ⟨by rw [hcB, hcond], ?_⟩
-            rw [hnit]
-            exact rep_setPc_setIT hrep (p' := (s.pc + 4#32) + BitVec.ofInt 32 imm) (it' := s.itState)
-          · simp only [hcond, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex
-            subst hex
-            right
-            refine ⟨by rw [hcB]; exact Bool.eq_false_iff.2 hcond, ?_⟩
-            rw [hnit, ← hnextPc]
-            exact rep_setPc_setIT hrep (p' := s.pc + BitVec.ofNat 32 _) (it' := s.itState)
-  | cbz nz rn imm =>
-    dsimp only [stepExec]
-    rw [← hpc32]
-    have hin : inIT = false := by
-      have := hilleg
-      unfold itIllegal State.inITBlock at this
-      exact this
-    have hnit : nextIT = s.itState := by simp [nextIT, hin, it]
-    by_cases hodd : ((s.pc + 4#32) + BitVec.ofNat 32 imm).getLsbD 0 = true
-    · simp [hodd, Cov, Rel.Gen.Covers]
-    · simp only [hodd, Bool.false_eq_true, ↓reduceIte, Cov, Rel.Gen.Covers]
-      have hz : (nfBr .beq (zx32T (rd32 p σ rn)) (.lit 0)).B ρ = (s.reg rn == 0#32) := by
-        rw [nfBr_B, zx32T_W, rd32_W hrep hp rn, truncate_zeroExtend_eq, Tm.W_lit]
-        simp only [evalBr]
-        by_cases h0 : s.reg rn = 0#32
-        · rw [h0]; rfl
-        · have hne : (s.reg rn).zeroExtend 64 ≠ 0#64 := fun e => h0 (by
-            have := congrArg (BitVec.truncate 32) e; simpa [truncate_zeroExtend_eq] using this)
-          simp [beq_false_of_ne h0, beq_false_of_ne hne]
-      have htk : (if nz then nfNot (nfBr .beq (zx32T (rd32 p σ rn)) (.lit 0))
-          else nfBr .beq (zx32T (rd32 p σ rn)) (.lit 0)).B ρ =
-          (if nz then !(s.reg rn == 0#32) else (s.reg rn == 0#32)) := by
-        cases nz
-        · exact hz
-        · simp only [↓reduceIte, nfNot_B, hz]
-      by_cases hcond : (if nz then !(s.reg rn == 0#32) else (s.reg rn == 0#32)) = true
-      · simp only [hcond, ↓reduceIte, hodd, Bool.false_eq_true, Option.some.injEq] at hex
-        subst hex
-        left
-        refine ⟨by rw [htk, hcond], ?_⟩
-        rw [hnit]
-        exact rep_setPc_setIT hrep (p' := (s.pc + 4#32) + BitVec.ofNat 32 imm) (it' := s.itState)
-      · simp only [hcond, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex
-        subst hex
-        right
-        refine ⟨by rw [htk]; exact Bool.eq_false_iff.2 hcond, ?_⟩
-        rw [hnit, ← hnextPc]
-        exact rep_setPc_setIT hrep (p' := s.pc + BitVec.ofNat 32 _) (it' := s.itState)
   | bx rm =>
     dsimp only [stepExec]
     cases hbx : bxWritePC (s.reg rm) with
@@ -951,18 +833,693 @@ theorem stepExec_sound {prof : Profile} {ld : LdOp → Tm → Tm → Tm} {ρ : E
   | it firstCond mask =>
     dsimp only [stepExec]
     by_cases hbad : (firstCond == 0xF#4 || mask == 0#4) = true
-    · simp only [hbad, ↓reduceIte] at hex; cases hex
-    · simp only [hbad, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hex ⊢
-      subst hex
-      rw [← hnextPc]
-      exact rep_setPc_setIT hrep (p' := s.pc + BitVec.ofNat 32 _) (it' := firstCond ++ mask)
-  | nop width =>
-    simp only [Option.some.injEq] at hex; subst hex
-    dsimp only [stepExec]
-    exact rep_finish hrep rfl hnextPc
+    · simp [hbad] at hex
+    · simpa [hbad, Cov, Rel.Gen.Covers]
   | fpUnsupported _ => simp at hex
   | sysUnsupported _ _ => simp at hex
   | _ => exact trivial
+
+private theorem flowPc_sound {prof : Profile} {ρ : Env} {σ : Side}
+    {s : Shared.MState 32 Lower.Reg Lower.Aux} (hrep : Rep prof ρ σ (Lower.unview s))
+    {u : Tm} (hu : σ.pc.map Tm.lit = some u) : (u.W ρ).setWidth 32 = s.pc := by
+  cases hp : σ.pc with
+  | none => simp [hp] at hu
+  | some p =>
+    simp only [hp, Option.map_some, Option.some.injEq] at hu
+    subst u
+    exact (Rep.pc32 hrep hp).symm
+
+private abbrev ScratchHolds (ρ : Env) (scratch : Option Tm)
+    (s : Shared.MState 32 Lower.Reg Lower.Aux) : Prop :=
+  ∀ {u : Tm}, scratch = some u → (u.W ρ).setWidth 32 = s.reg none
+
+private abbrev AlignedWords (ρ : Env) (words : List Tm) : Prop :=
+  ∀ word ∈ words, ((word.W ρ).setWidth 32).toNat % 4 = 0
+
+private abbrev FlowHolds (prof : Profile) (ρ : Env) (q : FlowState)
+    (s : Shared.MState 32 Lower.Reg Lower.Aux) : Prop :=
+  Rep prof ρ q.side (Lower.unview s) ∧ ScratchHolds ρ q.scratch s ∧ AlignedWords ρ q.aligned
+
+private theorem flowReg_sound {prof : Profile} {ρ : Env} {σ : Side}
+    {s : Shared.MState 32 Lower.Reg Lower.Aux} {scratch : Option Tm}
+    (hrep : Rep prof ρ σ (Lower.unview s)) (hs : ScratchHolds ρ scratch s)
+    {r : Lower.Reg} {u : Tm} (hu : flowReg σ scratch r = some u) : (u.W ρ).setWidth 32 = s.reg r := by
+  cases r with
+  | none => exact hs hu
+  | some r =>
+    by_cases hlt : r.val < 15
+    · simp only [flowReg, hlt, ↓reduceIte, Option.some.injEq] at hu
+      subst u
+      have hr : r.val < 32 := by omega
+      rw [Rep.regEq hrep hr]
+      simp [regN, hlt, Lower.unview]
+    · simp [flowReg, hlt] at hu
+
+private theorem flowFlag_sound {prof : Profile} {ρ : Env} {σ : Side}
+    {s : Shared.MState 32 Lower.Reg Lower.Aux} (hrep : Rep prof ρ σ (Lower.unview s))
+    {f : Shared.FlagBit} {u : Tm} (hu : flowFlag σ f = some u) :
+    u.B ρ = s.flags.get f := by
+  have get {index : Nat} (hi : index < 7) (h : flagT σ (32 + index) = some u) :
+      u.B ρ = flagOf (Lower.unview s) index := by
+    dsimp only [flagT] at h
+    split at h
+    · rename_i hb
+      cases h
+      exact hrep.2.2.2.1 index hi hb
+    · cases h
+  cases f with
+  | n => exact get (index := 0) (by decide) hu
+  | z => exact get (index := 1) (by decide) hu
+  | c => exact get (index := 2) (by decide) hu
+  | v => exact get (index := 3) (by decide) hu
+  | q => cases hu
+
+private theorem flowWord_sound {prof : Profile} {ρ : Env} {σ : Side}
+    {s : Shared.MState 32 Lower.Reg Lower.Aux}
+    {scratch : Option Tm} {e : Shared.VExp 32 Lower.Reg} {t : Tm}
+    (hrep : Rep prof ρ σ (Lower.unview s)) (hs : ScratchHolds ρ scratch s)
+    (hword : flowWord σ scratch e = some t) : (t.W ρ).truncate 32 = e.eval s :=
+  Generic.Rel.wordUsing_sound (by decide : 32 ≤ 64) (flowReg_sound hrep hs)
+    (flowPc_sound hrep) (flowFlag_sound hrep) hword
+
+private theorem loadAccess32_value (acc : Shared.Access) (mem : Addr32 → Byte) (addr : Addr32) :
+    Shared.loadVal mem (loadAccess32 acc) addr = Shared.loadVal mem acc addr := by
+  cases hs : acc.signed <;> by_cases hb : acc.bytes = 4 <;>
+    simp [loadAccess32, Shared.loadVal, hs, hb]
+  rw [hb, BitVec.signExtend_eq_setWidth_of_le _ (by decide)]
+  simp
+
+private theorem smallAligned_sound {acc : Shared.Access} (h : smallAligned acc = true) :
+    acc.align = acc.bytes ∧ (acc.bytes = 1 ∨ acc.bytes = 2 ∨ acc.bytes = 4) := by
+  obtain ⟨halign, hwidth⟩ := Bool.and_eq_true_iff.mp h
+  exact ⟨eq_of_beq halign, by simpa using List.contains_iff_mem.mp hwidth⟩
+
+private theorem accessAligned_sound {prof : Profile} {ρ : Env} {q : Side}
+    {s : Shared.MState 32 Lower.Reg Lower.Aux} {scratch : Option Tm} {known : List Tm}
+    (hq : Rep prof ρ q (Lower.unview s)) (hs : ScratchHolds ρ scratch s) (hk : AlignedWords ρ known)
+    {acc : Shared.Access} {ea : Shared.VExp 32 Lower.Reg} {a : Tm}
+    (ha : flowWord q scratch ea = some a)
+    (h : accessAligned q scratch known acc ea = true)
+    (hA : decide ((ea.eval s).toNat % acc.align = 0) = true) :
+    (acc.bytes = 1 ∨ acc.bytes = 2 ∨ acc.bytes = 4) ∧
+      (ea.eval s).toNat + acc.bytes ≤ 2 ^ 32 := by
+  rcases Bool.or_eq_true_iff.mp h with hsmall | hoffset
+  · obtain ⟨halign, hbytes⟩ := smallAligned_sound hsmall
+    exact ⟨hbytes, aligned32_noWrap hbytes (halign ▸ of_decide_eq_true hA)⟩
+  · obtain ⟨h4, hKnown⟩ := Bool.and_eq_true_iff.mp hoffset
+    have h4 : acc.bytes = 4 := eq_of_beq h4
+    change ((flowWord q scratch ea).any fun a => known.any fun b =>
+      Generic.Rel.alignedOffset 4 b a) = true at hKnown
+    rw [ha] at hKnown
+    obtain ⟨base, hm, hoff⟩ := List.any_eq_true.mp hKnown
+    have hmod := Generic.Rel.alignedOffset_mod (w := 32) (by decide : 4 ∣ 2 ^ 32)
+      (by decide : 4 ∣ 2 ^ 64) hoff ρ
+    have hal : aligned32 (ea.eval s) 4 := by
+      have ha' := flowWord_sound hq hs ha
+      change (a.W ρ).setWidth 32 = ea.eval s at ha'
+      rw [ha', hk base hm] at hmod
+      exact hmod
+    exact ⟨Or.inr (Or.inr h4), h4 ▸ aligned32_noWrap (Or.inr (Or.inr rfl)) hal⟩
+
+private theorem guardAlignment_sound {prof : Profile} {ρ : Env} {q : Side}
+    {s : Shared.MState 32 Lower.Reg Lower.Aux} {scratch : Option Tm}
+    (hq : Rep prof ρ q (Lower.unview s)) (hs : ScratchHolds ρ scratch s)
+    {c : Shared.CExp 32 Lower.Reg} {u : Tm}
+    (ha : guardAlignment q scratch c = some u) (hc : c.eval s = true) :
+    ((u.W ρ).setWidth 32).toNat % 4 = 0 := by
+  unfold guardAlignment at ha
+  split at ha
+  · split at ha
+    · rename_i hm
+      obtain ⟨rfl, rfl⟩ := hm
+      have hu := flowWord_sound hq hs ha
+      change (u.W ρ).setWidth 32 = _ at hu
+      rw [hu]
+      change (Lower.alignedWord _).eval s = true at hc
+      rw [Lower.alignedWord_sound] at hc
+      exact of_decide_eq_true hc
+    · cases ha
+  · cases ha
+
+private theorem flowJump_sound {prof : Profile} {ρ : Env} {q q' : Side} {s : State}
+    {target : Tm} {addr : Addr32} (hq : Rep prof ρ q s)
+    (haddr : (target.W ρ).truncate 32 = addr) (hjump : flowJump q target = some q') :
+    Rep prof ρ q' (s.setPc addr) := by
+  unfold flowJump at hjump
+  split at hjump
+  · cases hjump
+    refine ⟨?_, hq.2⟩
+    exact congrArg (BitVec.zeroExtend 64) haddr.symm
+  · rename_i mask
+    split at hjump
+    · rename_i hm
+      cases hjump
+      subst mask
+      refine ⟨?_, hq.2⟩
+      change addr.zeroExtend 64 = retPc32 (ρ.w 14)
+      have heq : (retPc32 (ρ.w 14)).truncate 32 = addr := haddr
+      rw [← heq, zeroExtend_truncate_eq]
+      unfold retPc32
+      rw [BitVec.toNat_and]
+      exact Nat.lt_of_le_of_lt Nat.and_le_right (show (0xFFFFFFFE#64).toNat < 2 ^ 32 by decide)
+    · cases hjump
+  · cases hjump
+
+private theorem rep_writeIT {prof : Profile} {ρ : Env} {σ : Side} {s : State}
+    (h : Rep prof ρ σ s) (it : BitVec 8) :
+    Rep prof ρ (setIT σ it) { s with itState := it } := by
+  obtain ⟨hpc, hlive, hreg, hfl, hmem, _⟩ := h
+  refine ⟨hpc, hlive, ?_, ?_, hmem, ?_⟩
+  · intro r hr
+    have hne : r ≠ slotIT := by dsimp [slotIT]; omega
+    simpa only [setIT, Gen.get, Gen.set, hne, ↓reduceIte, mach, regN] using hreg r hr
+  · intro k hk hb
+    have hk7 : k < 7 := hk
+    have hne : 32 + k ≠ slotIT := by dsimp [slotIT]; omega
+    simp only [setIT, Gen.get, Gen.set, hne, ↓reduceIte] at hb ⊢
+    exact hfl k hk hb
+  · change itRep ρ (setIT σ it).regs { s with itState := it }
+    simp [itRep, setIT, Gen.set]
+
+private theorem flowCarry_sound {prof : Profile} {ρ : Env} {q : Side}
+    {s : Shared.MState 32 Lower.Reg Lower.Aux} {scratch : Option Tm}
+    (hq : Rep prof ρ q (Lower.unview s)) (hs : ScratchHolds ρ scratch s)
+    (c : Shared.CExp 32 Lower.Reg) :
+    match flowCarry q scratch c with
+    | some ct => ct.isB = true → ct.B ρ = c.eval s
+    | none => c.eval s = (Lower.unview s).flagC := by
+  have fallback (c : Shared.CExp 32 Lower.Reg) :
+      let term := (Generic.Rel.condition (flowReg q scratch) (q.pc.map Tm.lit) (flowFlag q) c).getD unk
+      term.isB = true → term.B ρ = c.eval s := by
+    intro term hb
+    cases hc : Generic.Rel.condition (flowReg q scratch) (q.pc.map Tm.lit) (flowFlag q) c with
+    | none => simp [term, hc, unk, Tm.isB] at hb
+    | some u =>
+      simpa [term, hc] using Generic.Rel.condition_sound (by decide : 32 ≤ 64)
+        (flowReg_sound hq hs) (flowPc_sound hq) (flowFlag_sound hq) hc
+  cases c
+  case flag f => cases f <;> first | exact rfl | exact fallback _
+  all_goals exact fallback _
+
+private theorem flowLoad_sound {prof : Profile} {ρ : Env} {q : Side} {s : Shared.MState 32 Lower.Reg Lower.Aux}
+    {ld : LdOp → Tm → Tm → Tm} {scratch : Option Tm} {known : List Tm}
+    {acc : Shared.Access} {ea : Shared.VExp 32 Lower.Reg} {word : Tm}
+    (hld : ∀ op m a, (ld op m a).eval ρ = (Tm.ld op m a).eval ρ)
+    (hq : Rep prof ρ q (Lower.unview s)) (hs : ScratchHolds ρ scratch s)
+    (hk : AlignedWords ρ known) (habs : flowLoad ld q scratch known acc ea = some word)
+    (hA : decide ((ea.eval s).toNat % acc.align = 0) = true) :
+    word.W ρ = (Shared.loadVal s.mem acc (ea.eval s)).zeroExtend 64 := by
+  unfold flowLoad at habs
+  split at habs
+  · rename_i hsmall
+    obtain ⟨a, ha, habs⟩ := Option.bind_eq_some_iff.mp habs
+    obtain ⟨value, hvalue, heq⟩ := Option.bind_eq_some_iff.mp habs
+    change some (if (loadAccess32 acc).signed then zx32T value else value) = some word at heq
+    cases heq
+    obtain ⟨hbytes, hspan⟩ := accessAligned_sound hq hs hk ha hsmall hA
+    have haddr : (Generic.Rel.low 32 a).W ρ = (ea.eval s).zeroExtend 64 := by
+      have h := flowWord_sound hq hs ha
+      change (a.W ρ).setWidth 32 = ea.eval s at h
+      rw [Generic.Rel.low_sound, h]
+    have hmem : ∀ x : Addr32, q.mem.M ρ (x.setWidth 64) = s.mem x := by
+      intro x
+      rw [Rep.memEq hq]
+      exact embedMem_widen s.mem x
+    have hv := Generic.Rel.loadTerm_lowWidth (by decide : 32 ≤ 64) hld hvalue
+      hmem haddr hspan
+    rw [loadAccess32_value] at hv
+    cases hsign : (loadAccess32 acc).signed
+    · have hb := Generic.Rel.loadTerm_unsigned_bound hld hvalue hsign
+      have hb : (value.W ρ).toNat < 2 ^ 32 := by
+        change (value.W ρ).toNat < 2 ^ (8 * acc.bytes) at hb
+        rcases hbytes with h | h | h <;> rw [h] at hb <;> omega
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      rw [← hv]
+      exact (zeroExtend_truncate_eq hb).symm
+    · simp only [↓reduceIte, zx32T_W]
+      exact congrArg (BitVec.zeroExtend 64) hv
+  · cases habs
+
+private theorem flowStep_sound {prof : Profile} {ρ : Env}
+    {ld : LdOp → Tm → Tm → Tm}
+    (hld : ∀ op m a, (ld op m a).eval ρ = (Tm.ld op m a).eval ρ)
+    {q q' : Side} {scratch : Option Tm} {known : List Tm} {op : Lower.Op}
+    {s t : Shared.MState 32 Lower.Reg Lower.Aux} {es : List (Shared.Ev 32)}
+    (hq : Rep prof ρ q (Lower.unview s)) (hs : ScratchHolds ρ scratch s)
+    (hk : AlignedWords ρ known)
+    (habs : flowStep ld q scratch known op = some q')
+    (hrun : Shared.MOp.step Lower.sem s op = (.ok t, es)) :
+    Rep prof ρ q' (Lower.unview t) ∧ t.reg none = s.reg none := by
+  unfold flowStep at habs
+  split at habs
+  · obtain ⟨target, hw, hjump⟩ := Option.bind_eq_some_iff.mp habs
+    have htarget := flowWord_sound hq hs hw
+    simp only [Shared.MOp.step, Prod.mk.injEq, Shared.Out.ok.injEq] at hrun
+    obtain ⟨rfl, _⟩ := hrun
+    exact ⟨flowJump_sound hq htarget hjump, rfl⟩
+  · rename_i r e
+    split at habs
+    · cases habs
+    · rename_i hpc
+      obtain ⟨word, hw, heq⟩ := Option.map_eq_some_iff.mp habs
+      subst q'
+      have hv := flowWord_sound hq hs hw
+      have hw' : (Generic.Rel.low 32 word).W ρ = (e.eval s).zeroExtend 64 := by
+        change (word.W ρ).setWidth 32 = e.eval s at hv
+        rw [Generic.Rel.low_sound, hv]
+      simp only [Shared.MOp.step, Prod.mk.injEq, Shared.Out.ok.injEq] at hrun
+      obtain ⟨rfl, _⟩ := hrun
+      refine ⟨?_, rfl⟩
+      have hout := rep_wr32Raw hq r hw'
+      simpa [Lower.unview, Shared.MState.setReg, State.setReg, hpc] using hout
+  · rename_i d acc ea
+    split at habs
+    · cases habs
+    · rename_i hne
+      obtain ⟨word, hw, heq⟩ := Option.map_eq_some_iff.mp habs
+      subst q'
+      simp only [Shared.MOp.step, Lower.sem_accessOk, Bool.true_and] at hrun
+      split at hrun
+      · rename_i hA
+        have ht := Shared.Out.ok.inj (Prod.mk.inj hrun).1
+        subst t
+        have hword := flowLoad_sound hld hq hs hk hw hA
+        refine ⟨?_, rfl⟩
+        have hout := rep_wr32Raw hq d hword
+        simpa [Lower.unview, Shared.MState.setReg, State.setReg, hne] using hout
+      · cases hrun
+  · rename_i acc ea e
+    split at habs
+    · rename_i hsmall
+      obtain ⟨a, ha, habs⟩ := Option.bind_eq_some_iff.mp habs
+      obtain ⟨value, hvalue, heq⟩ := Option.bind_eq_some_iff.mp habs
+      change some { q with mem :=
+        Generic.Rel.storeTerm acc q.mem (Generic.Rel.low 32 a) (Generic.Rel.low 32 value) } =
+        some q' at heq
+      cases heq
+      simp only [Shared.MOp.step, Lower.sem_accessOk, Lower.sem_storeAux, Bool.true_and] at hrun
+      split at hrun
+      · rename_i hA
+        have ht := Shared.Out.ok.inj (Prod.mk.inj hrun).1
+        subst t
+        obtain ⟨hbytes, hspan⟩ := accessAligned_sound hq hs hk ha hsmall hA
+        have haddr : (Generic.Rel.low 32 a).W ρ = (ea.eval s).zeroExtend 64 := by
+          have h := flowWord_sound hq hs ha
+          change (a.W ρ).setWidth 32 = ea.eval s at h
+          rw [Generic.Rel.low_sound, h]
+        have hval : (Generic.Rel.low 32 value).W ρ = (e.eval s).zeroExtend 64 := by
+          have h := flowWord_sound hq hs hvalue
+          change (value.W ρ).setWidth 32 = e.eval s at h
+          rw [Generic.Rel.low_sound, h]
+        refine ⟨rep_setMem hq ?_, rfl⟩
+        funext x
+        by_cases hx : x.toNat < 2 ^ 32
+        · have hmem : ∀ y : Addr32, q.mem.M ρ (y.setWidth 64) = s.mem y := by
+            intro y
+            rw [Rep.memEq hq]
+            exact embedMem_widen s.mem y
+          have h := Generic.Rel.storeTerm_lowWidth (by decide : 32 ≤ 64) acc
+            hmem haddr hval hspan (x.truncate 32)
+          rw [← zeroExtend_truncate_eq hx]
+          rw [embedMem_widen]
+          exact h
+        · rw [Generic.Rel.storeTerm_outsideWidth (by decide : 32 ≤ 64) acc haddr hspan
+            (Nat.le_of_not_gt hx), Rep.memEq hq]
+          simp [embedMem, hx]
+      · cases hrun
+    · cases habs
+  · split at habs
+    · cases habs
+    · cases habs
+    · cases habs
+      simp only [Shared.MOp.step] at hrun
+      split at hrun
+      · cases hrun
+        exact ⟨hq, rfl⟩
+      · cases hrun
+  · rename_i value carry
+    obtain ⟨term, hterm, heq⟩ := Option.map_eq_some_iff.mp habs
+    subst q'
+    simp only [Shared.MOp.step, Shared.FlagExp.eval, Prod.mk.injEq, Shared.Out.ok.injEq] at hrun
+    obtain ⟨rfl, _⟩ := hrun
+    exact ⟨rep_nzcFlags32 hq (flowWord_sound hq hs hterm) (flowCarry_sound hq hs carry), rfl⟩
+  · rename_i x y
+    obtain ⟨a, ha, habs⟩ := Option.bind_eq_some_iff.mp habs
+    obtain ⟨b, hb, heq⟩ := Option.map_eq_some_iff.mp habs
+    subst q'
+    simp only [Shared.MOp.step, Shared.FlagExp.eval, Shared.CExp.eval, Bool.not_true,
+      Prod.mk.injEq, Shared.Out.ok.injEq] at hrun
+    obtain ⟨rfl, _⟩ := hrun
+    refine ⟨?_, rfl⟩
+    have h := rep_addFlags32 hq (flowWord_sound hq hs ha) (flowWord_sound hq hs hb)
+    simpa only [Lower.addWithCarry_flags, Lower.unview, State.setNZCV] using h
+  · rename_i x y
+    obtain ⟨a, ha, habs⟩ := Option.bind_eq_some_iff.mp habs
+    obtain ⟨b, hb, heq⟩ := Option.map_eq_some_iff.mp habs
+    subst q'
+    simp only [Shared.MOp.step, Shared.FlagExp.eval, Shared.CExp.eval, Prod.mk.injEq,
+      Shared.Out.ok.injEq] at hrun
+    obtain ⟨rfl, _⟩ := hrun
+    refine ⟨?_, rfl⟩
+    have h := rep_subFlags32 hq (flowWord_sound hq hs ha) (flowWord_sound hq hs hb)
+    simpa only [Shared.VExp.eval, BitVec.not_not, Lower.addWithCarry_flags, Lower.unview,
+      State.setNZCV] using h
+  · simp only [Option.some.injEq] at habs
+    subst q'
+    simp only [Shared.MOp.step, Lower.sem, Shared.MState.setRegs,
+      Prod.mk.injEq, Shared.Out.ok.injEq] at hrun
+    obtain ⟨rfl, _⟩ := hrun
+    exact ⟨hq, rfl⟩
+  · rename_i it
+    simp only [Option.some.injEq] at habs
+    subst q'
+    simp only [Shared.MOp.step, Lower.sem, Shared.MState.setRegs,
+      Prod.mk.injEq, Shared.Out.ok.injEq] at hrun
+    obtain ⟨rfl, _⟩ := hrun
+    exact ⟨rep_writeIT hq it, rfl⟩
+  · simp only [Option.some.injEq] at habs
+    subst q'
+    simp only [Shared.MOp.step, Lower.sem, Shared.MState.setRegs,
+      Prod.mk.injEq, Shared.Out.ok.injEq] at hrun
+    obtain ⟨rfl, _⟩ := hrun
+    have hit := Rep.itEq hq
+    change s.aux.1 = itOf q at hit
+    refine ⟨?_, rfl⟩
+    let it := if ((itOf q).toNat &&& 0xF) != 0 then State.itAdvance (itOf q) else itOf q
+    change Rep prof ρ (setIT q it)
+      { Lower.unview s with itState := if (s.aux.1.toNat &&& 0xF) != 0
+        then State.itAdvance s.aux.1 else s.aux.1 }
+    rw [hit]
+    cases hp : q.pc with
+    | none =>
+      have hpc : s.pc.zeroExtend 64 = retPc32 (ρ.w 14) := by
+        simpa [hp, mach, Lower.unview] using hq.1
+      have h := rep_ret_setIT hq (p' := s.pc) (it' := it) hpc
+      have hqEq : { q with pc := none } = q := by cases q; simp_all
+      simpa only [hqEq, it, Lower.unview] using h
+    | some p =>
+      have hpc : s.pc.zeroExtend 64 = p := by
+        simpa [hp, mach, Lower.unview] using hq.1
+      have h := rep_setPc_setIT hq (p' := s.pc) (it' := it)
+      have hqEq : { q with pc := some (s.pc.zeroExtend 64) } = q := by
+        rw [hpc]
+        cases q
+        simp_all
+      simpa only [hqEq, it, Lower.unview] using h
+  · cases habs
+
+private theorem recordAlignment_sound {prof : Profile} {ρ : Env} {q : FlowState}
+    {s t : Shared.MState 32 Lower.Reg Lower.Aux} {es : List (Shared.Ev 32)}
+    (hq : FlowHolds prof ρ q s) {op : Lower.Op} {u : Tm}
+    (ha : recordAlignment q op = some u) (hrun : Shared.MOp.step Lower.sem s op = (.ok t, es)) :
+    ((u.W ρ).setWidth 32).toNat % 4 = 0 := by
+  have access {ea : Shared.VExp 32 Lower.Reg} (h : flowWord q.side q.scratch ea = some u)
+      (halign : aligned32 (ea.eval s) 4) : ((u.W ρ).setWidth 32).toNat % 4 = 0 := by
+    have hword := flowWord_sound hq.1 hq.2.1 h
+    change (u.W ρ).setWidth 32 = ea.eval s at hword
+    rw [hword]
+    exact halign
+  unfold recordAlignment at ha
+  split at ha
+  · rename_i c
+    have hc : c.eval s = true := by
+      simp only [Shared.MOp.step] at hrun
+      split at hrun
+      · assumption
+      · cases hrun
+    exact guardAlignment_sound hq.1 hq.2.1 ha hc
+  · split at ha
+    · rename_i halign
+      simp only [Shared.MOp.step, Lower.sem_accessOk, Bool.true_and, halign] at hrun
+      split at hrun
+      · rename_i hok
+        exact access ha (of_decide_eq_true hok)
+      · cases hrun
+    · cases ha
+  · split at ha
+    · rename_i halign
+      simp only [Shared.MOp.step, Lower.sem_accessOk, Bool.true_and, halign] at hrun
+      split at hrun
+      · rename_i hok
+        exact access ha (of_decide_eq_true hok)
+      · cases hrun
+    · cases ha
+  · cases ha
+
+private theorem symbolicFlow_sound (prof : Profile) (ρ : Env)
+    (ld : LdOp → Tm → Tm → Tm)
+    (hld : ∀ op m a, (ld op m a).eval ρ = (Tm.ld op m a).eval ρ) :
+    Generic.Rel.Symbolic.Sound (symbolicFlow ld) Lower.sem (fun t => t.B ρ)
+      (FlowHolds prof ρ) where
+  cond := by
+    intro q c v s hq hc
+    obtain ⟨u, hu, h⟩ := Option.map_eq_some_iff.mp hc
+    subst v
+    have hcond := Generic.Rel.condition_sound (by decide : 32 ≤ 64)
+      (flowReg_sound hq.1 hq.2.1) (flowPc_sound hq.1) (flowFlag_sound hq.1) hu
+    cases u <;> exact hcond
+  step := by
+    intro q q' op s t es hq habs hrun
+    change scratchStep ld q op = some q' at habs
+    unfold scratchStep at habs
+    split at habs
+    · obtain ⟨u, hu, h⟩ := Option.map_eq_some_iff.mp habs
+      cases h
+      simp only [Shared.MOp.step, Prod.mk.injEq, Shared.Out.ok.injEq] at hrun
+      obtain ⟨rfl, _⟩ := hrun
+      refine ⟨hq.1, ?_, hq.2.2⟩
+      intro v hv
+      cases hv
+      exact flowWord_sound hq.1 hq.2.1 hu
+    · rename_i acc ea
+      obtain ⟨u, hu, heq⟩ := Option.map_eq_some_iff.mp habs
+      cases heq
+      have hstep := hrun
+      simp only [Shared.MOp.step, Lower.sem_accessOk, Bool.true_and] at hrun
+      split at hrun
+      · rename_i hA
+        have ht := Shared.Out.ok.inj (Prod.mk.inj hrun).1
+        subst t
+        refine ⟨hq.1, ?_, ?_⟩
+        · intro v hv
+          cases hv
+          have hw := flowLoad_sound hld hq.1 hq.2.1 hq.2.2 hu hA
+          simpa [Shared.MState.setReg] using congrArg (fun w : Word => w.setWidth 32) hw
+        · intro u hu
+          rcases List.mem_append.mp hu with hu | hu
+          · have ha : recordAlignment q (.load none acc ea) = some u := by
+              cases ha : recordAlignment q (.load none acc ea) with
+              | none => simp [ha] at hu
+              | some word => simpa [ha, eq_comm] using hu
+            exact recordAlignment_sound hq ha hstep
+          · exact hq.2.2 u hu
+      · cases hrun
+    · cases habs
+      simp only [Shared.MOp.step, Lower.sem, Shared.MState.setRegs,
+        Prod.mk.injEq, Shared.Out.ok.injEq] at hrun
+      obtain ⟨rfl, _⟩ := hrun
+      refine ⟨hq.1, ?_, hq.2.2⟩
+      intro u hu
+      cases hu
+      have hit := Rep.itEq hq.1
+      change s.aux.1 = itOf q.side at hit
+      rw [hit]
+      split <;> rfl
+    · rename_i branch
+      obtain ⟨u, hu, h⟩ := Option.map_eq_some_iff.mp habs
+      cases h
+      simp only [Shared.MOp.step, Lower.sem, Shared.MState.setRegs,
+        Prod.mk.injEq, Shared.Out.ok.injEq] at hrun
+      obtain ⟨rfl, _⟩ := hrun
+      refine ⟨hq.1, ?_, hq.2.2⟩
+      intro v hv
+      cases hv
+      have hit := Rep.itEq hq.1
+      change s.aux.1 = itOf q.side at hit
+      dsimp only [flowITDecision] at hu
+      split at hu
+      · rename_i hzero
+        cases hu
+        simp [hit, hzero, Shared.MState.setReg]
+      · rename_i hzero
+        split at hu
+        · rename_i hbranch
+          cases hu
+          simp [hit, hzero, hbranch, Shared.MState.setReg]
+        · rename_i hbranch
+          obtain ⟨term, hterm, heq⟩ := Option.map_eq_some_iff.mp hu
+          subst u
+          have hc := condT_B hq.1 hterm
+          change term.B ρ = condHolds _ s.flags.n s.flags.z s.flags.c s.flags.v at hc
+          have hbr : (branch && (itOf q.side).toNat &&& 15 != 8) = false :=
+            Bool.eq_false_iff.2 hbranch
+          simp only [Tm.W_b2w, nfNot_B, hc, hit, hzero, hbr, Bool.false_eq_true, ↓reduceIte]
+          split <;> rename_i h <;> simp [h, bool64, Shared.MState.setReg]
+    · obtain ⟨u, hu, h⟩ := Option.map_eq_some_iff.mp habs
+      cases h
+      simp only [Shared.MOp.step, Lower.sem, Shared.MState.setRegs,
+        Prod.mk.injEq, Shared.Out.ok.injEq] at hrun
+      obtain ⟨rfl, _⟩ := hrun
+      refine ⟨hq.1, ?_, hq.2.2⟩
+      intro v hv
+      cases hv
+      have hc := condT_B hq.1 hu
+      change u.B ρ = condHolds _ s.flags.n s.flags.z s.flags.c s.flags.v at hc
+      simp only [Tm.W_b2w, hc]
+      split <;> rename_i h <;> simp [h, bool64, Shared.MState.setReg]
+    · obtain ⟨side, hside, h⟩ := Option.map_eq_some_iff.mp habs
+      cases h
+      obtain ⟨hrep, hs⟩ := flowStep_sound hld hq.1 hq.2.1 hq.2.2 hside hrun
+      refine ⟨hrep, ?_, ?_⟩
+      · intro u hu
+        rw [hs]
+        exact hq.2.1 hu
+      · intro u hu
+        rcases List.mem_append.mp hu with hu | hu
+        · have ha : recordAlignment q op = some u := by
+            cases ha : recordAlignment q op with
+            | none => simp [ha] at hu
+            | some word => simpa [ha, eq_comm] using hu
+          exact recordAlignment_sound hq ha hrun
+        · exact hq.2.2 u hu
+
+private theorem nopViaLowering_sound {prof : Profile} {ρ : Env} {σ : Side} {s t : State}
+    {width : Nat} (hrep : Rep prof ρ σ s) (hex : exec prof (.nop width) s = some t) :
+    Cov prof ρ t (nopViaLowering prof width σ) := by
+  have hr : Rep prof ρ σ (Lower.unview (Lower.view s)) := by
+    rw [Lower.unview_view]
+    exact hrep
+  have h := Generic.Rel.sym_sound (Lower.isa prof) (symbolicFlow Tm.ld)
+    (symbolicFlow_sound prof ρ Tm.ld (fun _ _ _ => rfl)) 2
+    (s := s) (t := t) (i := .nop width) (q := { side := σ }) ⟨hr, (fun h => by cases h), by simp [AlignedWords]⟩ hex
+  refine Generic.Rel.Result.covers_finish (mach prof) (finish := fun q => some q.side) ?_ h
+  intro q side hq hf
+  cases hf
+  have hp := hq.1
+  change Rep prof ρ q.side (Lower.unview (Lower.view t)) at hp
+  simpa only [Lower.unview_view] using hp
+
+private theorem takenViaLowering_sound {prof : Profile} {ρ : Env} {σ : Side} {s t : State}
+    {i : Instr} {ld : LdOp → Tm → Tm → Tm}
+    (hld : ∀ op m a, (ld op m a).eval ρ = (Tm.ld op m a).eval ρ)
+    (hrep : Rep prof ρ σ s) (hout : s.inITBlock = false)
+    (hex : exec prof i s = some t) (allowBranch : Bool) (fuel : Nat) :
+    Cov prof ρ t (takenViaLowering prof ld i allowBranch fuel σ) := by
+  unfold takenViaLowering
+  split
+  · exact True.intro
+  · rename_i lowered hl
+    split
+    · rename_i body hbody
+      have hr := (Lower.isa prof).exec_view (s := s) (s' := t) hl hex
+      change (Shared.MOp.run Lower.sem lowered (Lower.view s)).1.toOption =
+        some (Lower.view t) at hr
+      rw [Lower.takenBody_run hbody (by simp [hout]) (by simp [hout])] at hr
+      cases hrun : Shared.MOp.run Lower.sem body (Lower.view s) with
+      | mk out events =>
+        cases out with
+        | fault => simp [hrun, Shared.seqR, Shared.Out.toOption] at hr
+        | trap => simp [hrun, Shared.seqR, Shared.Out.toOption] at hr
+        | ok m =>
+          have hView : m.setReg none 0 = Lower.view t := by
+            simpa only [hrun, Shared.seqR, Shared.Out.toOption, Option.some.injEq] using hr
+          have hunview : Lower.unview m = t := by
+            rw [← Lower.unview_view t, ← hView]
+            rfl
+          have hrep' : Rep prof ρ σ (Lower.unview (Lower.view s)) := by
+            simpa only [Lower.unview_view] using hrep
+          have h := Generic.Rel.Symbolic.run_sound (symbolicFlow_sound prof ρ ld hld) fuel true (q := { side := σ }) ⟨hrep', (fun h => by cases h), by simp [AlignedWords]⟩ hrun
+          refine Generic.Rel.Result.covers_finish (mach prof) (finish := fun q => some q.side) ?_ h
+          intro q side hq hf
+          cases hf
+          simpa only [hunview] using hq.1
+    · exact True.intro
+
+private theorem finishFlow_sound {prof : Profile} {ρ : Env} {q : FlowState}
+    {side : Side} {t : State} (hq : FlowHolds prof ρ q (Lower.view t))
+    (hf : finishFlow q = some side) : Rep prof ρ side t := by
+  cases hf
+  have hp := hq.1
+  change Rep prof ρ q.side (Lower.unview (Lower.view t)) at hp
+  rw [Lower.unview_view] at hp
+  have eq : { t with itState := itOf q.side } = t := by rw [← Rep.itEq hp]
+  simpa only [eq] using rep_writeIT hp (itOf q.side)
+
+private theorem fullViaLowering_sound {prof : Profile} {ρ : Env}
+    {σ : Side} {s t : State} {i : Instr} {ld : LdOp → Tm → Tm → Tm}
+    (hld : ∀ op m a, (ld op m a).eval ρ = (Tm.ld op m a).eval ρ)
+    (hrep : Rep prof ρ σ s) (hex : exec prof i s = some t) :
+    Cov prof ρ t (fullViaLowering prof ld i σ) := by
+  have hr : FlowHolds prof ρ { side := σ } ((Lower.isa prof).view s) := by
+    refine ⟨?_, (fun h => by cases h), by simp [AlignedWords]⟩
+    change Rep prof ρ σ (Lower.unview (Lower.view s))
+    simpa only [Lower.unview_view] using hrep
+  have h := Generic.Rel.sym_sound (Lower.isa prof) (symbolicFlow ld)
+    (symbolicFlow_sound prof ρ ld hld) 64 (s := s) (t := t) (i := i) hr hex
+  exact Generic.Rel.Result.covers_finish (mach prof) finishFlow_sound h
+
+private theorem joinFlow_sound {prof : Profile} {ρ : Env}
+    {test : Tm} {yes no merged : FlowState} {s : Shared.MState 32 Lower.Reg Lower.Aux}
+    (hm : joinFlow test yes no = some merged)
+    (hs : if test.B ρ then FlowHolds prof ρ yes s else FlowHolds prof ρ no s) :
+    FlowHolds prof ρ merged s := by
+  unfold joinFlow at hm
+  split at hm
+  · rename_i heq
+    cases hm
+    let chosen := if test.B ρ then yes.side else no.side
+    have hr : Rep prof ρ chosen (Lower.unview s) := by
+      cases ht : test.B ρ <;> simp [chosen, ht] at hs ⊢ <;> exact hs.1
+    have hpc : chosen.pc = yes.side.pc := by
+      cases ht : test.B ρ <;> simp [chosen, ht, heq.1]
+    have hmem : chosen.mem = yes.side.mem := by
+      cases ht : test.B ρ <;> simp [chosen, ht, heq.2.1]
+    have hit : itOf chosen = itOf yes.side := by
+      cases ht : test.B ρ <;> simp [chosen, ht, heq.2.2]
+    have hterm (r : Nat) : (nfIte test (yes.side.regs r) (no.side.regs r)).eval ρ =
+        (chosen.regs r).eval ρ := by
+      rw [NoCompiler.Rel.nfIte_eval]
+      cases ht : test.B ρ <;> simp [chosen, ht, Tm.eval]
+    refine ⟨⟨?_, hr.2.1, ?_, ?_, ?_, ?_⟩, (fun h => by cases h), by simp [AlignedWords]⟩
+    · simpa [setIT, Gen.set, hpc] using hr.1
+    · intro r hlt
+      have hne : r ≠ slotIT := by unfold slotIT; omega
+      have hw : (nfIte test (yes.side.regs r) (no.side.regs r)).W ρ = (chosen.regs r).W ρ :=
+        congrArg NoCompiler.Rel.V.W (hterm r)
+      simpa [Gen.get, setIT, Gen.set, hne, hlt, hw] using hr.2.2.1 r hlt
+    · intro k hlt hb
+      have hne : 32 + k ≠ slotIT := by change k < 7 at hlt; unfold slotIT; omega
+      simp [Gen.get, setIT, Gen.set, hne] at hb ⊢
+      split at hb
+      · rename_i hflags
+        have hknown : (chosen.regs (32 + k)).isB = true := by
+          rcases hflags with hbad | ⟨hyes, hno⟩
+          · omega
+          · cases ht : test.B ρ <;> simp [chosen, ht, hyes, hno]
+        have hval := congrArg NoCompiler.Rel.V.B (hterm (32 + k))
+        rw [if_pos hflags]
+        exact hval.trans (hr.2.2.2.1 k hlt hknown)
+      · cases hb
+    · simpa [setIT, Gen.set, hmem] using hr.2.2.2.2.1
+    · change (Lower.unview s).itState.zeroExtend 64 = (itOf yes.side).zeroExtend 64
+      rw [Rep.itEq hr, hit]
+  · cases hm
+
+private theorem nestedViaLowering_sound {prof : Profile} {ρ : Env}
+    {ld : LdOp → Tm → Tm → Tm}
+    (hld : ∀ op m a, (ld op m a).eval ρ = (Tm.ld op m a).eval ρ)
+    {σ : Side} {s t : State} {i : Instr} (hrep : Rep prof ρ σ s)
+    (hex : exec prof i s = some t) : Cov prof ρ t (nestedViaLowering prof ld i σ) := by
+  have hr : FlowHolds prof ρ { side := σ } (Lower.view s) :=
+    ⟨by simpa only [Lower.unview_view] using hrep, (fun h => by cases h), by simp [AlignedWords]⟩
+  have h := Generic.Rel.symWithin_sound (Lower.isa prof) (symbolicFlow ld)
+    (symbolicFlow_sound prof ρ ld hld) joinFlow_sound 64 4 (s := s) (t := t) (i := i) hr hex
+  exact Generic.Rel.Result.covers_finish (mach prof) finishFlow_sound h
+
+private theorem onStuck_sound {prof : Profile} {ρ : Env} {t : State}
+    {result : Res} {fallback : Unit → Res} (hresult : Cov prof ρ t result)
+    (hfallback : Cov prof ρ t (fallback ())) : Cov prof ρ t (onStuck result fallback) := by
+  cases result <;> assumption
 
 /-! ## `Rel.Gen.Sym` instance -/
 
@@ -996,41 +1553,107 @@ theorem sym_sound (prof : Profile) : Rel.Gen.Sym (mach prof) (isa prof) where
         rw [← hit]
         by_cases hin : ((s.itState.toNat &&& 0xF) != 0) = true
         · simp only [hin, ↓reduceIte]
-          cases hc : condT σ (BitVec.ofNat 4 (s.itState.toNat >>> 4)) with
-          | none => exact trivial
-          | some cnd =>
-            simp only
-            have hcur : s.currentCond = BitVec.ofNat 4 (s.itState.toNat >>> 4) := by
-              unfold State.currentCond State.inITBlock; simp [hin]
-            have hcB : cnd.B ρ = condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV := by
-              rw [hcur]; exact condT_B hrep hc
-            cases hres : stepExec ld p true ((p.truncate 32 + BitVec.ofNat 32 i.width).zeroExtend 64)
-                (State.itAdvance s.itState) i σ with
-            | next σT =>
-              simp only [Rel.Gen.Covers]
-              by_cases hcond : condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV = true
-              · left
-                refine ⟨by rw [hcB, hcond], ?_⟩
-                have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inr hcond) hex
-                simp only [hin, ↓reduceIte, hres, Cov, Rel.Gen.Covers] at hcov
-                exact hcov
-              · right
-                have hcondF : condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV = false :=
-                  Bool.eq_false_iff.2 hcond
-                refine ⟨by rw [hcB, hcondF], ?_⟩
-                unfold exec at hex
-                have hinIT : s.inITBlock = true := hin
-                simp only [hfeat, Bool.not_true, Bool.not_false, Bool.false_eq_true, ↓reduceIte,
-                  hillegF, hinIT, hcondF, Bool.and_true, Option.some.injEq] at hex
-                subst hex
-                rw [← hpc32]
-                have hfin := rep_finish hrep (p' := s.pc + BitVec.ofNat 32 i.width) rfl rfl
-                simpa [hin] using hfin
-            | _ => exact trivial
+          split
+          · exact nestedViaLowering_sound hld hrep hex
+          · split
+            · exact fullViaLowering_sound hld hrep hex
+            · have legacy : Cov prof ρ s'
+                  (itLegacy ld p ((p.truncate 32 + BitVec.ofNat 32 i.width).zeroExtend 64)
+                    s.itState (State.itAdvance s.itState) i σ) := by
+                unfold itLegacy
+                dsimp only
+                cases hc : condT σ (BitVec.ofNat 4 (s.itState.toNat >>> 4)) with
+                | none => exact trivial
+                | some cnd =>
+                  simp only
+                  have hcur : s.currentCond = BitVec.ofNat 4 (s.itState.toNat >>> 4) := by
+                    unfold State.currentCond State.inITBlock; simp [hin]
+                  have hcB : cnd.B ρ = condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV := by
+                    rw [hcur]; exact condT_B hrep hc
+                  cases hres : stepExec ld p true ((p.truncate 32 + BitVec.ofNat 32 i.width).zeroExtend 64)
+                      (State.itAdvance s.itState) i σ with
+                  | next σT =>
+                    simp only [Rel.Gen.Covers]
+                    by_cases hcond : condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV = true
+                    · left
+                      refine ⟨by rw [hcB, hcond], ?_⟩
+                      have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inr hcond) hex
+                      simp only [hin, ↓reduceIte, hres, Cov, Rel.Gen.Covers] at hcov
+                      exact hcov
+                    · right
+                      have hcondF : condHolds s.currentCond s.flagN s.flagZ s.flagC s.flagV = false :=
+                        Bool.eq_false_iff.2 hcond
+                      refine ⟨by rw [hcB, hcondF], ?_⟩
+                      unfold exec at hex
+                      have hinIT : s.inITBlock = true := hin
+                      simp only [hfeat, Bool.not_true, Bool.not_false, Bool.false_eq_true, ↓reduceIte,
+                        hillegF, hinIT, hcondF, Bool.and_true, Option.some.injEq] at hex
+                      subst hex
+                      rw [← hpc32]
+                      have hfin := rep_finish hrep (p' := s.pc + BitVec.ofNat 32 i.width) rfl rfl
+                      simpa [hin] using hfin
+                  | _ => exact trivial
+              split
+              · exact onStuck_sound (fullViaLowering_sound hld hrep hex) legacy
+              · exact legacy
         · have hinF : ((s.itState.toNat &&& 0xF) != 0) = false := Bool.eq_false_iff.2 hin
           simp only [hinF, Bool.false_eq_true, ↓reduceIte]
-          have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
-          simpa [hinF, Cov] using hcov
+          unfold outsideSym
+          split
+          · exact nopViaLowering_sound hrep hex
+          · split
+            · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
+              simpa [hinF, Cov] using hcov
+            · exact takenViaLowering_sound hld hrep hinF hex true 3
+          · split
+            · exact trivial
+            · exact fullViaLowering_sound hld hrep hex
+          · split
+            · exact trivial
+            · exact fullViaLowering_sound hld hrep hex
+          · split
+            · exact takenViaLowering_sound hld hrep hinF hex true 3
+            · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
+              simpa only [hinF, Bool.false_eq_true, ↓reduceIte, Cov, stepExec] using hcov
+          · split
+            · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
+              simpa [hinF, Cov] using hcov
+            · exact takenViaLowering_sound hld hrep hinF hex false 4
+          · split
+            · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
+              simpa [hinF, Cov] using hcov
+            · exact fullViaLowering_sound hld hrep hex
+          · dsimp only
+            split
+            · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
+              simpa [hinF, Cov] using hcov
+            · exact takenViaLowering_sound hld hrep hinF hex false 3
+          · have hlegacy := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
+            simp only [hinF, ↓reduceIte] at hlegacy
+            split
+            · split
+              · exact takenViaLowering_sound hld hrep hinF hex false 4
+              · exact onStuck_sound (fullViaLowering_sound hld hrep hex) hlegacy
+            · exact hlegacy
+          · have hlegacy := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
+            simp only [hinF, ↓reduceIte] at hlegacy
+            split
+            · split
+              · exact takenViaLowering_sound hld hrep hinF hex false 5
+              · exact onStuck_sound (fullViaLowering_sound hld hrep hex) hlegacy
+            · exact hlegacy
+          all_goals try exact fullViaLowering_sound hld hrep hex
+          all_goals try exact nestedViaLowering_sound hld hrep hex
+          · split
+            · exact takenViaLowering_sound hld hrep hinF hex false 8
+            · split
+              · exact fullViaLowering_sound hld hrep hex
+              · split
+                · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
+                  simp only [hinF, ↓reduceIte] at hcov
+                  exact onStuck_sound (fullViaLowering_sound hld hrep hex) hcov
+                · have hcov := stepExec_sound hld hrep hp hfeat hillegF (Or.inl hinF) hex
+                  simpa [hinF, Cov] using hcov
     · unfold exec at hex
       simp [hfeat] at hex
 

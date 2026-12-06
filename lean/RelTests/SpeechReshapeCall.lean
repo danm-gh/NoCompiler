@@ -108,7 +108,7 @@ theorem entryChecked (P : Perm) (s : NoCompiler.State) (fp : Reg → Word) (dst 
   have ura : (atCallee s).reg Reg.ra = 0x78980 := by simp [atCallee]
   have upc : (atCallee s).pc = 0xbc688 := rfl
   have ulive : (atCallee s).exit = none := live
-  simp only [Core.CallContract.check, contract, rv64MixedTarget, abi64Ok, List.all_cons,
+  simp only [Core.CallContract.check, contract, rv64MixedTarget, abi64Ok_eq, List.all_cons,
     List.all_nil, u0, u1, u2, usp, ura, upc, ulive, spAligned, frame, delegated]
   decide +kernel
 

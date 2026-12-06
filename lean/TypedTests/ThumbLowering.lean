@@ -30,6 +30,75 @@ example : moveFlags (.movt Reg4.r0 0x1234) lowHalf =
 
 example : moveFlags (.movt Reg4.sp 0x1234) lowHalf = some none := by decide +kernel
 
+example : moveFlags (.extend false false Reg4.r0 Reg4.r0 8 4) lowHalf =
+    some (some (0x56#32, false, false, true)) := by decide +kernel
+
+example : moveFlags (.extend true true Reg4.r0 Reg4.r0 8 4) lowHalf =
+    some (some (0xffffcd56#32, false, false, true)) := by decide +kernel
+
+example : moveFlags (.extend true true Reg4.r0 Reg4.r0 8 4) entry =
+    some (some (0#32, false, false, false)) := by decide +kernel
+
+example : NoCompiler.Generic.wordBound (.zext 8 (.reg Reg4.r0) : VExp 32 Reg4) = 256 := rfl
+
+example : NoCompiler.Generic.wordBound (.zext 40 (.reg Reg4.r0) : VExp 32 Reg4) = 2 ^ 32 := rfl
+
+example : moveFlags (.rev .rev Reg4.r0 Reg4.r0 2) lowHalf =
+    some (some (0x7856cdab#32, false, false, true)) := by decide +kernel
+
+example : moveFlags (.rev .rev16 Reg4.r0 Reg4.r0 2) lowHalf =
+    some (some (0xcdab7856#32, false, false, true)) := by decide +kernel
+
+example : moveFlags (.rev .revsh Reg4.r0 Reg4.r0 2) { lowHalf with regs := fun _ => 0xabcdf688 } =
+    some (some (0xffff88f6#32, false, false, true)) := by decide +kernel
+
+example : moveFlags (.rev .rbit Reg4.r0 Reg4.r0 4) { lowHalf with regs := fun _ => 1 } =
+    some (some (0x80000000#32, false, false, true)) := by decide +kernel
+
+example : moveFlags (.padd16 false false Reg4.r0 Reg4.r0 Reg4.r0)
+    { lowHalf with itState := entry.itState } =
+    some (some (0xabcd5678#32, false, false, true)) := by decide +kernel
+
+example : moveFlags (.padd16 true false Reg4.r0 Reg4.r0 Reg4.r0) lowHalf =
+    some (some (0x579aacf0#32, false, false, true)) := by decide +kernel
+
+example : moveFlags (.clz Reg4.r0 Reg4.r0) { entry with itState := 0 } =
+    some (some (32#32, false, false, false)) := by decide +kernel
+
+example : moveFlags (.clz Reg4.r0 Reg4.r0) { lowHalf with regs := fun _ => 1 } =
+    some (some (31#32, false, false, true)) := by decide +kernel
+
+example : moveFlags (.clz Reg4.r0 Reg4.r0) lowHalf =
+    some (some (0#32, false, false, true)) := by decide +kernel
+
+private def halfAccumulate (acc : Word32) (q : Bool) :=
+  let s := { lowHalf with
+    flagQ := q
+    regs := fun r => if r = Reg4.r0 then acc else if r = Reg4.r1 then 2 else 3 }
+  (Lower.lower (.smlaxy Reg4.r0 Reg4.r1 Reg4.r2 Reg4.r0 false false)).map fun ops =>
+    (MOp.run Lower.sem ops (Lower.view s)).1.toOption.map fun t => (t.reg (some Reg4.r0), t.flags.q)
+
+example : halfAccumulate 4 false = some (some (10#32, false)) := by decide +kernel
+example : halfAccumulate 4 true = some (some (10#32, true)) := by decide +kernel
+example : halfAccumulate 0x7fffffff false = some (some (0x80000005#32, true)) := by decide +kernel
+
+private def dualOverflow : Option (Option (Word32 × Bool)) :=
+  let s := { lowHalf with regs := fun _ => 0x80008000 }
+  (Lower.lower (.smuad Reg4.r0 Reg4.r0 Reg4.r0 false)).map fun ops =>
+    (MOp.run Lower.sem ops (Lower.view s)).1.toOption.map fun t => (t.reg (some Reg4.r0), t.flags.q)
+
+example : dualOverflow = some (some (0x80000000#32, true)) := by decide +kernel
+
+private def saturateResult (signed : Bool) (bits : Nat) (word : Word32) :=
+  let s := { lowHalf with regs := fun _ => word }
+  (Lower.lower (.sat signed Reg4.r0 Reg4.r0 bits .lsl 0)).map fun ops =>
+    (MOp.run Lower.sem ops (Lower.view s)).1.toOption.map fun t => (t.reg (some Reg4.r0), t.flags.q)
+
+example : saturateResult true 8 0x7fffffff = some (some (127#32, true)) := by decide +kernel
+example : saturateResult true 8 0xffffff00 = some (some (0xffffff80#32, true)) := by decide +kernel
+example : saturateResult false 3 0xffffffff = some (some (0#32, true)) := by decide +kernel
+example : saturateResult false 3 7 = some (some (7#32, false)) := by decide +kernel
+
 example : moveFlags (.cmpImm Reg4.r0 0xabcd5678 2) lowHalf =
     some (some (0xabcd5678#32, false, true, true)) := by decide +kernel
 
@@ -93,6 +162,53 @@ example : moveFlags (.adcReg Reg4.r0 Reg4.r0 Reg4.r1 .lsl 0 true false 2)
 
 example : moveFlags (.sbcReg Reg4.r0 Reg4.r0 Reg4.r1 .lsl 0 true false 2) multiplyInput =
     some (some (0xfffffffe#32, true, false, false)) := by decide +kernel
+
+example : moveFlags (.div false Reg4.r0 Reg4.r1 Reg4.r2) multiplyInput =
+    some (some (0#32, false, false, false)) := by decide +kernel
+
+example : moveFlags (.div true Reg4.r0 Reg4.r1 Reg4.r2)
+    { multiplyInput with regs := fun _ => 0 } = some none := by decide +kernel
+
+private def saturatedAdd := Instr.qaddsub false false Reg4.r0 Reg4.r0 Reg4.r1
+
+example : (Lower.isa .base).checkTransfer saturatedAdd (fun _ => true) = false := by decide +kernel
+
+example : (Lower.isa .withDsp).checkTransfer saturatedAdd (fun _ => true) = true := by decide +kernel
+
+private def saturationQ :=
+  (Lower.lower saturatedAdd).map fun ops =>
+    let s : State :=
+      { entry with
+        itState := 0
+        regs := fun r => if r = Reg4.r0 then 0x7fffffff else 1 }
+    (MOp.run Lower.sem ops (Lower.view s)).1.toOption.map
+      (fun (m : MState 32 Lower.Reg Lower.Aux) => (m.reg (some Reg4.r0), m.flags.q))
+
+example : saturationQ = some (some (0x7fffffff#32, true)) := by decide +kernel
+
+private def signedProduct :=
+  (Lower.lower (.smull Reg4.r0 Reg4.r1 Reg4.r0 Reg4.r1)).map fun ops =>
+    let s : State :=
+      { entry with
+        itState := 0
+        regs := fun r => if r = Reg4.r0 then 0xfffffffe else 3 }
+    (MOp.run Lower.sem ops (Lower.view s)).1.toOption.map
+      (fun (m : MState 32 Lower.Reg Lower.Aux) => (m.reg (some Reg4.r0), m.reg (some Reg4.r1)))
+
+-- Both old operands are read before either aliased destination is written.
+example : signedProduct = some (some (0xfffffffa#32, 0xffffffff#32)) := by decide +kernel
+
+private def dynamicRorEntry : State :=
+  { entry with
+    itState := 0
+    regs := fun r => if r = Reg4.r0 then 0x80000001 else 32 }
+
+example : moveFlags (.shiftReg .ror Reg4.r0 Reg4.r0 Reg4.r1 true false 2) dynamicRorEntry =
+    some (some (0x80000001#32, true, false, true)) := by decide +kernel
+
+example : moveFlags (.shiftReg .lsl Reg4.r0 Reg4.r0 Reg4.r1 true false 2)
+    { dynamicRorEntry with regs := fun r => if r = Reg4.r0 then 1 else 0x120 } =
+      some (some (0#32, false, true, true)) := by decide +kernel
 
 private def setNegative := Instr.movImm Reg4.r0 0x80000000#32 true true (some true) 2
 
@@ -255,6 +371,13 @@ private def literalFn (extent : Int) : Fn :=
     fresh := 10
     types := [(0, start), (1, start)] }
 
+private def clzImage : Code := ⟨0x1000#32, #[0xfab0#16, 0xf080#16, 0x4770#16]⟩
+
+example : clzImage.instr clzImage.base = some (.clz Reg4.r0 Reg4.r0) := by decide +kernel
+
+example : ({ literalFn 0 with offsets := [0, 4, 6] } : Fn).instrOk .base clzImage 0 =
+    true := by decide +kernel
+
 example :
     ((literalFn 4).assignTransfer { regs := [] } 0x1002 Reg4.r0 (Lower.literalAddress 8)).bind
       (fun S => S.reg Reg4.r0) = some (.lit 0x100c) := by decide +kernel
@@ -266,6 +389,85 @@ example : (literalFn 4).check .base literalImage = true := by decide +kernel
 
 -- Semantic negative: the load would read beyond the capability.
 example : (literalFn 3).check .base literalImage = false := by decide +kernel
+
+private def checkDivide (divisor : Int) : Bool :=
+  let fn := { literalFn 4 with offsets := [0, 4, 6] }
+  let ty := (fn.tyAt 0 |>.getD { regs := [] }).setReg Reg4.r1 (.lit divisor)
+  fn.checkLinear 0 ty (.div false Reg4.r0 Reg4.r0 Reg4.r1)
+
+example : checkDivide 3 = true := by decide +kernel
+
+-- Semantic negative: division by zero faults.
+example : checkDivide 0 = false := by decide +kernel
+
+private def checkStore (address extent : Int) (write : Bool) : Bool :=
+  let fn := literalFn extent
+  let cap : NoCompiler.Typed.Borrow :=
+    ⟨⟨.tt, .bytes ⟨.lit 0x1004, .lit extent, if write then .rw else .ro, false, []⟩⟩, []⟩
+  let fn := { fn with sig := { fn.sig with borrow := [cap] } }
+  let ty := (fn.tyAt 0 |>.getD { regs := [] }).setReg Reg4.r1 (.lit address)
+  fn.checkLinear 0 ty (.str .w Reg4.r0 Reg4.r1 (.off 0) 2)
+
+example : checkStore 0x1004 4 true = true := by decide +kernel
+
+-- Semantic negatives: insufficient byte extent, missing write permission, and misalignment.
+example : checkStore 0x1004 3 true = false := by decide +kernel
+example : checkStore 0x1004 4 false = false := by decide +kernel
+example : checkStore 0x1005 8 true = false := by decide +kernel
+
+private def loadTrackedSlot (offset : Int) :=
+  let fn := literalFn 0
+  let fn := { fn with sig := { fn.sig with stack := 8 } }
+  let oldSp : NoCompiler.Typed.IExpr := .var 9
+  let ty : Ty := { regs := [(Reg4.sp, oldSp)], slots4 := [(-4, .lit 37)] }
+  (fn.loadTransfer ty 0x1000 Reg4.r0 ⟨4, 4, false⟩
+    (.bin .add (Lower.readReg Reg4.sp) (.lit (BitVec.ofInt 32 offset)))).bind fun next =>
+      next.reg Reg4.r0
+
+example : loadTrackedSlot (-4) = some (.lit 37) := by decide +kernel
+
+-- Semantic negative: the stack read would extend past the entry SP.
+example : loadTrackedSlot 0 = none := by decide +kernel
+
+private def stackReturn (trackLink : Bool) : Bool :=
+  let fn := literalFn 0
+  let start := (fn.tyAt 0).getD { regs := [] }
+  let beforePop := start.setReg Reg4.sp ((NoCompiler.Typed.IExpr.var 9).sub (.lit 4))
+  let beforePop := if trackLink then beforePop.setSlot4 (-4) (.var 0) else beforePop
+  let sig := { fn.sig with stack := 4, borrow := [] }
+  let fn := { fn with sig, types := [(0, start), (1, beforePop)] }
+  fn.check .base ⟨0x1000#32, #[0xb500#16, 0xbd00#16]⟩
+
+-- PUSH saves the entry link. POP restores SP and returns through the tracked word.
+example : stackReturn true = true := by decide +kernel
+
+-- Unsupported without a certificate that identifies the saved link word.
+example : stackReturn false = false := by decide +kernel
+
+private def checkedCall (target : Int) (indirect hasCallee : Bool) : Bool :=
+  let fn := literalFn 0
+  let start := (fn.tyAt 0).getD { regs := [] }
+  let S := if indirect then
+    (start.setReg Reg4.r0 (.var 10)).addFacts [eqMod32 (.var 10) (.lit target)]
+    else start
+  let next := start.dropReg Reg4.lr
+  let callee : NoCompiler.Typed.Sig := { params := [], inRegs := [] }
+  let offsets := if indirect then [0, 2, 4] else [0, 4, 6]
+  let callees := if hasCallee then [(0x1020#32, callee)] else []
+  let fn := { fn with offsets, callees, types := [(0, S), (1, next)] }
+  let words := if indirect then #[0x4780#16, 0xbf00#16] else #[0xf000#16, 0xf80e#16, 0xbf00#16]
+  fn.instrOk .base ⟨0x1000#32, words⟩ 0
+
+example : checkedCall 0 false true = true := by decide +kernel
+
+-- The target is symbolic. The checker resolves it from its modular equality fact.
+example : checkedCall 0x1021 true true = true := by decide +kernel
+
+-- Semantic negative: an even BLX pointer cannot enter Thumb code.
+example : checkedCall 0x1020 true true = false := by decide +kernel
+
+-- Unsupported: no callee contract is available for this call.
+example : checkedCall 0 false false = false := by decide +kernel
 
 example : run (.strd Reg4.r0 Reg4.r1 Reg4.r2 (.off 4)) { entry with itState := 0 } =
     some (some 0x1004#32, [.wr 4#32 4, .wr 8#32 4]) := by decide +kernel
@@ -302,6 +504,17 @@ private def loadOverBase :=
 
 -- A base on the list is loaded, keeps that value, and does not affect later addresses.
 example : loadOverBase = some (some (0x55#32, 0x66#32)) := by decide +kernel
+
+private def unsupportedSpImage : Code := ⟨0x1000#32, #[0xf8df#16, 0xd000#16]⟩
+
+example : unsupportedSpImage.instr unsupportedSpImage.base =
+    some (.ldrLit .w false Reg4.sp 0 4) := by decide +kernel
+
+-- Unsupported even when an inconsistent type makes both IT paths infeasible.
+example :
+    ({ literalFn 4 with
+      offsets := [0, 4]
+      types := [(0, { regs := [], it := 0x08, facts := [.ff] })] } : Fn).instrOk .base unsupportedSpImage 0 = false := by decide +kernel
 
 private def dualLoad (rt rt2 rn : Reg4) (mode : DualMode) :=
   (Lower.lower (.ldrd rt rt2 rn mode)).map fun ops =>

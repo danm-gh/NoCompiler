@@ -119,6 +119,23 @@ theorem call (T : CallTarget) {img : T.Image} {P PC : T.Perm}
   transfer.trans fun u hu => (T.enter inside permissions (body u hu)).trans
     fun v ⟨outside, result⟩ => resume v outside result
 
+/-- Compose a call whose boundary contract is established by static reasoning. -/
+theorem callReturnOfHolds (T : CallTarget) {img : T.Image} {P : T.Perm}
+    {caller : T.Dom} {c : CallContract T} {ra : T.Word}
+    {extra : T.State → Prop} {returned : T.State → T.State → Prop} {post : T.State → Prop}
+    {s : T.State}
+    (ret : c.returnAddr = some ra)
+    (transfer : Reach (T.step img P) (T.inD caller) (fun u => c.Holds P u ∧ extra u) s)
+    (inside : T.domSub c.callee caller)
+    (body : ∀ u, c.Holds P u → extra u →
+      Exec (T.step img c.loans) (T.inD c.callee) (fun v => T.pc v = ra ∧ returned u v) u)
+    (resume : ∀ u v, c.Holds P u → extra u → T.link u = ra → T.pc v = ra → returned u v →
+      Reach (T.step img P) (T.inD caller) post v) :
+    Reach (T.step img P) (T.inD caller) post s :=
+  transfer.trans fun u ⟨holds, hex⟩ =>
+    (T.enter inside holds.loans (body u holds hex)).trans
+      fun v ⟨_, hpc, hret⟩ => resume u v holds hex (holds.link ra ret) hpc hret
+
 /-- Checked call with an explicit return contract. The actual transfer must reach a state that
     passes `c.check` (target, liveness, link, arguments, target-side ABI, delegated loans). The
     callee runs under `c.loans` only and must leave its domain exactly at the contracted return
@@ -136,10 +153,8 @@ theorem checkedCallReturn (T : CallTarget) {img : T.Image} {P : T.Perm}
     (resume : ∀ u v, c.Holds P u → extra u → T.link u = ra → T.pc v = ra → returned u v →
       Reach (T.step img P) (T.inD caller) post v) :
     Reach (T.step img P) (T.inD caller) post s :=
-  transfer.trans fun u ⟨hck, hex⟩ =>
-    let holds := CallContract.sound hck
-    (T.enter inside holds.loans (body u holds hex)).trans
-      fun v ⟨_, hpc, hret⟩ => resume u v holds hex (holds.link ra ret) hpc hret
+  T.callReturnOfHolds ret
+    (transfer.mono fun _ ⟨hck, hex⟩ => ⟨CallContract.sound hck, hex⟩) inside body resume
 
 /-- Checked call-boundary composition carrying caller-side state/frame facts `extra` across the
     transfer into the delegated callee proof. The exit point is left to `returned`. -/

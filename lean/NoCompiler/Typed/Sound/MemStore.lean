@@ -103,22 +103,25 @@ theorem storeFields_sound {S : STy} {ι : Val} {b : BytesCap} {a : IExpr} {w : N
     exact hkeep fd this.1 this.2
 
 set_option maxHeartbeats 1000000 in
-/-- Lemma 6. -/
-theorem Fn.store_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S' : STy} {s : State}
-    {ι : Val} {F : TokFp} (hI0 : Inv f T P s0 ι0 S s ι F)
-    {op : StOp} {rs1 rs2 : Reg} {off : BitVec 12} (hl : f.store S op rs1 rs2 off = some S') :
-    InstrOk P (.store op rs1 rs2 off) s ∧ ∃ s', exec (.store op rs1 rs2 off) s = some s' ∧
-      ∃ ι', (∀ y : Nat, y < f.fresh → ι' y = ι y) ∧ Inv f T P s0 ι0 S' s' ι' F ∧ s'.pc = s.pc + 4 := by
-  unfold Fn.store at hl
-  cases ha : f.addr S rs1 off op.width true with
+/-- Lemma 6, at an address `A` with expression `a0`, storing register `r`: the access is aligned
+    and writable, and the type after the store describes the state after it. -/
+theorem Fn.storeE_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S' : STy} {s : State}
+    {ι : Val} {F : TokFp} (hI0 : Inv f T P s0 ι0 S s ι F) {A : Word} {a0 : IExpr}
+    (hA0 : HasInt ι A a0) (hm : a0.maxVar ≤ S.maxVar) {w : Nat} (hw : 0 < w) {r : Reg}
+    (hl : f.storeE S w (S.reg r) a0 = some S') (pc : Word) :
+    aligned A w ∧ P.canWrite A w ∧ ∃ ι', (∀ y : Nat, y < f.fresh → ι' y = ι y) ∧
+      Inv f T P s0 ι0 S' ((s.setMem (writeLE s.mem A (s.reg r).toNat w)).setPc pc) ι' F := by
+  unfold Fn.storeE at hl
+  cases ha : f.addrE S a0 w true with
   | none => simp [ha] at hl
-  | some r =>
-    obtain ⟨S1, a, c⟩ := r
+  | some rr =>
+    obtain ⟨S1, a, c⟩ := rr
     simp only [ha, Option.bind_eq_bind, Option.bind_some] at hl
-    obtain ⟨ι1, g0, hI, hA, hcm, hcin, -, -⟩ := f.addr_sound hprot hI0 ha
+    obtain ⟨ι1, g0, hI, hA, hcm, hcin, -, hregs⟩ := f.addrE_sound hprot hI0 hA0 hm ha
+    have hreg : S1.reg r = S.reg r := by simp [STy.reg, hregs]
     clear hI0
     · obtain ⟨b, hk, hrw, hg, h0, h1, h2, hf, hlo, hhi, hAt, hal⟩ :=
-        inCap_sound hcin hI.hyps (hI.valid c hcm) hA (StOp.width_pos op)
+        inCap_sound hcin hI.hyps (hI.valid c hcm) hA (hw)
       have hrw := hrw rfl
       have hex : c.cap.exclusive = true := by simp [Cap.exclusive, hk, hrw]
       have hu : b.heap = true → (T heapTok).unit (F heapTok) (b.region ι1) := by
@@ -128,18 +131,16 @@ theorem Fn.store_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S' : 
         have := hv hg
         rw [hk] at this
         exact this.2.2.2.2 hh
-      have hfp := access_fp (F := F) hk hg h0 h1 h2 (A := ea s rs1 off) (w := op.width) (by omega) (by omega)
-      have haligned : aligned (ea s rs1 off) op.width := by
+      have hfp := access_fp (F := F) hk hg h0 h1 h2 (A := A) (w := w) (by omega) (by omega)
+      have haligned : aligned (A) w := by
         unfold aligned
-        have : ((ea s rs1 off).toNat : Int) % (op.width : Int) = 0 := by rw [hAt]; exact hal
+        have : ((A).toNat : Int) % (w : Int) = 0 := by rw [hAt]; exact hal
         omega
-      refine ⟨fun i hi => (hI.perm c hcm _ (hfp i hi)).2 hex, ?_⟩
-      simp only [exec, if_pos haligned]
-      refine ⟨_, rfl, ι1, g0, ?_, by simp⟩
+      refine ⟨haligned, fun i hi => (hI.perm c hcm _ (hfp i hi)).2 hex, ι1, g0, ?_⟩
       rw [hk] at hl
       simp only [Option.pure_def, Option.some.injEq] at hl; subst hl
       -- the new memory agrees with the old one outside the written bytes, which are `c`'s
-      let m' := writeLE s.mem (ea s rs1 off) (s.reg rs2).toNat op.width
+      let m' := writeLE s.mem (A) (s.reg r).toNat w
       have hout : ∀ d ∈ S1.caps, d.id ≠ c.id → ∀ x, d.cap.fp ι1 F x → m' x = s.mem x := by
         intro d hd hne x hx
         refine writeLE_other _ _ _ _ _ (Nat.le_of_not_lt fun hlt => ?_)
@@ -147,7 +148,7 @@ theorem Fn.store_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S' : 
         rw [add_ofNat_sub] at this
         exact hI.sep c hcm d hd (Ne.symm hne) hex x this hx
       -- the updated capability list
-      let nb : BytesCap := { b with fields := (Fn.storeFields S1 b a op.width (S1.reg rs2)) }
+      let nb : BytesCap := { b with fields := (Fn.storeFields S1 b a w (S.reg r)) }
       let upd : HCap → HCap := fun d => if d.id == c.id then
         { d with cap := { d.cap with kind := .bytes nb } } else d
       have hupd : ∀ d ∈ S1.caps, (upd d).id = d.id ∧ (upd d).cap.guard = d.cap.guard ∧
@@ -173,7 +174,7 @@ theorem Fn.store_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S' : 
           simp only
           refine ⟨h0, h1, h2, ?_, fun hh => by simpa [BytesCap.region, nb] using hu hh⟩
           exact storeFields_sound hI.hyps h0 h1 h2 hf hlo hhi hAt hal
-            (fun t ht _ => STy.reg_hasInt hI.regs ht)
+            (fun t ht _ => STy.reg_hasInt hI.regs (hreg.trans ht))
         · simp only [upd, hdc, beq_iff_eq, ite_false]
           exact Cap.valid_congr (hI.valid d hd) (fun x hx => (hout d hd hdc x hx).symm)
       · intro c1 hc1 d1 hd1 hne hex1 x hx hy

@@ -211,10 +211,46 @@ Implemented (shared `MOp` form, every ISA with an `IsaLowering`):
   `Z`); `postList` computes the agreeing set after an instruction (Bool); `run_congr`: same
   access trace and related outcomes, given the run loads no byte of `Z` (`MissesRd`, a run-time
   premise discharged from a static bound).
-- `Rel/ReplaceCtx.lean`: `Ctx.Cert` (covered pcs, agreeing set per pc, region entries, domains);
-  `Ctx.ctxOk` (Bool: same instruction on both sides, `postList`, static successors `succList`
-  valid and `agr q ⊆ a`); `Ctx.relSim`: a `RelSim` for `Ctx.Inv`, hypotheses `hmiss`, `hG`
-  (left invariant) and `hreg` (region segments, from `RegionRefines` later).
+- `Rel/ReplaceCtx.lean`: `Ctx.Cert` (covered pcs `cov` as a function, agreeing set per pc,
+  region entries, domains); `Ctx.rowOk` (Bool: same instruction on both sides, `postList`,
+  static successors `succList` valid and `agr q ⊆ a`); `Ctx.RowsOk` (every covered pc passes);
+  `Ctx.relSim`: a `RelSim` for `Ctx.Inv`, hypotheses `hmiss`, `hG` (left invariant) and `hreg`
+  (region segments, from `RegionRefines` later). Small tables: `Ctx.ctxOk` over a list of pcs.
+  Declared returns (`Cert.ret`, `Cert.out`): a covered pc whose instruction has a dynamic target
+  (`ret`, `bx lr`) passes when its post set covers `out`; `relSim`'s `hret` (from a left
+  invariant: the target is the entry return address) says the target leaves both programs and its
+  agreeing set is within `out`.
+  Declared target sets (`Cert.jt`): a dynamic jump or call whose possible targets are listed
+  passes when every listed target is a valid point whose agreeing set the post set covers;
+  `relSim`'s `hjt` (from a left invariant, or later a value analysis) says the actual target is
+  listed. Test: `RelTests/CtxScale/Jt`.
+  Opaque destinations (`Cert.ar`): `opaque x ds srcs` adds `ds` to the agreeing set when
+  `ds.length ≤ ar x`; `relSim`'s `har` (per ISA, once: `opSem x` gives at least `ar x` results)
+  makes it sound. Default `ar = 0` (destinations agree only if they did before). Needed for RV64's
+  opaque register writes (32-bit forms, rotates, Zbb). Test: `RelTests/CtxScale/Arity`.
+- First real-ISA instance: `RelTests/ReplaceCtxThumb` (Thumb-2, `Armv7em.Lower.isa`). The
+  table is checked by `decide` and `Ctx.relSim` gives the `RelSim`. On Thumb the flags and the
+  scratch register must agree (the IT decision). The IT-skip path makes a destination agree only
+  if it agreed before; a known `itState = 0` would sharpen this.
+- `Rel/ReplaceCtxSeg.lean` (large programs): the table as a search tree of segments (`STree`),
+  each a separate constant with its rows (`ITree`, O(log n) lookup) and its own code maps. One
+  `decide` per segment (`segOk`, `codeOk`); `rowsOk_of_segsB` assembles `RowsOk` from the
+  per-segment theorems without evaluating anything over the whole program.
+  - Why: `ctxOk` over a list is O(n²) in the kernel (list search in `okPt`, array-literal
+    indexing). Measured: 256 pcs 5.6 s / 1.8 GB.
+  - Segmented, on a 32-bit toy lowering (RelTests/CtxScale, generator
+    scripts/ctx-scale/genseg.py):
+    - 1 × 1024 rows: 7.9 s, 1.8 GB;
+    - 4 × 1024: 33 s, 2.0 GB;
+    - 16 × 1024 with code agreement and `RelSim`: 186 s, 2.56 GB.
+  - Linear in time, memory bounded per module.
+  - 300k rows, run (293 × 1024 = 300,032 rows, 19 check modules of 16 segments,
+    scripts/ctx-scale/genmod.py and runmod.sh, one lean process at a time):
+    - segment definitions: 12 s / 1.16 GB per module;
+    - each check module: about 205 s / 2.27 GB, flat from the first to the last;
+    - the assembly into `RowsOk` and `RelSim`: 0.5 s / 0.57 GB;
+    - 66 min in all; standard axioms.
+  - Not yet done: sharing the lookups inside one row (a third of the time).
 
 Interim RV64 form (until RV64 has an `IsaLowering`; §11):
 - `Rel/ReplaceCtxRV64.lean`: `ctxOk` over the archived RV64 congruence (`Rel/ReplaceAgreeRV64`),
@@ -246,7 +282,37 @@ Caller-saved registers:
 - Region preconditions are not determined by the ABI: stack arguments, globals, TLS, FP mode,
   footprint and struct returns are part of `Rin`.
 
-## 6. Safety (later milestone)
+Relational call contracts (`Core/RelCall.lean`; one call model, agreed with D in coord.md 04:54):
+- `RelContract T`: a `CallContract` shape per side (`Core.CallProof`; `Holds` from the ISA's ABI
+  facts, M7), `Rin` on the entries, `Rout` on entries and exits.
+- `RelContract.Refines`: `RegionRefines` of the two callees under their delegated permissions.
+- `RelContract.seg`: inside the callers (permissions ≥ loans), every finished left run through
+  the callee is matched with `Rout`, given the left callee's totality.
+- `RelSim.ofCalls`: the one composition theorem. Every related running pair either takes its own
+  segment or is at a callee entry with a met contract (`AtCall`); then the two programs are a
+  `RelSim`.
+- The RV64 interim regions and unchanged callees (`Rel/ReplaceCtxTypedRV64`: `regionSegZ`,
+  `sameRun`) become instances once RV64 has a `CallTarget` step matching its `IsaLowering` (C).
+
+## 6. Safety
+
+Implemented (`Rel/ReplaceSafe.lean`, generic over `IsaLowering`; P1-E 1):
+- `stepU code`: the unrestricted machine (the ISA's `exec`, no permission). Final statements
+  are about it.
+- `MemSafe code P inD s0`: every instruction that completes or hands off at a state reached by
+  `stepU` is allowed (`InstrOk`).
+- `MemSafeEv`: the same on the shared events, including events before a fault;
+  `memSafe_of_ev` (through `lower_access`).
+- `FaultFree code inD s0`: every reached state in the domain has an instruction that completes
+  or hands off. An illegal access followed by a fault is excluded here.
+- `run_of_safe`, `exec_U_of_P`/`exec_P_of_U`: from a memory-safe state the two machines have
+  the same runs and totality. `totalRefine_of_safe`: `TotalRefine` of the permission-checked
+  machines plus `MemSafe` of both sides gives `TotalRefine` of the unrestricted machines.
+- `faultFree_of_exec`: a total candidate is fault free.
+- `Replaces`: the joint L3 statement (unrestricted `TotalRefine`, candidate `MemSafe` and
+  `FaultFree`).
+
+Design notes (unchanged):
 
 `MemSafe` and `FaultFree` are defined only after the correspondence with the existing
 semantics is checked:

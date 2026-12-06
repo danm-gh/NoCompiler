@@ -189,8 +189,9 @@ theorem cbz_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι :
   have hv := readTy_sound h he
   have hz := zeroW_iff (w := w) hv
   obtain ⟨htj, -⟩ := target_sound hj
-  rw [exec_cbz]
-  refine ⟨trivial, by split <;> split <;> exact h.run, ?_⟩
+  obtain ⟨hok, hbranch⟩ := Lower.checked_cbz s h.run P w nz rt off
+  rw [hbranch]
+  refine ⟨hok, by split <;> split <;> exact h.run, ?_⟩
   by_cases h0 : s.readReg w rt = 0#64
   · have hzh := hz.1 h0
     cases nz
@@ -324,14 +325,5 @@ theorem addSub32_lands {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} 
     (if subOp op then ~~~(y.setWidth 32) else y.setWidth 32) (subOp op)).1.setWidth 64).toNat
   exact lands_next hpc (addSubState32_pc _ _ _ _ _)
     (addSubState32_sound h' (ha _ h') (hb _ h') (by simp [setVal]) hw') (setVal_low ι _)
-
-theorem b_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k j : Nat}
-    (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k) {off : Word} (hj : f.target k off = some j) :
-    InstrOk P (.b off) s ∧ (exec (.b off) s).status = .Running ∧
-      Lands f E (exec (.b off) s) ι [(j, S)] := by
-  obtain ⟨htj, -⟩ := target_sound hj
-  rw [exec_b]
-  exact ⟨trivial, by simp [State.setPC, h.run], _, List.mem_singleton_self _,
-    by simp [State.setPC, hpc, htj], ι, h.setPC _, fun _ _ => rfl⟩
 
 end NoCompiler.A64

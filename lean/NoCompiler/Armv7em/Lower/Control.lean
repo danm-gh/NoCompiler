@@ -668,5 +668,31 @@ theorem multiplySub_run (prof : Profile) (rd rn rm ra : Reg4) (s : State) :
   simp [VExp.eval, BinOp.eval, evalReadReg, exec, moveResult, Instr.feature, Profile.allowsFeature,
     itIllegal, Instr.isBranch, spWriteGuard, Instr.width]
 
+/-- Recognize the unchecked body of the policy's nonbranching IT wrapper. -/
+def linearBody (width : Nat) (allowBranch : Bool) : List Op → Option (List Op)
+  | [.opaque (.itDecision branch) [none] [],
+     .guard (.not (.eq (.reg none) (.lit fault))),
+     .ite (.eq (.reg none) (.lit skip))
+       [.setPc (.bin .add .pc (.lit step)), .opaque .advanceIT [] []] body,
+     .setReg none (.lit reset)] =>
+    if (!branch || allowBranch) && fault == 2#32 && skip == 1#32 && step == BitVec.ofNat 32 width && reset == 0#32 then
+      some body else none
+  | _ => none
+
+theorem linearBody_sound {width : Nat} {allowBranch : Bool} {ops body : List Op}
+    (h : linearBody width allowBranch ops = some body) :
+    ∃ branch, ops = withIT branch width body ∧ (branch = true → allowBranch = true) := by
+  unfold linearBody at h
+  split at h
+  next branch fault skip step body' reset =>
+    split at h
+    · rename_i ok
+      simp only [Bool.and_eq_true, beq_iff_eq] at ok
+      obtain ⟨⟨⟨⟨hl, rfl⟩, rfl⟩, rfl⟩, rfl⟩ := ok
+      cases h
+      exact ⟨branch, rfl, fun hb => by simpa [hb] using hl⟩
+    · cases h
+  next => cases h
+
 end Lower
 end NoCompiler.Armv7em

@@ -224,75 +224,28 @@ theorem aligned32_noWrap {a : Addr32} {n : Nat} (hn : n = 1 ∨ n = 2 ∨ n = 4)
   apply Shared.aligned_noWrap _ hal
   rcases hn with rfl | rfl | rfl <;> decide
 
-theorem readLE_embedMem (m : Addr32 → Byte) :
-    ∀ (w : Nat) (a : Addr32), a.toNat + w ≤ 2 ^ 32 →
-      NoCompiler.readLE (embedMem m) (a.zeroExtend 64) w = Armv7em.readLE m a w
-  | 0, _, _ => rfl
-  | w + 1, a, h => by
-    have hlt : (a.zeroExtend 64).toNat < 2 ^ 32 := by
-      have := a.isLt
-      simp [BitVec.toNat_setWidth, Nat.mod_eq_of_lt (show a.toNat < 2 ^ 64 by omega)]
-      exact this
-    simp only [NoCompiler.readLE, Armv7em.readLE, embedMem, hlt, ↓reduceIte, truncate_zeroExtend_eq]
-    cases w with
-    | zero => simp [NoCompiler.readLE, Armv7em.readLE]
-    | succ w' =>
-      have h1 : a.toNat + 1 < 2 ^ 32 := by omega
-      have ha64 : a.toNat < 2 ^ 64 := Nat.lt_trans a.isLt (by decide)
-      have hadd : a.zeroExtend 64 + 1 = (a + 1).zeroExtend 64 := by
-        apply BitVec.eq_of_toNat_eq
-        simp [BitVec.toNat_add, BitVec.toNat_setWidth, Nat.mod_eq_of_lt ha64,
-          Nat.mod_eq_of_lt h1, Nat.mod_eq_of_lt (show a.toNat + 1 < 2 ^ 64 by omega)]
-      have hnext : (a + 1).toNat + (w' + 1) ≤ 2 ^ 32 := by
-        simp [BitVec.toNat_add, Nat.mod_eq_of_lt h1]; omega
-      have ih := readLE_embedMem m (w' + 1) (a + 1) hnext
-      rw [hadd, ih]
+theorem embedMem_widen (m : Addr32 → Byte) (a : Addr32) :
+    embedMem m (a.setWidth 64) = m a := by
+  have hwide : a.toNat < 2 ^ 64 := Nat.lt_trans a.isLt (by decide)
+  simp [embedMem, BitVec.toNat_setWidth, Nat.mod_eq_of_lt hwide, a.isLt]
 
-theorem writeLE_embedMem (m : Addr32 → Byte) (v : Nat) :
-    ∀ (w : Nat) (a : Addr32), a.toNat + w ≤ 2 ^ 32 →
-      embedMem (Armv7em.writeLE m a v w) = NoCompiler.writeLE (embedMem m) (a.zeroExtend 64) v w
-  | 0, _, _ => rfl
-  | w + 1, a, h => by
-    have ha64 : a.toNat < 2 ^ 64 := Nat.lt_trans a.isLt (by decide)
-    have hlt : (a.zeroExtend 64).toNat < 2 ^ 32 := by
-      simp [BitVec.toNat_setWidth, Nat.mod_eq_of_lt ha64]; exact a.isLt
-    funext x
-    cases w with
-    | zero =>
-      simp only [Armv7em.writeLE, NoCompiler.writeLE, embedMem]
-      by_cases hx : x.toNat < 2 ^ 32
-      · simp only [hx, ↓reduceIte]
-        by_cases heq : x.truncate 32 = a
-        · have hx' : x = a.zeroExtend 64 := by rw [← heq, zeroExtend_truncate_eq hx]
-          simp [heq, hx']
-        · have hx' : x ≠ a.zeroExtend 64 := by
-            intro h'; apply heq; rw [h', truncate_zeroExtend_eq]
-          simp [heq, hx']
-      · have hx' : x ≠ a.zeroExtend 64 := fun h' => hx (h' ▸ hlt)
-        simp [hx, hx']
-    | succ w' =>
-      have h1 : a.toNat + 1 < 2 ^ 32 := by omega
-      have hadd : a.zeroExtend 64 + 1 = (a + 1).zeroExtend 64 := by
-        apply BitVec.eq_of_toNat_eq
-        simp [BitVec.toNat_add, BitVec.toNat_setWidth, Nat.mod_eq_of_lt ha64,
-          Nat.mod_eq_of_lt h1, Nat.mod_eq_of_lt (show a.toNat + 1 < 2 ^ 64 by omega)]
-      have hnext : (a + 1).toNat + (w' + 1) ≤ 2 ^ 32 := by
-        simp [BitVec.toNat_add, Nat.mod_eq_of_lt h1]; omega
-      have ih := congrFun (writeLE_embedMem m (v / 256) (w' + 1) (a + 1) hnext) x
-      show embedMem (fun y => if y = a then BitVec.ofNat 8 v else Armv7em.writeLE m (a + 1) (v / 256) (w' + 1) y) x =
-        (if x = a.zeroExtend 64 then BitVec.ofNat 8 v else NoCompiler.writeLE (embedMem m) (a.zeroExtend 64 + 1) (v / 256) (w' + 1) x)
-      rw [hadd]
-      by_cases hx : x.toNat < 2 ^ 32
-      · by_cases heq : x.truncate 32 = a
-        · have hx' : x = a.zeroExtend 64 := by rw [← heq, zeroExtend_truncate_eq hx]
-          rw [hx']; simp only [embedMem, hlt, ↓reduceIte, truncate_zeroExtend_eq]
-        · have hx' : x ≠ a.zeroExtend 64 := by
-            intro h'; apply heq; rw [h', truncate_zeroExtend_eq]
-          simp only [embedMem, hx, ↓reduceIte, heq, hx'] at ih ⊢
-          exact ih
-      · have hx' : x ≠ a.zeroExtend 64 := fun h' => hx (h' ▸ hlt)
-        simp only [embedMem, hx, ↓reduceIte, hx'] at ih ⊢
-        exact ih
+theorem readLE_embedMem (m : Addr32 → Byte) (w : Nat) (a : Addr32)
+    (span : a.toNat + w ≤ 2 ^ 32) :
+    NoCompiler.readLE (embedMem m) (a.zeroExtend 64) w = Armv7em.readLE m a w :=
+  Generic.Rel.readLE_lowWidth (by decide) (embedMem_widen m) span
+
+theorem writeLE_embedMem (m : Addr32 → Byte) (v : Nat) (w : Nat) (a : Addr32)
+    (span : a.toNat + w ≤ 2 ^ 32) :
+    embedMem (Armv7em.writeLE m a v w) = NoCompiler.writeLE (embedMem m) (a.zeroExtend 64) v w := by
+  funext x
+  by_cases hx : x.toNat < 2 ^ 32
+  · have h := Generic.Rel.writeLE_lowWidth (by decide) (embedMem_widen m) span v (x.truncate 32)
+    rw [← zeroExtend_truncate_eq hx]
+    rw [embedMem_widen]
+    exact h.symm
+  · have h := Generic.Rel.writeLE_outsideWidth (by decide) (embedMem m) span v (by omega : 2 ^ 32 ≤ x.toNat)
+    rw [h]
+    simp [embedMem, hx]
 
 theorem loadVal_embedMem (m : Addr32 → Byte) (a : Addr32) (mw : MemWidth) (signed : Bool)
     (hal : aligned32 a mw.bytes) :

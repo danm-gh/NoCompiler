@@ -69,6 +69,9 @@ import NoCompiler.Rel.ReplaceZoneRV64
 import NoCompiler.Rel.ReplaceCtxTypedRV64
 import NoCompiler.Rel.ReplaceCongr
 import NoCompiler.Rel.ReplaceCtx
+import NoCompiler.Rel.ReplaceSafe
+import NoCompiler.Rel.ReplaceL3
+import NoCompiler.Rel.ReplaceCtxSeg
 import NoCompiler.Core.CallProof
 import NoCompiler.Rel.CallProof
 import NoCompiler.Rel.Compose
@@ -108,6 +111,7 @@ import NoCompiler.A64.Sound.Prog
 import NoCompiler.Core.Equiv
 import NoCompiler.Core.Refine
 import NoCompiler.Core.RelComposition
+import NoCompiler.Core.RelCall
 import NoCompiler.Rel.Gen.Sound
 import NoCompiler.A64.Rel.Main
 import NoCompiler.A64.Rel.SigPre

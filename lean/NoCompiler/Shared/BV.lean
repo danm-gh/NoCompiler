@@ -11,6 +11,13 @@ ones below, proved once for every width.
 namespace NoCompiler.Shared
 open NoCompiler.Typed
 
+/-- Truncation commutes with modular subtraction. -/
+theorem setWidth_sub {n w : Nat} (h : n ≤ w) (a b : BitVec w) :
+    (a - b).setWidth n = a.setWidth n - b.setWidth n := by
+  have eq : (a - b).setWidth n + b.setWidth n = a.setWidth n := by
+    rw [← BitVec.setWidth_add _ b h, BitVec.sub_add_cancel]
+  simpa only [BitVec.add_sub_cancel] using congrArg (· - b.setWidth n) eq
+
 /-- The word `x` is `e` modulo `2^n`. -/
 def HasIntW (n : Nat) (ι : Val) (x : BitVec n) (e : IExpr) : Prop :=
   (x.toNat : Int) % 2 ^ n = e.eval ι % 2 ^ n
@@ -102,6 +109,24 @@ theorem shl {x : BitVec n} {a : IExpr} (h : HasIntW n ι x a) (s : Nat) :
     Int.emod_emod_of_dvd _ (Int.dvd_refl _),
     Int.mul_emod, h, ← Int.mul_emod, Int.mul_comm]
   rfl
+
+theorem bitnot {n : Nat} {ι : Val} {x : BitVec n} {a : IExpr}
+    (hx : HasIntW n ι x a) : HasIntW n ι (~~~x) ((.lit (-1) : IExpr).sub a) := by
+  rw [iff_emod] at hx
+  have hu := toNat_lt x
+  have hn : (2 : Int) ^ n = ((2 ^ n : Nat) : Int) := by rw [Int.natCast_pow]; rfl
+  have hp : (0 : Int) < 2 ^ n := two_pow_pos n
+  rw [iff_emod, BitVec.toNat_not, Int.natCast_sub (by have := x.isLt; omega),
+      Int.natCast_sub (Nat.one_le_pow n 2 (by decide)), hn.symm, IExpr.eval_sub, IExpr.eval_lit]
+  have hxmod : (x.toNat : Int) % 2 ^ n = x.toNat :=
+    Int.emod_eq_of_lt (Int.natCast_nonneg _) hu
+  calc
+    _ = (2 ^ n - 1 - (x.toNat : Int)) % 2 ^ n :=
+      (Int.emod_eq_of_lt (by omega) (by omega)).symm
+    _ = (-1 - (x.toNat : Int)) % 2 ^ n := by
+      rw [show (2 : Int) ^ n - 1 - x.toNat = -1 - x.toNat + 2 ^ n by omega, Int.add_emod_right]
+    _ = _ := by
+      rw [Int.sub_emod (-1) (x.toNat : Int), Int.sub_emod (-1) (a.eval ι), hxmod, hx]
 
 theorem ofInt (k : Int) : HasIntW n ι (BitVec.ofInt n k) (.lit k) := by
   unfold HasIntW

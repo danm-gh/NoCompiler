@@ -137,7 +137,8 @@ theorem entryChecked (P : NoCompiler.Perm) (s : Arm64.State) (live : s.status = 
   have upc : (atCallee s).pc = 0x29bf80 := rfl
   have ulive : (atCallee s).status = .Running := live
   have usp : aligned (atCallee s).sp 16 := spAligned
-  simp only [Core.CallContract.check, contract, a64Target, NoCompiler.Rel.abi64Ok, NoCompiler.Rel.checkStack,
+  simp only [Core.CallContract.check, contract, a64Target, a64Abi_checkEntry_eq, NoCompiler.Rel.abi64Ok_eq,
+    NoCompiler.Rel.checkStack, Core.Abi.checkStack,
     List.all_cons, List.all_nil, u0, u1, u2, lr, upc, ulive, usp, delegated, beq_self_eq_true,
     Bool.true_or]
   decide +kernel

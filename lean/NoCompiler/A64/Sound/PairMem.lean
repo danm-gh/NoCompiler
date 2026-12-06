@@ -84,7 +84,7 @@ theorem stpm_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι 
   simp only [Option.some.injEq] at hs
   subst hs
   simp only [Bool.and_eq_true] at hc
-  obtain ⟨⟨⟨hcap, hf⟩, hok⟩, -⟩ := hc
+  obtain ⟨⟨⟨⟨hcap, hf⟩, hok⟩, -⟩, hcheck⟩ := hc
   have h0 := C.fresh h (idxVal s addr)
   have C0 := C.congr (setVal_low (S := S) ι (idxVal s addr))
   have hy : setVal ι (f.freshAt S) (idxVal s addr) (f.freshAt S) = idxVal s addr := by simp [setVal]
@@ -99,8 +99,11 @@ theorem stpm_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι 
       (pairSz w).bytes = true :=
     canWrite_of_bytes _ _ _ (fun i hi => C0.mappedW _ (hw2 i hi))
   have hsp := spOk_aligned C0.sigOk C0.caps h1 hq hbase hok
+  obtain ⟨hallow, hrun⟩ := Lower.checkStorePair_sound s h.run P hcheck hsp
+    (by cases w <;> exact hcw1) (by cases w <;> exact hcw2)
+    (by cases w <;> exact hw1) (by cases w <;> exact hw2)
+  refine ⟨hallow, hrun, ?_⟩
   rw [exec_stpm_eq hsp hcw1 hcw2]
-  refine ⟨by cases w <;> exact hP, by simp only [State.advancePC, wbState_status]; exact h.run, ?_⟩
   refine lands_next hpc (by simp only [State.advancePC]; rw [wbState_pc]; rfl) ?_
     (setVal_low (S := S) ι (idxVal s addr))
   apply Holds.advancePC
@@ -169,7 +172,7 @@ theorem ldpm_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι 
   · cases hs
   rename_i hc
   simp only [Bool.and_eq_true] at hc
-  obtain ⟨⟨⟨hcap, hok⟩, -⟩, -⟩ := hc
+  obtain ⟨⟨⟨⟨hcap, hok⟩, -⟩, -⟩, hcheck⟩ := hc
   have h0 := C.fresh h (idxVal s addr)
   have C0 := C.congr (setVal_low (S := S) ι (idxVal s addr))
   have hy : setVal ι (f.freshAt S) (idxVal s addr) (f.freshAt S) = idxVal s addr := by simp [setVal]
@@ -184,9 +187,11 @@ theorem ldpm_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι 
       (pairSz w).bytes = true :=
     canRead_of_bytes _ _ _ (fun i hi => C0.mapped _ (hr2' i hi))
   have hsp := spOk_aligned C0.sigOk C0.caps h1 hq hbase hok
+  obtain ⟨hallow, hrun⟩ := Lower.checkLoadPair_sound s h.run P hcheck hsp
+    (by cases w <;> exact hcr1) (by cases w <;> exact hcr2)
+    (by cases w <;> exact hr1') (by cases w <;> exact hr2')
+  refine ⟨hallow, hrun, ?_⟩
   rw [exec_ldpm_eq hsp hcr1 hcr2]
-  refine ⟨by cases w <;> exact hP,
-    by simp only [State.advancePC, writeReg64_status, wbState_status]; exact h.run, ?_⟩
   cases hS2 : writeBelow (Fn.wbTy (S.addFacts ds) base wb) rt1 (f.freshAt (S.addFacts ds))
     (2 ^ (8 * pairBytes w)) <;> simp only [hS2, Option.bind_none, Option.bind_some] at hs
   · cases hs
