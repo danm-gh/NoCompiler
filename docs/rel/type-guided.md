@@ -421,7 +421,38 @@ No. From `pair-dot-scalar.s` and `integrate-pair-dot.py` (A's person recheck dir
 
 It is an acceptance test after 8.2–8.4, not a separate rule.
 
-### 8.7 Order
+### 8.7 Two inference implementations (Rust and Lean)
+
+Decision (user, 2026-12-06): both stay, selected with `--infer rust|lean` as for the typed
+checker. Every extension in §8 goes into both. One may land first; the other is then recorded as
+a remaining task in coord.md. The checker (`decArithWith`, the extended query, the case split)
+is shared: whichever inference proposes the certificate, the same Lean check decides it.
+
+| ISA | Rust inference | Lean inference | Remaining |
+|---|---|---|---|
+| RV64 | `infer.rs` (loop heads, samples, affine solve, alignments) | `Rel/Infer.lean` (`infer`, `withTable`) | Lean side: match the Rust proposer's features (typed cut facts are on the Rust side only: `inferT` exists for A64, not for RV64 Lean) |
+| AArch64 | `a64_infer.rs` | `A64/Rel/Infer.lean`, `InferTyped.lean` | — |
+| Thumb (Armv7-M) | none (`nocompiler-rel prove` has no Thumb route) | none (Lean `check`/`checkU` only) | both: a proposer for loop cuts and the `prove` route |
+
+Status of the §8 items:
+
+| Item | Rust | Lean |
+|---|---|---|
+| acyclic backward branch is not a loop | RV64 `infer.rs`, A64 `a64_infer.rs` | RV64 `Rel/Infer.lean`, A64 `A64/Rel/Infer.lean` |
+| 8.5 extended query, shift split | shared checker; the certificate tables built by `proveRef` (Lean); the Rust `tab_k` template uses `refCheck` | shared |
+| 8.2 ratios from samples, exit alignment | to do | to do |
+| 8.3 phase cuts, range memory relations | to do | to do |
+| 8.4 degree-2 candidates (`invOf`), distributing `norm` (shared) | to do | to do |
+
+**Parity test.** As with the typed checker's corpus, there should be a test that runs both
+inferences on the same pairs. It compares the outcome (proved / rejected, and the check's
+verdict on each certificate), not the certificate text, because the proposers may pick
+different cuts. It also records where the certificates differ: cut points, ratios, invariants.
+Pairs: the RV64 and A64 rows of `subset-small.txt` and the F3 loop pairs (`c1-loops-*`). The
+place is `crates/nocompiler-rel/tests/`, next to `relcert.sh`. A mismatch in outcome is a
+failure, and a difference in certificates is reported.
+
+### 8.8 Order
 
 1. 8.5: the kernel route for non-linear arithmetic (built; requant acceptance pending).
 2. 8.2 (ratios from samples, exit alignment). ConvPerChannel needs more than 2:1 (8.6).

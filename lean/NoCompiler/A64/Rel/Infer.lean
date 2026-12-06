@@ -25,13 +25,32 @@ def target (c : Code) (pc : Word) : Option Word :=
     some (pc + off)
   | _ => none
 
+/-- `dst` is reachable from `src` in `D` by fall-through and branch edges (an acyclic backward
+    branch closes no loop; a `ret` or indirect branch is taken to fall through, which can only
+    keep more candidates). -/
+def reachesIn (c : Code) (D : Dom) (src dst : Word) : Bool :=
+  let succs := fun (pc : Word) =>
+    (match instrAt c pc with
+     | some (.b _) => []
+     | _ => [pc + 4]) ++ (target c pc).toList
+  let rec go : Nat → List Word → List Word → Bool
+    | 0, _, _ => false
+    | _ + 1, [], _ => false
+    | n + 1, p :: todo, seen =>
+      if p == dst then true
+      else if !D.mem p || seen.contains p then go n todo seen
+      else go n (succs p ++ todo) (p :: seen)
+  go (4 * (domPcs D).length + 4) [src] []
+
+/-- Each loop (by back edge): the head, then the block leaders up to its last back edge. A
+    backward branch counts only if its target reaches it (otherwise it closes no loop). -/
 def loopCands (c : Code) (D : Dom) : List (List Word) :=
   let pcs := domPcs D
   let leaders := (pcs.flatMap fun pc => match target c pc with
     | some t => [t, pc + 4]
     | none => []).eraseDups
   let backs := pcs.filterMap fun pc => match target c pc with
-    | some t => if t.toNat ≤ pc.toNat ∧ D.mem t then some (t, pc) else none
+    | some t => if t.toNat ≤ pc.toNat ∧ D.mem t ∧ reachesIn c D t pc then some (t, pc) else none
     | none => none
   let heads := (backs.map (·.1)).eraseDups.toArray.qsort (fun a b => a.toNat < b.toNat) |>.toList
   heads.map fun h =>
