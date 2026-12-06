@@ -610,13 +610,14 @@ fn kernel_axioms(axs: Option<&Vec<String>>) -> bool {
 /// A user-supplied certificate module may not change how the checking file elaborates (no
 /// syntax, macro, elaborator, instance, alias or initializer: `nocompiler_typed::audit`).
 fn lint_certificate(module: &str, trusted: &[&str]) -> Result<(), String> {
-    let spec = nocompiler_typed::audit::AuditSpec {
+    let spec = nocompiler_proof::audit::AuditSpec {
         imports: vec![module.to_owned()],
         trusted: trusted.iter().map(|m| (*m).to_owned()).collect(),
         untrusted: vec![module.to_owned()],
         theorem: None,
+        expected: None,
     };
-    nocompiler_typed::audit::run_audit(
+    nocompiler_proof::audit::run_audit(
         &prove::lean_dir(),
         &spec,
         nocompiler_typed::prove::AxiomPolicy::Kernel,

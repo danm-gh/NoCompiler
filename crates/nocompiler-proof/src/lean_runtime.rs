@@ -75,16 +75,30 @@ pub enum Mode {
 }
 
 pub fn run(dir: &Path, file: &Path, mode: Mode, limits: Limits<'_>) -> Run {
-    run_with_tools(
+    run_with(dir, file, mode, limits, &Extra::default())
+}
+
+/// More for one job: Lean arguments after the file (`-o OUT.olean`, `--root=DIR`) and a
+/// directory searched for imports after the project's (`LEAN_PATH`, which `lake env` appends).
+#[derive(Clone, Debug, Default)]
+pub struct Extra {
+    pub lean_args: Vec<OsString>,
+    pub lean_path: Option<std::path::PathBuf>,
+}
+
+pub fn run_with(dir: &Path, file: &Path, mode: Mode, limits: Limits<'_>, extra: &Extra) -> Run {
+    run_with_tools_extra(
         dir,
         file,
         mode,
         limits,
         "lake".as_ref(),
         "systemd-run".as_ref(),
+        extra,
     )
 }
 
+#[cfg(test)]
 fn run_with_tools(
     dir: &Path,
     file: &Path,
@@ -92,6 +106,18 @@ fn run_with_tools(
     limits: Limits<'_>,
     lake: &OsStr,
     systemd: &OsStr,
+) -> Run {
+    run_with_tools_extra(dir, file, mode, limits, lake, systemd, &Extra::default())
+}
+
+fn run_with_tools_extra(
+    dir: &Path,
+    file: &Path,
+    mode: Mode,
+    limits: Limits<'_>,
+    lake: &OsStr,
+    systemd: &OsStr,
+    extra: &Extra,
 ) -> Run {
     let started = Instant::now();
     // The caller can supply a relative filename, but Lake runs in the project directory.
@@ -103,6 +129,17 @@ fn run_with_tools(
         std::env::var_os("LEAN_NUM_THREADS").as_deref(),
         limits.memory.is_some(),
     );
+    // `extra.lean_path` before any LEAN_PATH of the caller (`lake env` appends it to the project's).
+    let lean_path = || -> Option<OsString> {
+        let dir = extra.lean_path.as_ref()?;
+        let mut paths = vec![dir.clone()];
+        paths.extend(
+            std::env::var_os("LEAN_PATH")
+                .iter()
+                .flat_map(std::env::split_paths),
+        );
+        std::env::join_paths(paths).ok()
+    };
     let invoke = |scope: Option<&str>, lean_memory: Option<u64>, timeout| {
         let mut args = Vec::<OsString>::new();
         if limits.peak_memory && cfg!(target_os = "linux") && Path::new("/usr/bin/time").is_file() {
@@ -121,6 +158,7 @@ fn run_with_tools(
         if let Some(n) = threads {
             lean_args.push(format!("-j{n}").into());
         }
+        lean_args.extend(extra.lean_args.iter().cloned());
         if !lean_args.is_empty() && matches!(mode, Mode::Build) {
             args.push("--".into());
         }
@@ -145,11 +183,20 @@ fn run_with_tools(
                 env.push(path);
                 cmd.arg(env);
             }
+            if let Some(p) = lean_path() {
+                let mut env = OsString::from("--setenv=LEAN_PATH=");
+                env.push(&p);
+                cmd.arg(env);
+                cmd.env("LEAN_PATH", p);
+            }
             cmd.arg("--").args(args);
             execute(cmd, dir, started, timeout, Some(scope))
         } else {
             let mut cmd = Command::new(&args[0]);
             cmd.args(&args[1..]);
+            if let Some(p) = lean_path() {
+                cmd.env("LEAN_PATH", p);
+            }
             execute(cmd, dir, started, timeout, None)
         }
     };

@@ -191,15 +191,16 @@ impl ProofBuild<'_> {
         }
         eprintln!("{}: built {target}", self.tag);
         report["built"] = serde_json::json!(true);
-        let spec = nocompiler_typed::audit::AuditSpec {
+        let spec = nocompiler_proof::audit::AuditSpec {
             imports: std::iter::once(target.clone())
                 .chain(self.untrusted.iter().cloned())
                 .collect(),
             trusted: self.trusted.clone(),
             untrusted: self.untrusted.clone(),
             theorem: Some((self.theorem.clone(), target.clone())),
+            expected: None,
         };
-        let audit = nocompiler_typed::audit::run_audit(
+        let audit = nocompiler_proof::audit::run_audit(
             self.lean_dir,
             &spec,
             nocompiler_typed::prove::AxiomPolicy::Kernel,

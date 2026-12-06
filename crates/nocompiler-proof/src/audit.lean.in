@@ -11,6 +11,8 @@ It reports, as one `NOCOMPILER_AUDIT` JSON line:
 - `theorem`: whether the expected theorem exists, is a theorem, and lives in the expected module;
 - `axioms`: its transitive axioms (`collectAxioms` walking every body: the import's precomputed
   axiom tables are not loaded);
+- `statement_matches`: with an expected statement constant, whether the theorem's type is
+  kernel-definitionally equal to it;
 - `statement_deps`: constants of untrusted modules its statement depends on (through definitions
   of modules that are neither trusted nor untrusted, i.e. generated ones);
 - `violations`: elaboration-changing declarations (parser/macro/elaborator/instance/alias/
@@ -28,6 +30,8 @@ def untrustedRoots : Array Name := #[@UNTRUSTED@]
 def targetModule : Option Name := @MODULE@
 def theoremName : Option Name := @THEOREM@
 def imports : Array Name := #[@IMPORTS@]
+/-- The generated statement the theorem must state (kernel-definitionally), if any. -/
+def expectedConst : Option Name := @EXPECTED@
 
 def trustedPrefixes : List Name := [`Init, `Std, `Lean, `Lake, `NoCompiler]
 
@@ -124,6 +128,10 @@ run_cmd do
          ("expected_module", toJson (targetModule.map toString)),
          ("axioms", toJson (axioms.map toString)),
          ("statement_deps", toJson (bad.map toString))]
+      if let some e := expectedConst then
+        let ok := (env.find? e).isSome &&
+          Lean.Kernel.isDefEqGuarded env {} v.type (.const e [])
+        fields := fields ++ [("expected", str e), ("statement_matches", toJson ok)]
     | some _ =>
       fields := fields ++ [("theorem", str thm), ("found", toJson true), ("is_theorem", toJson false)]
     | none =>

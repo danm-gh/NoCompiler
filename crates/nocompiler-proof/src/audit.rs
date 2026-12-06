@@ -33,6 +33,9 @@ pub struct AuditSpec {
     pub untrusted: Vec<String>,
     /// The expected theorem (fully qualified) and its module; `None` lints only.
     pub theorem: Option<(String, String)>,
+    /// A generated constant (`def expected : Prop := …`, in a trusted module) whose value the
+    /// theorem must state, up to kernel definitional equality.
+    pub expected: Option<String>,
 }
 
 /// The parsed audit report.
@@ -47,6 +50,8 @@ pub struct AuditReport {
     pub statement_deps: Vec<String>,
     pub untrusted_modules: Vec<String>,
     pub violations: Vec<String>,
+    /// With [`AuditSpec::expected`]: the theorem states it.
+    pub statement_matches: Option<bool>,
 }
 
 fn ident(name: &str) -> Result<String, String> {
@@ -100,6 +105,13 @@ pub fn audit_source(spec: &AuditSpec) -> Result<String, String> {
         ("MODULE", module),
         ("THEOREM", theorem),
         ("IMPORTS", names(&spec.imports)?),
+        (
+            "EXPECTED",
+            match &spec.expected {
+                Some(e) => format!("some {}", ident(e)?),
+                None => "none".into(),
+            },
+        ),
     ];
     let mut out = include_str!("audit.lean.in").to_owned();
     for (k, v) in vars {
@@ -137,6 +149,7 @@ pub fn parse_audit(stdout: &str) -> Option<AuditReport> {
         axioms: strs("axioms"),
         statement_deps: strs("statement_deps").unwrap_or_default(),
         untrusted_modules: strs("untrusted_modules")?,
+        statement_matches: v.get("statement_matches").and_then(Value::as_bool),
         violations: v
             .get("violations")?
             .as_array()?
@@ -178,6 +191,11 @@ impl AuditReport {
                 self.module
             ));
         }
+        if let Some(e) = &spec.expected
+            && self.statement_matches != Some(true)
+        {
+            return Err(format!("{thm} does not state the expected statement {e}"));
+        }
         if !self.statement_deps.is_empty() {
             return Err(format!(
                 "the statement of {thm} depends on untrusted declarations: {}",
@@ -206,6 +224,16 @@ pub struct Audit {
 
 /// Run the audit in `lean_dir` (built modules; `lake env lean`).
 pub fn run_audit(lean_dir: &Path, spec: &AuditSpec, policy: AxiomPolicy<'_>) -> Audit {
+    run_audit_with(lean_dir, spec, policy, None)
+}
+
+/// [`run_audit`], with `lean_path` searched for modules too (oleans built outside the project).
+pub fn run_audit_with(
+    lean_dir: &Path,
+    spec: &AuditSpec,
+    policy: AxiomPolicy<'_>,
+    lean_path: Option<&Path>,
+) -> Audit {
     let fail = |e: String| Audit {
         report: None,
         verdict: Err(e),
@@ -222,7 +250,7 @@ pub fn run_audit(lean_dir: &Path, spec: &AuditSpec, policy: AxiomPolicy<'_>) -> 
     if let Err(e) = std::fs::write(&file, source) {
         return fail(format!("{}: {e}", file.display()));
     }
-    let run = lean_runtime::run(
+    let run = lean_runtime::run_with(
         lean_dir,
         &file,
         Mode::Env,
@@ -230,6 +258,10 @@ pub fn run_audit(lean_dir: &Path, spec: &AuditSpec, policy: AxiomPolicy<'_>) -> 
             wall_secs: Some(3600),
             memory: Some("8G"),
             ..Limits::default()
+        },
+        &lean_runtime::Extra {
+            lean_args: vec![],
+            lean_path: lean_path.map(Path::to_path_buf),
         },
     );
     if !run.success() {
@@ -257,6 +289,7 @@ mod tests {
             trusted: vec!["NoCompiler.Rel.ReplaceMixedMiss".into()],
             untrusted: vec!["Hand.Proof".into()],
             theorem: Some(("L4Gen.X.Main.l4_contracts".into(), "L4Gen.X.Main".into())),
+            expected: None,
         }
     }
 
