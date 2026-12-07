@@ -175,8 +175,30 @@ expect 2 "$nc" compile --manifest-path "$root/examples/rust-typed/fixtures/word_
 err_has 'needs --bin'
 expect 2 "$nc" compile "$tmp/src/t.c" --function f --profile dev
 err_has '--profile applies to Cargo input only'
-expect 2 "$nc" compile "$tmp/src/t.c" --function f --target aarch64
+expect 2 "$nc" compile "$tmp/src/t.c" --function f --target x86_64
 expect 0 "$nc" compile "$tmp/src/t.c" --function last --target riscv64 -o "$tmp/target-rv"
+
+echo "== AArch64: C checked + rejected + C++ + --prove"
+out=$tmp/a64-c
+expect 1 "$nc" compile --target aarch64 "$tmp/src/t.c" --function last --function too_small --function nosuch -o "$out"
+has '^last: checked \([0-9]+ queries'
+has "^too_small: REJECTED $out/runs/run-[^/]+/annotated.s:[0-9]+: \[mem-bounds\]"
+has '^nosuch: not checked \[unsupported\]'
+jq -e '.target == "aarch64-unknown-none-elf" and .frontend == "clang" and
+    .functions.last.status == "checked" and
+    .functions.too_small.status == "rejected" and .functions.too_small.error.rule == "mem-bounds" and
+    .functions.nosuch.status == "unsupported"' "$out/current/report.json"
+expect 0 "$nc" compile --target aarch64 "$tmp/src/t.c" --function last -o "$tmp/a64-last"
+expect 0 "$nc" safe check --target aarch64 "$tmp/a64-last/current/annotated.s" --image "$tmp/a64-last/current/linked.elf"
+has '^last: checked'
+out=$tmp/a64-cpp
+expect 0 "$nc" compile --target aarch64 "$tmp/src/t.cpp" --function head --function _Z5twicem -o "$out"
+has '^head: checked' && has '^_Z5twicem: checked'
+out=$tmp/a64-prove
+expect 0 "$nc" compile --target aarch64 "$tmp/src/t.c" --function last -o "$out" --prove
+has '^last: checked' && has '^prove: '
+test -s "$out/current/Proof.lean" && test -s "$out/current/Proof.lean.certs.lean"
+jq -e '.kernel_proof_requested == true and .functions.last.status == "proved"' "$out/current/report.json"
 expect 3 "$nc" compile "$tmp/src/missing.c" --function f -o "$tmp/missing"
 err_has 'no such file'
 expect 3 "$nc" compile "$tmp/src/broken.c" --function broken -o "$tmp/broken"

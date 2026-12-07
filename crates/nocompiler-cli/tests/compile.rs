@@ -32,9 +32,9 @@ fn compile_exit_codes_for_usage_and_input_errors() {
             "both",
         ),
         (
-            &["compile", "a.c", "--function", "f", "--target", "aarch64"][..],
+            &["compile", "a.c", "--function", "f", "--target", "x86_64"][..],
             2,
-            "aarch64",
+            "x86_64",
         ),
         (&["compile", "a.c"][..], 2, "--function"),
         (
