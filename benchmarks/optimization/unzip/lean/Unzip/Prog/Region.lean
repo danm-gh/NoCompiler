@@ -161,9 +161,9 @@ theorem kvIn_of {q : Word} (h : T.row q = some 1536) : C.kvIn q = [] := by
 theorem kv_nil (q : Word) : C.kv q = [] := rfl
 
 /-- A related pair at a point whose row is `x9x10`. -/
-theorem rel_of {l0 l r : Arm64.State} (g : Reached l0 l) (hr : T.row l.pc = some 1536)
+theorem rel_of {G : Arm64.State → Prop} {l r : Arm64.State} (g : G l) (hr : T.row l.pc = some 1536)
     (hp : Ctx.okPt C l.pc = true) (ag : MAgree (dec x9x10).1 allF Zc (view l) (view r)) :
-    Rel l0 l r := by
+    Rel G l r := by
   refine ⟨g, ?_, ?_⟩
   · change MAgree (C.agr l.pc).1 (C.agr l.pc).2 Zc (view l) (view r)
     rw [agr_1536 hr, decF]; exact ag
@@ -172,13 +172,13 @@ theorem rel_of {l0 l r : Arm64.State} (g : Reached l0 l) (hr : T.row l.pc = some
     · intro rv hrv; change rv ∈ C.kv l.pc at hrv; rw [kv_nil] at hrv; cases hrv
     · intro rv hrv; change rv ∈ C.kvIn l.pc at hrv; rw [kvIn_of hr] at hrv; cases hrv
 
-theorem agree_atM {l0 l r : Arm64.State} {m : Nat} (inv : Rel l0 l r) (h : C.agr l.pc = dec m)
+theorem agree_atM {G : Arm64.State → Prop} {l r : Arm64.State} {m : Nat} (inv : Rel G l r) (h : C.agr l.pc = dec m)
     (hm : m.testBit 31 = false) : MAgree (dec m).1 allF Zc (view l) (view r) := by
   have ag := inv.2.1
   change MAgree (C.agr l.pc).1 (C.agr l.pc).2 Zc (view l) (view r) at ag
   rwa [h, decF' hm] at ag
 
-theorem agree_at {l0 l r : Arm64.State} (inv : Rel l0 l r) (h : C.agr l.pc = dec x9x10) :
+theorem agree_at {G : Arm64.State → Prop} {l r : Arm64.State} (inv : Rel G l r) (h : C.agr l.pc = dec x9x10) :
     MAgree (dec x9x10).1 allF Zc (view l) (view r) :=
   agree_atM inv h rfl
 
@@ -210,7 +210,7 @@ theorem text_of_dom {n : Nat} (hn : n ≤ 0x200) {p : Word} (h : Dom.mem [(0x21c
 
 /-! ## crc32's loop (entry 0x21cb30): the M1 proof with the zone -/
 
-theorem regionLoop (l0 : Arm64.State) (h : Hyps l0) : RegionOk l0 0x21cb30#64 := by
+theorem regionLoop (G : Arm64.State → Prop) (hc : Closed G) (h : Hyps G) : RegionOk G 0x21cb30#64 := by
   intro l r inv hpc hin
   have ag := agree_at inv (by rw [hpc]; exact agr_x9x10 row_cb30)
   have g := inv.1
@@ -233,7 +233,7 @@ theorem regionLoop (l0 : Arm64.State) (h : Hyps l0) : RegionOk l0 0x21cb30#64 :=
       (run_of (fun _ hs => codeL_at hs) runL)
     refine ⟨r', run_to (fun _ hs => codeR_at hs) runR, ?_⟩
     obtain ⟨ha, hp⟩ := rows_ret _ ex.2.2.2.2.2.2.2.2.2
-    exact rel_of (g.run runL) ha hp (agree_of_exit ex)
+    exact rel_of (hc.run g runL) ha hp (agree_of_exit ex)
 
 /-! ## One context step at a known instruction -/
 
@@ -311,7 +311,7 @@ theorem reg_eq {V : Slot → Bool} {F : FlagBit → Bool} {Z : Word → Prop} {l
     rg l j = rg r j := by
   simpa [view, Arm64.RegFile.read, rg] using ag.reg (.gpr j) h
 
-theorem regionEntry (l0 : Arm64.State) (h : Hyps l0) : RegionOk l0 0x21cb0c#64 := by
+theorem regionEntry (G : Arm64.State → Prop) (hc : Closed G) (h : Hyps G) : RegionOk G 0x21cb0c#64 := by
   intro l r inv hpc hin
   have ag := agree_at inv (by rw [hpc]; exact agr_x9x10 row_cb0c)
   have g := inv.1
@@ -409,7 +409,7 @@ theorem regionEntry (l0 : Arm64.State) (h : Hyps l0) : RegionOk l0 0x21cb0c#64 :
       · exact n3 e
       · exact n4 e
     · have hr := rows_ret _ hret
-      refine rel_of (((g.step st1).step st2).step st3) (by rw [hp3]; exact hr.1)
+      refine rel_of (hc _ _ (hc _ _ (hc _ _ g st1) st2) st3) (by rw [hp3]; exact hr.1)
         (by rw [hp3]; exact hr.2) ?_
       rw [← h30]
       exact agree_setPC (agree_setR ag 0#5 0#64) _
@@ -433,7 +433,7 @@ theorem regionEntry (l0 : Arm64.State) (h : Hyps l0) : RegionOk l0 0x21cb0c#64 :
       refine .step ⟨.inl hpcr, hsr⟩ t1 ?_
       refine .done ?_
       rintro ⟨hu, -⟩; rw [q1] at hu; rcases hu with e | e | e <;> simp at e
-    · exact rel_of (g.step st1) (by rw [hp1]; exact row_cb10.1) (by rw [hp1]; exact row_cb10.2)
+    · exact rel_of (hc _ _ g st1) (by rw [hp1]; exact row_cb10.1) (by rw [hp1]; exact row_cb10.2)
         (agree_adv ag)
 
 /-! ## The bitfield moves whose destination may differ -/
@@ -479,7 +479,7 @@ theorem pc_bf (w : Arm64.Width) (op : Arm64.BitfieldOp) (rd rn : Arm64.Reg) (imm
   simp only [Arm64.execBitfield, Arm64.State.advancePC]
   cases rd <;> simp [Arm64.State.writeReg, Arm64.State.writeReg64] <;> split <;> rfl
 
-theorem regionBf (l0 : Arm64.State) {e : Word} (he : bfOk e = true) : RegionOk l0 e := by
+theorem regionBf (G : Arm64.State → Prop) (hc : Closed G) {e : Word} (he : bfOk e = true) : RegionOk G e := by
   obtain ⟨w, op, rd, rn, immr, imms, cL, cR, hop, hrn, hrow, h31, ht, hV, hp, hk⟩ := bfOk_spec he
   intro l r inv hpc hin
   have ag := agree_atM inv (by rw [hpc]; exact agr_none hrow) h31
@@ -532,7 +532,7 @@ theorem regionBf (l0 : Arm64.State) {e : Word} (he : bfOk e = true) : RegionOk l
     · cases hx
   refine ⟨_, .step ⟨hpcr, hsr⟩ (step_mk (by rw [hpcr]; exact cR) hsr rfl hst) (.done ?_), ?_⟩
   · rintro ⟨hu, -⟩; rw [hr1] at hu; exact ne4 hu
-  refine ⟨g.step st, ?_, ?_⟩
+  refine ⟨hc _ _ g st, ?_, ?_⟩
   · change MAgree (C.agr (A64.exec _ l).pc).1 (C.agr (A64.exec _ l).pc).2 Zc _ _
     rw [hl1]
     exact ⟨ag'.reg, fun f _ => ag'.flag f rfl, ag'.mem, ag'.pc, ag'.aux⟩
@@ -546,13 +546,13 @@ theorem regionBf (l0 : Arm64.State) {e : Word} (he : bfOk e = true) : RegionOk l
       rw [hl1] at hrv; unfold kvInF at hrv; rw [if_neg hk] at hrv; cases hrv
 
 /-- **Every region entry of the table is proved.** -/
-theorem regions (l0 : Arm64.State) (h : Hyps l0) (e : Word) (he : C.entry e = true) :
-    RegionOk l0 e := by
+theorem regions (G : Arm64.State → Prop) (hc : Closed G) (h : Hyps G) (e : Word)
+    (he : C.entry e = true) : RegionOk G e := by
   change (e == 0x21cb0c#64 || e == 0x21cb30#64 || bfEntries.contains e) = true at he
   simp only [Bool.or_eq_true, beq_iff_eq, List.contains_iff_mem] at he
   rcases he with (rfl | rfl) | hm
-  · exact regionEntry l0 h
-  · exact regionLoop l0 h
-  · exact regionBf l0 (List.all_eq_true.mp bfOk_all e hm)
+  · exact regionEntry G hc h
+  · exact regionLoop G hc h
+  · exact regionBf G hc (List.all_eq_true.mp bfOk_all e hm)
 
 end NoCompiler.Unzip.Prog

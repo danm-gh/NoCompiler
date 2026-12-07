@@ -225,7 +225,10 @@ for f in fnSet:
         retT[f] |= {s + 4 for s in blrSites}
 tailBr = {}   # br xN after an epilogue: tail call of an address-taken function
 for a, (op, args) in ins.items():
-    if op == "br" and DOM_LO <= a < TEXT_HI and ins.get(a - 4, ("", ""))[0] != "add":
+    prev = ins.get(a - 4, ("", ""))
+    # a switch computes its target (`add xN, …; br xN`); anything else is a tail call
+    if op == "br" and DOM_LO <= a < TEXT_HI and not (
+            prev[0] == "add" and operands(prev[1])[:1] == operands(args)[:1]):
         tailBr[a] = fstart[fnOf[a]]
 changed = True
 while changed:
@@ -296,8 +299,8 @@ def static_succ(p):
         return [tgt(args)]
     if op.startswith("b.") or op in ("cbz", "cbnz", "tbz", "tbnz"):
         return [p + 4, tgt(args)]
-    if op == "bl":
-        return [tgt(args)]
+    if op == "bl":   # into libc (the PLT): x9/x10 may still differ where it returns
+        return [tgt(args)] if inDom(tgt(args)) else [p + 4]
     if op in ("ret", "br", "blr"):
         return None
     return [p + 4]
@@ -306,7 +309,17 @@ def static_succ(p):
 # ---------------------------------------------------------------- pending (may-differ) fixpoint
 returnSites = sorted(callersOf[CRC])
 pend = defaultdict(int)          # pc -> bitmask (bit r: gpr r may differ; bit 31: flags)
-work = [(s, (1 << 9) | (1 << 10)) for s in returnSites] + [(0x21CB10, (1 << 9) | (1 << 10))]
+# Where the environment (libc, ld.so, the kernel) may enter .text: every return site of a call
+# (libc returns there, directly or through a tail call), and the functions libc calls. x9/x10 may
+# differ there (H-libc keeps the two processes equal but x9, x10 and crc32's bytes).
+pltTail = {fstart[fnOf[a]] for a, (op, args) in ins.items()
+           if op == "b" and inDom(a) and not (TEXT_LO <= tgt(args) < TEXT_HI)}
+reentry = sorted({a + 4 for a, (op, args) in ins.items()
+                  if op == "bl" and inDom(a) and not (TEXT_LO <= tgt(args) < TEXT_HI)}
+                 | {q for f in pltTail for q in retT[f] if inDom(q)}
+                 | set(libcCalled))
+X = (1 << 9) | (1 << 10)
+work = [(s, X) for s in returnSites] + [(0x21CB10, X)] + [(q, X) for q in reentry]
 problems = list(problems0)
 while work:
     p, d = work.pop()
@@ -365,6 +378,9 @@ print(f"covered {len(covered)}  pending pcs {sum(1 for p in pend if p in covered
       f"  jt rows {len(jt)}  exits {len(exits)}  blr targets {len(blrTargets)}"
       f"  libc-called {sorted(hex(x) for x in libcCalled)}", file=sys.stderr)
 print(f"problems {problems[:10]}  other-tainted {[hex(p) for p in bad[:10]]}", file=sys.stderr)
+if "DBG" in __import__("os").environ:
+    for q in sorted(pend):
+        if 0x2321d0 <= q < 0x232310: print(hex(q), bin(pend[q]), file=sys.stderr)
 if problems or bad:
     sys.exit(1)
 
@@ -432,6 +448,8 @@ open(f"{OUT}/Table.lean", "w").write(
     + f"def jtTree : JTree := {jtree(jtItems)}\n\n"
     + "def exits : List Word := [%s]\n\n" % ", ".join("0x%x#64" % p for p in sorted(exits))
     + "def returnSites : List Word := [%s]\n\n" % ", ".join("0x%x#64" % p for p in returnSites)
+    + "/-- Where the environment may enter `.text` (H-reenter): call return sites, libc's callbacks. -/\n"
+    + "def reentry : List Word := [%s]\n\n" % ", ".join("0x%x#64" % p for p in reentry)
     + "def bfEntries : List Word := [%s]\n\n" % ", ".join("0x%x#64" % p for p in bfEntries)
     + "/-- What may differ at each bitfield entry (the default row there). -/\n"
     + "def bfMask : List (Word × Nat) := [%s]\n\n" % ", ".join("(0x%x#64, %d)" % (p, pend[p]) for p in bfEntries)

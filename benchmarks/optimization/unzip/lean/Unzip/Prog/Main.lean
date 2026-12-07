@@ -56,14 +56,14 @@ theorem agr_out {q : Word} (h : inText q = false) : C.agr q = dec x9x10 := by
 /-- **The two programs simulate each other** (`Core.RelSim`), under the obligations on the
     original (`Hyps`): shared rows step by step (the kernel-checked table), crc32 and the
     bitfield moves by their region proofs. -/
-theorem prog_relSim (l0 : Arm64.State) (h : Hyps l0) :
-    RelSim SW SWR inL inR (Rel l0) (Rel l0) :=
+theorem prog_relSim (G : Arm64.State → Prop) (hc : Closed G) (h : Hyps G) :
+    RelSim SW SWR inL inR (Rel G) (Rel G) :=
   Ctx.relSim C rowsOk regs_complete
     (fun l i ops g c hi hl => by
       cases hb : hasLoad ops
       · exact missesRd_noLoad _ hb Zc
       · exact h.miss l i ops g c hi hl hb)
-    (fun _ _ g _ hs => g.step hs)
+    (fun _ _ g _ hs => hc _ _ g hs)
     (fun l l' g c hr hs => by
       have hx := h.exit l l' g c hr hs
       refine ⟨hx, hx, ?_, ?_⟩
@@ -76,18 +76,18 @@ theorem prog_relSim (l0 : Arm64.State) (h : Hyps l0) :
         rw [agr_out hx] at hf
         exact hf)
     (fun l l' g c hj hs => h.cfi l l' g c hj hs)
-    (fun l r inv _ hent hin => regions l0 h _ hent l r inv rfl hin)
+    (fun l r inv _ hent hin => regions G hc h _ hent l r inv rfl hin)
     (by intro x vs f a; cases x <;> first | exact Nat.zero_le _ | exact Nat.le_refl _)
 
 /-- The patched program is deterministic. -/
 theorem detR : Det SWR inR := fun _ _ _ _ ha hb => Ctx.step_det ha hb
 
-theorem row_main : Ctx.okPt C 0x21b404#64 = true ∧ T.row 0x21b404#64 = some 0 := by
+theorem row_main : Ctx.okPt C 0x21b404#64 = true ∧ T.row 0x21b404#64 = some 1536 := by
   decide +kernel
 
 /-- The start: `main` entered (from libc) in both processes, the same state but crc32's bytes. -/
 theorem rel_start {l0 : Arm64.State} {m : Arm64.Memory} (hpc : l0.pc = 0x21b404#64)
-    (hm : MemZ Zc l0.mem m) : Rel l0 l0 { l0 with mem := m } := by
+    (hm : MemZ Zc l0.mem m) : Rel (Reached l0) l0 { l0 with mem := m } := by
   refine ⟨.start, ?_, ?_⟩
   · change MAgree (C.agr l0.pc).1 (C.agr l0.pc).2 Zc (view l0) (view { l0 with mem := m })
     refine ⟨fun _ _ => rfl, fun _ _ => rfl, fun a ha => (hm.bytes a ha).symm, rfl, ?_⟩
@@ -108,16 +108,16 @@ theorem rel_start {l0 : Arm64.State} {m : Arm64.Memory} (hpc : l0.pc = 0x21b404#
     matched by one of the patched program, the two ends related (`Rel`: the same state but x9,
     x10 and crc32's bytes where the context needs it); and conditional total refinement. Under
     the obligations `Hyps` on the original's reachable states. -/
-theorem unzip_text (l0 : Arm64.State) (m : Arm64.Memory) (h : Hyps l0) (hpc : l0.pc = 0x21b404#64)
+theorem unzip_text (l0 : Arm64.State) (m : Arm64.Memory) (h : Hyps (Reached l0)) (hpc : l0.pc = 0x21b404#64)
     (hm : MemZ Zc l0.mem m) :
-    (∀ l', Run SW inL l0 l' → ∃ r', Run SWR inR { l0 with mem := m } r' ∧ Rel l0 l' r') ∧
-      CondTotalRefine SW SWR inL inR (Rel l0) l0 { l0 with mem := m } :=
-  ⟨fun _ run => (prog_relSim l0 h).match_finished_run (rel_start hpc hm) run,
-   (prog_relSim l0 h).condTotalRefine detR (rel_start hpc hm)⟩
+    (∀ l', Run SW inL l0 l' → ∃ r', Run SWR inR { l0 with mem := m } r' ∧ Rel (Reached l0) l' r') ∧
+      CondTotalRefine SW SWR inL inR (Rel (Reached l0)) l0 { l0 with mem := m } :=
+  ⟨fun _ run => (prog_relSim _ (Reached.closed l0) h).match_finished_run (rel_start hpc hm) run,
+   (prog_relSim _ (Reached.closed l0) h).condTotalRefine detR (rel_start hpc hm)⟩
 
 /-- At a related end outside `.text`, the two states are the same but x9, x10 and crc32's
     bytes. -/
-theorem rel_out {l0 l r : Arm64.State} (h : Rel l0 l r) (ho : inText l.pc = false) :
+theorem rel_out {G : Arm64.State → Prop} {l r : Arm64.State} (h : Rel G l r) (ho : inText l.pc = false) :
     MAgree (dec x9x10).1 allF Zc (view l) (view r) := by
   have ag := h.2.1
   change MAgree (C.agr l.pc).1 (C.agr l.pc).2 Zc (view l) (view r) at ag

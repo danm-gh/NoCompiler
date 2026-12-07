@@ -20,9 +20,9 @@ theorem unzip_text_elf :
       Image.HoldsExec Patched.image 0 m →
       ∀ p i, cWR p = some i → ∃ w, m.read32 p = w ∧ m.canExec p 4 = true ∧ Arm64.decode w = some i) ∧
     (∀ i, (i < 0xcb0c ∨ 0xcc30 ≤ i) → Orig.bytes.data[i]? = Patched.bytes.data[i]?) ∧
-    ∀ (l0 : Arm64.State) (m : Arm64.Memory), Hyps l0 → l0.pc = 0x21b404#64 → MemZ Zc l0.mem m →
-      (∀ l', Run SW inL l0 l' → ∃ r', Run SWR inR { l0 with mem := m } r' ∧ Rel l0 l' r') ∧
-        CondTotalRefine SW SWR inL inR (Rel l0) l0 { l0 with mem := m } :=
+    ∀ (l0 : Arm64.State) (m : Arm64.Memory), Hyps (Reached l0) → l0.pc = 0x21b404#64 → MemZ Zc l0.mem m →
+      (∀ l', Run SW inL l0 l' → ∃ r', Run SWR inR { l0 with mem := m } r' ∧ Rel (Reached l0) l' r') ∧
+        CondTotalRefine SW SWR inL inR (Rel (Reached l0)) l0 { l0 with mem := m } :=
   ⟨Orig.parsed, Patched.parsed, fun _ h hx _ _ hc => cWL_fetch h hx hc,
    fun _ h hx _ _ hc => cWR_fetch h hx hc, same_outside,
    fun l0 m h hpc hm => unzip_text l0 m h hpc hm⟩
