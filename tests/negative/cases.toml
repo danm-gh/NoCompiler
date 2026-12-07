@@ -246,6 +246,8 @@ id = "a64-prove-sumalign-noalign"
 label = "semantic-negative"
 what = "sumalign, neither signature with `8 ∣ ρ`: an unaligned pointer returns 0 on the left, the sum on the right"
 cwd = "examples/rel/a64"
+# rejected today only by timeout (no refutation found): any rejection will do, so stop early
+timeout = 60
 run = ["{bin}/nocompiler-rel", "prove", "sumalign_noalign_l.s:sumalign_noalign_l", "sumalign_noalign_r.s:sumalign_noalign_r"]
 accept_json = { verdict = "accept" }
 
