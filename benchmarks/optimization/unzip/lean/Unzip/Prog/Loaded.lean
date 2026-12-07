@@ -10,7 +10,7 @@ With it, a memory that holds a file's image (`Image.Holds`, `Image.HoldsExec`: w
 establishes) holds, at every pc of `.text`, the word whose instruction the program has there,
 executable. By default H-bind is a hypothesis (class: tool / extraction; `check-gen.sh` pins the
 files' and the words' hashes and compares the words with `llvm-objdump`). The kernel discharges
-it in the opt-in target `UnzipBind` (`UnzipBind.All.hbind`, ~30 min).
+it in the opt-in target `UnzipBind` (`UnzipBind.All.hbind`, ~5 min).
 -/
 namespace NoCompiler.Unzip.Prog
 open NoCompiler NoCompiler.Deployment NoCompiler.Rel.Replace NoCompiler.Unzip.Elf

@@ -127,7 +127,7 @@ name = "UnzipProof"
 srcDir = "../benchmarks/optimization/unzip/lean"
 globs = ["Unzip.+"]
 
-# The kernel's check that unzip's `.text` words are the two files' bytes (H-bind; ~30 min).
+# The kernel's check that unzip's `.text` words are the two files' bytes (H-bind; ~5 min).
 # Opt-in, not imported by UnzipProof: `lake build UnzipBind`.
 [[lean_lib]]
 name = "UnzipBind"

@@ -130,9 +130,9 @@ Discharged in the kernel (no longer hypotheses):
   files have the sha256 pinned in `lean/gen/pins.sha256`, a fresh run of `gen/ctx.py` gives the
   same files, and every word is what `llvm-objdump --disassemble-zeroes` (an independent
   extractor: it reads the section headers, `gen/ctx.py` fixed offsets) shows at that address.
-  **The stronger option:** `lake build UnzipBind` (~30 min, opt-in, not imported by the default
-  chain) has the kernel compare every byte (`UnzipBind/Bind*.lean`, `wordsOk`, `rvBind_of`:
-  upstream's `Image.rvBind`) and proves `unzip_text_elf_bound`, `unzip_proc_elf_bound` without
+  **The stronger option:** `lake build UnzipBind` (~5 min, opt-in, not imported by the default
+  chain) has the kernel compare every byte (`UnzipBind/Bind*.lean`: one `Nat` comparison per
+  segment, `UnzipBind/Win.lean`; `wordsOk`, `rvBind_of`: upstream's `Image.rvBind`) and proves `unzip_text_elf_bound`, `unzip_proc_elf_bound` without
   H-bind (`UnzipBind/Final.lean`).
 
 **The whole process** (`Unzip/Prog/Proc.lean`, `unzip_proc`): the two processes on the hardware
@@ -198,7 +198,7 @@ table (`Unzip/Prog/W*.lean`, `S*.lean`, `Table.lean`, `Check*.lean`, `All.lean`,
 `ProfSegs.lean`, `UnzipBind/Bind*.lean`, `UnzipBind/All.lean`; not committed) and runs `check-gen.sh`.
 `lake build Unzip.Prog.Proc` checks it (and `Unzip.Prog.Final`, the `.text` theorem): the ten `Check`
 modules take about 2 min and 3 GB each, `ProfAll` about 6 min. `lake build UnzipBind` (opt-in)
-adds the ten `Bind` modules, about 3 min each. Build them one at a time (`lake build
+adds the ten `Bind` modules, about 30 s each. Build them one at a time (`lake build
 Unzip.Prog.Check0`, ...): lake runs modules in parallel, and several at once exceed 8 GB.
 
 Layers. The words (`W*`) import nothing. `ProfAll` (the profile) and `UnzipBind/Bind*` (words =

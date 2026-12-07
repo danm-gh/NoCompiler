@@ -550,12 +550,12 @@ for c in range(0, nseg, CHUNK):
         wr = f"wordsL{k}" if ws == vs else f"wordsR{k}"
         body += (f"theorem bw{k} : Image.rvBind Orig.image (0x{base:x}#64 : BitVec 64).toNat ⟨0x{base:x}#64, wordsL{k}⟩ = true ∧\n"
                  f"    Image.rvBind Patched.image (0x{base:x}#64 : BitVec 64).toNat ⟨0x{base:x}#64, {wr}⟩ = true :=\n"
-                 f"  ⟨bindL _ _ (by decide +kernel) (by decide +kernel),\n"
-                 f"   bindR _ _ (by decide +kernel) (by decide +kernel)⟩\n\n")
+                 f"  ⟨bindL _ _ (by decide +kernel) (wordsOk_of_win (by decide +kernel) (by decide +kernel)),\n"
+                 f"   bindR _ _ (by decide +kernel) (wordsOk_of_win (by decide +kernel) (by decide +kernel))⟩\n\n")
     name = f"Bind{c // CHUNK}"
     binds.append(name)
     write(f"{BOUT}/{name}.lean",
-        hdr + "import Unzip.Prog.Bind\n" + "".join(f"import Unzip.Prog.W{k}\n" for k in range(c, min(c + CHUNK, nseg)))
+        hdr + "import UnzipBind.Win\n" + "".join(f"import Unzip.Prog.W{k}\n" for k in range(c, min(c + CHUNK, nseg)))
         + "\nnamespace NoCompiler.Unzip.Prog\n" + ELFOPEN
         + body + "end NoCompiler.Unzip.Prog\n")
 
