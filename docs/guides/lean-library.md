@@ -106,6 +106,13 @@ and the entry edge, one per program point. Everything runs in kernel mode, so th
 standard axioms only. `set_option nocompiler.native true` decides each part with `native_decide`
 instead: faster, and it trusts the Lean compiler.
 
+A relational check (`checkV` / `checkVH`) is one kernel evaluation. When that does not fit in
+memory, `set_option nocompiler.split true` has `nocompiler_kernel` check it part by part
+(`NoCompiler/Rel/Checker/Split.lean`): the segments, then in a segment each left path, each
+right path under its conditions, each compared register at a return, and a register's comparison
+at the `ite` it splits on. Evaluating the compiled checker only decides where to split; every part
+is still a kernel check, so the axioms stay standard. The memory is freed between parts.
+
 The tactics' meaning is the plain form, which also works without them:
 
 ```lean
