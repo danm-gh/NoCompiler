@@ -156,7 +156,6 @@ pub(crate) fn check_sources<'a>(
         }
     }
     let mut checked = Vec::new();
-    let mut point_counts = BTreeMap::new();
     for sig in order.iter().map(|name| &signatures[*name]) {
         let mut bodies = functions.iter().filter(|f| f.name == sig.name);
         let Some(func) = bodies.next() else {
@@ -285,7 +284,6 @@ pub(crate) fn check_sources<'a>(
                 loops.join(", "),
             );
         }
-        point_counts.insert(sig.name.clone(), record.points.len());
         checked.push(&sig.name);
     }
     if checked.is_empty() {
@@ -300,7 +298,7 @@ pub(crate) fn check_sources<'a>(
                 .collect::<Vec<_>>();
             let _ = writeln!(out, "def program : List Fn := [{}]", functions.join(", "));
         }
-        return crate::cli::check_thumb_lean(file, &out, args, linked_program, Some(&point_counts));
+        return crate::cli::check_thumb_lean(file, &out, args, linked_program);
     }
     for name in checked {
         println!("{name}: checked (Thumb assembly)");
@@ -308,38 +306,19 @@ pub(crate) fn check_sources<'a>(
     ExitCode::SUCCESS
 }
 
-/// Split closed-program verification into a kernel decision per point and
-/// one per structural, entry, and call-table obligation.
+/// The closed-program proof: each function's `Fn.check` by the library tactic `nocompiler_check`
+/// (one kernel check for the structure and entry and one per point), each call table by its own
+/// kernel decision, joined into `Prog.check` and `Prog.check_sound`.
 pub(crate) fn write_link_certificates(
     out: &mut String,
     functions: &[(String, String)],
-    point_counts: &BTreeMap<String, usize>,
     profile: &str,
 ) {
-    for (name, id) in functions {
-        let count = point_counts[name];
-        let points = crate::certificate::write_point_decisions(
+    for (_, id) in functions {
+        let _ = writeln!(
             out,
-            "private theorem",
-            &format!("cert_{id}_point"),
-            count,
-            |index| format!("{id}.instrOk {profile} code {index}"),
+            "\nprivate theorem cert_{id} : {id}.check {profile} code = true := by nocompiler_check"
         );
-        let range = (0..count).collect::<Vec<_>>();
-        let _ = writeln!(out, "
-private theorem cert_{id}_struct : {id}.structOk = true := by decide +kernel
-private theorem cert_{id}_entry :
-    (match {id}.tyAt 0 with
-      | some s => {id}.sub {id}.entryTy s ({id}.inferSubst {id}.entryTy s)
-      | none => false) = true := by decide +kernel
-private theorem cert_{id}_points : (List.range {id}.size).all ({id}.instrOk {profile} code) = true := by
-  rw [show List.range {id}.size = {range:?} from rfl]
-  simp only [List.all_cons, List.all_nil, {}, Bool.true_and]
-private theorem cert_{id} : {id}.check {profile} code = true := by
-  unfold Fn.check
-  simp only [Bool.and_eq_true]
-  exact ⟨⟨cert_{id}_struct, cert_{id}_entry⟩, cert_{id}_points⟩
-", points.join(", "));
     }
     let _ = writeln!(out, "private def cert_lib_0 : Lib := []");
     for (i, (_, id)) in functions.iter().enumerate() {

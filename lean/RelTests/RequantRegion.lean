@@ -1,5 +1,6 @@
 import RelTests.Requant
 import NoCompiler.Rel.ReplaceCtxRV64
+import NoCompiler.Tactic
 
 /-!
 The requant region of person (`0x8dbf4`, 140 bytes) replaced by candidate B2: the region checks
@@ -14,15 +15,23 @@ open NoCompiler NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64
 open RelTests.Requant.R
 
 /-! The conjuncts of `regionChecks` are checked one kernel `decide` each: in one `decide` the
-original's typed check and the candidate's together exceed 8 GB (v4/oom-log.md, 16:29). -/
+original's typed check and the candidate's together exceed 8 GB (v4/oom-log.md, 16:29). The
+original's typed check alone, as one `decide +kernel`, peaked at 8.5 GB (and failed `rel-tests`
+beside a second module under CI's 13 GB cap); `nocompiler_check` checks it one point at a time. -/
 
-theorem left_ok : fnL.check codeL = true := by decide +kernel
+theorem left_ok : fnL.check codeL = true := by nocompiler_check
 
 theorem left_leaf : (fnL.check codeL && fnL.callees.isEmpty && !fnL.sig.isPartial &&
     (cert.uniOkL fnL || (fnR.callees.isEmpty && cert.uniOkWith fnL fnR))) = true := by
   rw [left_ok]; decide +kernel
 
-theorem right_ok : Typed.Prog.check codeR [] ([] ++ [fnR]) = true := by decide +kernel
+theorem right_check : fnR.check codeR = true := by nocompiler_check
+
+theorem right_ok : Typed.Prog.check codeR [] ([] ++ [fnR]) = true := by
+  -- the candidate's typed check by `right_check`; the rest (not partial, no callees) by the kernel
+  show Generic.Typed.checkProgram _ _ [] [fnR] = true
+  simp only [Generic.Typed.checkProgram, right_check, Bool.true_and, Bool.and_true]
+  decide +kernel
 
 theorem rel_ok : checkV codeL (regionDL fnL []) fnL.entry codeR (regionDR fnR []) fnR.entry cert =
     true := by

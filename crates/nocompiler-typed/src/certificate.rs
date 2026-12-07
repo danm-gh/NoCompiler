@@ -179,24 +179,3 @@ pub(crate) fn point_table<T>(
 pub(crate) fn artifact_path(export: &str) -> String {
     format!("{export}.certs.lean")
 }
-
-/// Emit independently kernel-checked decisions for all recorded points.
-pub(crate) fn write_point_decisions(
-    out: &mut String,
-    declaration: &str,
-    prefix: &str,
-    count: usize,
-    proposition: impl Fn(usize) -> String,
-) -> Vec<String> {
-    (0..count)
-        .map(|index| {
-            let name = format!("{prefix}_{index}");
-            let _ = writeln!(
-                out,
-                "{declaration} {name} : {} = true := by decide +kernel",
-                proposition(index)
-            );
-            name
-        })
-        .collect()
-}

@@ -22,13 +22,13 @@ checker_internal_heads = [
 ]
 
 # ---------------------------------------------------------------------------------------------
-# L1, emitted by `nocompiler verify` (crates/nocompiler-rel/src/prove.rs, `o.replacement`).
+# L1, emitted by `nocompiler verify` (crates/nocompiler-rel/src/checker/general.rs, `o.replacement`).
 
 [[theorem]]
 name = "RelTests.VerifyReplacement.verified_replacement"
 module = "RelTests.VerifyReplacement"
 about = "L1 RV64 replacement: `nocompiler verify ORIG NEW` (RelCheck.verified_replacement); instance on examples/rel/sum.s vs sum_endptr.s. The candidate is safe under the original's permissions, both runs finish, both meet the original's contract, the observations agree"
-template = "crates/nocompiler-rel/src/prove.rs"
+template = "crates/nocompiler-rel/src/checker/general.rs"
 
 [[theorem.hypothesis]]
 name = "heL"
@@ -43,13 +43,13 @@ source = "caller: the original's typed signature precondition (fnL.sig, checked-
 type = "RelTests.VerifyReplacement.fnL.sig.Pre T a.fst a.snd s"
 
 # ---------------------------------------------------------------------------------------------
-# L1, emitted by `nocompiler-rel prove` / `nocompiler equiv prove` (prove.rs, typed mode).
+# L1, emitted by `nocompiler-rel prove` / `nocompiler equiv prove` (checker/general.rs, typed mode).
 
 [[theorem]]
 name = "RelTests.SumTotal.total_equiv"
 module = "RelTests.SumTotal"
 about = "L1 RV64 total equivalence of two typed functions (`total_equiv`); instance on examples/rel/sum.s vs sum_endptr.s"
-template = "crates/nocompiler-rel/src/prove.rs"
+template = "crates/nocompiler-rel/src/checker/general.rs"
 
 [[theorem.hypothesis]]
 name = "heL"
@@ -79,7 +79,7 @@ type = "RelTests.SumTotal.fnR.sig.Pre T b.fst b.snd (s.setPc RelTests.SumTotal.e
 name = "RelTests.SumTotal.total_equiv_left"
 module = "RelTests.SumTotal"
 about = "L1 RV64 total equivalence on every input of the left function (`total_equiv_left`, right precondition weaker); instance on examples/rel/sum.s vs sum_endptr.s"
-template = "crates/nocompiler-rel/src/prove.rs"
+template = "crates/nocompiler-rel/src/checker/general.rs"
 
 [[theorem.hypothesis]]
 name = "heL"
@@ -103,7 +103,7 @@ type = "NoCompiler.Entry RelTests.SumTotal.DR RelTests.SumTotal.eR (s.setPc RelT
 name = "RelTests.EntryZone.total_equiv_left_zone"
 module = "RelTests.EntryZone"
 about = "L1 RV64 total equivalence from a right entry memory that may differ in cert.entryZone bytes below sp (`nocompiler-rel prove --entry-zone`); instance on examples/rel/zone_l.s vs zone_r.s"
-template = "crates/nocompiler-rel/src/prove.rs"
+template = "crates/nocompiler-rel/src/checker/general.rs"
 
 [[theorem.hypothesis]]
 name = "heL"
