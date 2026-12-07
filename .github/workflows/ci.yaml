@@ -64,8 +64,8 @@ jobs:
   #                  its shims; unbuilt, a restored older cache would serve stale .oleans for them
   #   lean-tests     the other default Lake targets (TypedTests; GuideExamples), each with its
   #                  own build cache
-  #   rel-tests      RelTests, and the checks that read its modules (statement audit,
-  #                  negative tests)
+  #   rel-tests      RelTests, and the statement audit, which reads its modules
+  #   negatives      tests/negative/cases.toml, beside rel-tests (needs only the lean artifact)
   #   rv-oracles     machine-model and typed-checker oracle tests, safety proof oracles
   #   rel-regressions  proof runtime, RV64 replacement and AArch64 inference regressions
   #   core           passes when all of the above passed (the old required check's name)
@@ -204,9 +204,34 @@ jobs:
         run: |
           cargo test --locked --release -p nocompiler-audit
           cargo run --locked --release -p nocompiler-audit -- statements
-      # tests/negative/cases.toml: semantic negatives must be rejected, positive controls
-      # accepted (tests/negative/README.md). Lean cases are the modules the Lake builds of
-      # this job and of lean-tests build.
+
+  # tests/negative/cases.toml: semantic negatives must be rejected, positive controls accepted
+  # (tests/negative/README.md). Needs only the NoCompiler library from the lean job, so it runs
+  # beside rel-tests. Lean cases are the modules the Lake builds of rel-tests and lean-tests build.
+  negatives:
+    needs: lean
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # only main saves (see `on:`); pull requests restore main's cache
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Oracles (llvm-mc, clang, ld.lld, qemu-riscv64)
+        run: |
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -q
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends clang jq lld llvm qemu-user
+      - name: Lean (elan; the build comes from the lean job)
+        uses: ./.github/actions/lean
+        with:
+          restore-build: 'false'
+      - uses: actions/download-artifact@v4
+        with:
+          name: lean-build
+          path: ${{ runner.temp }}/lean-build
+      - run: scripts/ci/lean-build-artifact.sh unpack "$RUNNER_TEMP/lean-build"
       - name: Negative tests
         run: |
           cargo test --locked --release -p nocompiler-negatives
@@ -320,13 +345,13 @@ jobs:
   # leaves that failure here too).
   core:
     if: always()
-    needs: [changes, lean, lean-tests, rel-tests, rv-oracles, rel-regressions]
+    needs: [changes, lean, lean-tests, rel-tests, negatives, rv-oracles, rel-regressions]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - env:
           CHANGES: ${{ needs.changes.result }}
-          RESULTS: ${{ needs.lean.result }} ${{ needs.lean-tests.result }} ${{ needs.rel-tests.result }} ${{ needs.rv-oracles.result }} ${{ needs.rel-regressions.result }}
+          RESULTS: ${{ needs.lean.result }} ${{ needs.lean-tests.result }} ${{ needs.rel-tests.result }} ${{ needs.negatives.result }} ${{ needs.rv-oracles.result }} ${{ needs.rel-regressions.result }}
         run: |
           [ "$CHANGES" = success ] || { echo "::error::job changes ended with $CHANGES"; exit 1; }
           for result in $RESULTS; do

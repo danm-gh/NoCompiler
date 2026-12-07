@@ -1,8 +1,14 @@
-//! Abstract domains and the worklist solver over the RV64 CFG.
-use super::{Graph, State, call, merge, word_key};
+//! ISA-generic abstract domains and worklist solver over the normalized `MachineFunc` CFG.
+use super::{State, merge, word_key};
+use crate::{
+    machine::{
+        BitRegOp, CmpRhs, CmpUpdate, CondOp, FLAG_LHS, FLAG_RHS, IsaSpec, MachineFunc, MachineOp,
+        MachinePoint,
+    },
+    target::Target,
+};
 use nocompiler_typed::{
-    asm::Func,
-    isa::*,
+    isa::Reg,
     lin::{Lin, Var},
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -14,22 +20,32 @@ struct Interval {
 }
 
 impl Interval {
-    const TOP: Self = Self {
-        lo: 0,
-        hi: u64::MAX,
-    };
+    fn top(word_max: u64) -> Self {
+        Self {
+            lo: 0,
+            hi: word_max,
+        }
+    }
 
-    fn negative(self) -> Option<bool> {
-        let lower = (self.lo as i64).is_negative();
-        let upper = (self.hi as i64).is_negative();
+    fn negative(self, word_bits: u32) -> Option<bool> {
+        let (lower, upper) = if word_bits == 32 {
+            (
+                (self.lo as i32).is_negative(),
+                (self.hi as i32).is_negative(),
+            )
+        } else {
+            (
+                (self.lo as i64).is_negative(),
+                (self.hi as i64).is_negative(),
+            )
+        };
         (lower == upper).then_some(lower)
     }
 
-    fn shifted(self, offset: i64) -> Option<Self> {
-        Some(Self {
-            lo: self.lo.checked_add_signed(offset)?,
-            hi: self.hi.checked_add_signed(offset)?,
-        })
+    fn shifted(self, offset: i64, word_max: u64) -> Option<Self> {
+        let lo = self.lo.checked_add_signed(offset)?;
+        let hi = self.hi.checked_add_signed(offset)?;
+        (hi <= word_max).then_some(Self { lo, hi })
     }
 }
 
@@ -43,7 +59,7 @@ struct DifferenceBounds(BTreeMap<(Reg, Reg), i128>);
 impl DifferenceBounds {
     /// Assign an affine copy when unsigned arithmetic is known to stay
     /// in range. Translate both directions of the source's pair bounds.
-    fn assign_offset(&mut self, dst: Reg, src: Reg, offset: i64) {
+    fn assign_offset(&mut self, dst: Reg, src: Reg, offset: i64, word_max: u64) {
         let offset = i128::from(offset);
         let mut translated = Vec::new();
         for (&(a, b), &bound) in &self.0 {
@@ -58,10 +74,11 @@ impl DifferenceBounds {
         if dst != src {
             translated.extend([((dst, src), offset), ((src, dst), -offset)]);
         }
+        let limit = i128::from(word_max);
         self.0.extend(
-            translated.into_iter().filter(|&(_, bound)| {
-                (-i128::from(u64::MAX)..i128::from(u64::MAX)).contains(&bound)
-            }),
+            translated
+                .into_iter()
+                .filter(|&(_, bound)| (-limit..limit).contains(&bound)),
         );
     }
 
@@ -70,7 +87,7 @@ impl DifferenceBounds {
     }
 
     /// Add a constraint and propagate paths through the new edge.
-    fn refine(&mut self, low: Reg, high: Reg, bound: i128) -> bool {
+    fn refine(&mut self, low: Reg, high: Reg, bound: i128, word_max: u64) -> bool {
         if low == high {
             return bound >= 0;
         }
@@ -98,11 +115,12 @@ impl DifferenceBounds {
                 right.push((b, delta));
             }
         }
+        let limit = i128::from(word_max);
         for (a, prefix) in left {
             for &(b, suffix) in &right {
                 if a != b {
                     let through = prefix + bound + suffix;
-                    if through < -i128::from(u64::MAX) {
+                    if through < -limit {
                         return false;
                     }
                     self.0
@@ -156,8 +174,8 @@ impl LowBits {
     }
 }
 
-/// Bounds on the offset of an RV64 address relative to one symbolic input.
-/// Hardware addition remains modulo 2^64. The checker separately establishes
+/// Bounds on the offset of an address relative to one symbolic input.
+/// Hardware addition remains modulo 2^word_bits. The checker separately establishes
 /// that the resulting access is valid inside the proposed region.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RelativeAddress {
@@ -190,12 +208,22 @@ impl RelativeAddress {
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct AbstractState {
     pub(crate) exact: State,
+    isa: IsaSpec,
     unsigned: UnsignedDomain,
     differences: DifferenceBounds,
     value_differences: BTreeMap<(Var, Var), i128>,
     nonzero_implies_less: BTreeMap<Reg, BTreeSet<(Var, Var)>>,
     addresses: BTreeMap<Reg, RelativeAddress>,
     low_bits: BTreeMap<Reg, LowBits>,
+}
+
+fn tracked_regs(isa: IsaSpec) -> Vec<Reg> {
+    let mut regs: Vec<Reg> = isa.arch_regs().collect();
+    if isa.target != Target::Riscv64 {
+        regs.push(FLAG_LHS);
+        regs.push(FLAG_RHS);
+    }
+    regs
 }
 
 impl AbstractState {
@@ -210,7 +238,7 @@ impl AbstractState {
     pub(crate) fn relative_address(&self, reg: Reg, offset: i64) -> Option<RelativeAddress> {
         let address = self
             .exact
-            .reg(reg)
+            .reg_for(reg, self.isa)
             .and_then(word_key)
             .map(|(base, delta)| RelativeAddress {
                 base,
@@ -227,13 +255,18 @@ impl AbstractState {
     }
 
     fn interval(&self, reg: Reg) -> Interval {
-        if let Some(value) = self.exact.reg(reg).and_then(|e| e.as_const()) {
+        if let Some(value) = self.exact.reg_for(reg, self.isa).and_then(|e| e.as_const()) {
+            let masked = (value as u64) & self.isa.word_max;
             return Interval {
-                lo: value as u64,
-                hi: value as u64,
+                lo: masked,
+                hi: masked,
             };
         }
-        self.unsigned.0.get(&reg).copied().unwrap_or(Interval::TOP)
+        self.unsigned
+            .0
+            .get(&reg)
+            .copied()
+            .unwrap_or_else(|| Interval::top(self.isa.word_max))
     }
 
     fn known_bits(&self, reg: Reg) -> LowBits {
@@ -245,20 +278,13 @@ impl AbstractState {
         }
     }
 
-    fn transfer_bits(&self, instr: &Instr) -> LowBits {
-        match *instr {
-            Instr::IOp {
-                op: IOp::Addi,
-                rs1,
-                imm,
-                ..
-            } => self.known_bits(rs1).add(LowBits::constant(imm as u64)),
-            Instr::IOp {
-                op: IOp::Andi,
-                rs1,
-                imm,
-                ..
-            } => {
+    fn transfer_bits(&self, op: &MachineOp) -> LowBits {
+        let bits_cap = self.isa.word_bits;
+        match *op {
+            MachineOp::AddImm { rs1, imm, .. } => {
+                self.known_bits(rs1).add(LowBits::constant(imm as u64))
+            }
+            MachineOp::AndImm { rs1, imm, .. } => {
                 let bits = self.known_bits(rs1);
                 let mask = imm as u64;
                 LowBits::new(
@@ -266,38 +292,39 @@ impl AbstractState {
                     bits.value & mask,
                 )
             }
-            Instr::Shift {
-                op: ShOp::Slli,
-                rs1,
-                sh,
-                ..
-            } => {
+            MachineOp::ShlImm { rs1, sh, .. } => {
                 let bits = self.known_bits(rs1);
-                LowBits::new((bits.count + sh).min(64), bits.value << sh)
+                LowBits::new(
+                    (bits.count + u32::from(sh)).min(bits_cap),
+                    bits.value.wrapping_shl(u32::from(sh)),
+                )
             }
-            Instr::ROp {
-                op: ROp::Add | ROp::Sub,
-                rs1,
-                rs2,
-                ..
-            } => {
+            MachineOp::AddReg { rs1, rs2, sub, .. } => {
                 let rhs = self.known_bits(rs2);
-                let rhs = if matches!(*instr, Instr::ROp { op: ROp::Sub, .. }) {
-                    rhs.negate()
-                } else {
-                    rhs
-                };
+                let rhs = if sub { rhs.negate() } else { rhs };
                 self.known_bits(rs1).add(rhs)
             }
+            MachineOp::AddShl {
+                rs1, rs2, shl, sub, ..
+            } => {
+                let bits = self.known_bits(rs2);
+                let shifted = LowBits::new(
+                    (bits.count + u32::from(shl)).min(bits_cap),
+                    bits.value.wrapping_shl(u32::from(shl)),
+                );
+                let rhs = if sub { shifted.negate() } else { shifted };
+                self.known_bits(rs1).add(rhs)
+            }
+            MachineOp::Const { imm, .. } => LowBits::constant((imm as u64) & self.isa.word_max),
             _ => LowBits::default(),
         }
     }
 
     fn constrain(&mut self, reg: Reg, interval: Interval) {
-        if reg == ZERO {
+        if self.isa.is_zero(reg) {
             return;
         }
-        if interval == Interval::TOP {
+        if interval == Interval::top(self.isa.word_max) {
             self.unsigned.0.remove(&reg);
         } else {
             self.unsigned.0.insert(reg, interval);
@@ -309,24 +336,121 @@ impl AbstractState {
         }
     }
 
-    fn step(&mut self, instr: &Instr) {
-        let binary = |op, a: Interval, b: Interval| {
-            let (lo, hi) = match op {
-                ROp::Add => (a.lo.checked_add(b.lo)?, a.hi.checked_add(b.hi)?),
-                ROp::Sub => (a.lo.checked_sub(b.hi)?, a.hi.checked_sub(b.lo)?),
-                ROp::And => (0, a.hi.min(b.hi)),
-                _ => return None,
+    fn clear_reg(&mut self, reg: Reg) {
+        self.unsigned.0.remove(&reg);
+        self.addresses.remove(&reg);
+        self.nonzero_implies_less.remove(&reg);
+        self.low_bits.remove(&reg);
+        self.differences.forget(reg);
+    }
+
+    fn copy_cmp_operand(&mut self, dst: Reg, src: CmpRhs) {
+        let word_max = self.isa.word_max;
+        match src {
+            CmpRhs::Reg(reg) => {
+                let interval = self.interval(reg);
+                let bits = self.known_bits(reg);
+                let addr = self.relative_address(reg, 0);
+                let imp = self.nonzero_implies_less.get(&reg).cloned();
+                self.differences.assign_offset(dst, reg, 0, word_max);
+                if let Some(imp) = imp {
+                    self.nonzero_implies_less.insert(dst, imp);
+                } else {
+                    self.nonzero_implies_less.remove(&dst);
+                }
+                if bits.count > 0 {
+                    self.low_bits.insert(dst, bits);
+                } else {
+                    self.low_bits.remove(&dst);
+                }
+                if let Some(addr) = addr {
+                    self.addresses.insert(dst, addr);
+                } else {
+                    self.addresses.remove(&dst);
+                }
+                self.constrain(dst, interval);
+            }
+            CmpRhs::Imm(imm) => {
+                let val = (imm as u64) & word_max;
+                self.differences.forget(dst);
+                self.nonzero_implies_less.remove(&dst);
+                self.addresses.remove(&dst);
+                self.low_bits.insert(dst, LowBits::constant(val));
+                self.constrain(dst, Interval { lo: val, hi: val });
+            }
+        }
+    }
+
+    fn apply_writeback(&mut self, base: Reg, delta: i64) {
+        let word_max = self.isa.word_max;
+        let bounds = self.interval(base).shifted(delta, word_max);
+        let bits = self.known_bits(base).add(LowBits::constant(delta as u64));
+        let relative = self.relative_address(base, delta);
+        self.nonzero_implies_less.remove(&base);
+        if bounds.is_some_and(|range| range.lo != range.hi) {
+            self.differences.assign_offset(base, base, delta, word_max);
+        } else {
+            self.differences.forget(base);
+        }
+        if bits.count > 0 {
+            self.low_bits.insert(base, bits);
+        } else {
+            self.low_bits.remove(&base);
+        }
+        if let Some(relative) = relative {
+            self.addresses.insert(base, relative);
+        } else {
+            self.addresses.remove(&base);
+        }
+        if let Some(bounds) = bounds {
+            self.constrain(base, bounds);
+        } else {
+            self.unsigned.0.remove(&base);
+        }
+    }
+
+    fn step_point(&mut self, point: &MachinePoint) {
+        let word_max = self.isa.word_max;
+        // Snapshot pre-step comparison operands into virtual flag registers BEFORE `op` can overwrite them.
+        if let Some(CmpUpdate::Sub { lhs, rhs }) = point.cmp {
+            self.copy_cmp_operand(FLAG_LHS, CmpRhs::Reg(lhs));
+            self.copy_cmp_operand(FLAG_RHS, rhs);
+        }
+
+        let op = &point.op;
+        let binary_add_sub = |sub: bool, a: Interval, b: Interval| {
+            let (lo, hi) = if sub {
+                (a.lo.checked_sub(b.hi)?, a.hi.checked_sub(b.lo)?)
+            } else {
+                let lo = a.lo.checked_add(b.lo)?;
+                let hi = a.hi.checked_add(b.hi)?;
+                if hi > word_max {
+                    return None;
+                }
+                (lo, hi)
             };
             Some(Interval { lo, hi })
         };
-        let bounds = match *instr {
-            Instr::ROp { op, rs1, rs2, .. } if matches!(op, ROp::Add | ROp::Sub | ROp::And) => {
-                binary(op, self.interval(rs1), self.interval(rs2))
+        let bounds = match *op {
+            MachineOp::AddReg { rs1, rs2, sub, .. } => {
+                binary_add_sub(sub, self.interval(rs1), self.interval(rs2))
             }
-            Instr::Shift {
-                op: ShOp::Srli,
+            MachineOp::BitwiseReg {
+                op: BitRegOp::And,
+                rs1,
+                rs2,
+                ..
+            } => {
+                let (a, b) = (self.interval(rs1), self.interval(rs2));
+                Some(Interval {
+                    lo: 0,
+                    hi: a.hi.min(b.hi),
+                })
+            }
+            MachineOp::ShrImm {
                 rs1,
                 sh,
+                signed: false,
                 ..
             } => {
                 let range = self.interval(rs1);
@@ -335,65 +459,38 @@ impl AbstractState {
                     hi: range.hi >> sh,
                 })
             }
-            Instr::Shift {
-                op: ShOp::Slli,
-                rs1,
-                sh,
-                ..
-            } => {
+            MachineOp::ShlImm { rs1, sh, .. } => {
                 let range = self.interval(rs1);
-                (range.hi <= u64::MAX >> sh).then(|| Interval {
+                (range.hi <= word_max >> sh).then(|| Interval {
                     lo: range.lo << sh,
                     hi: range.hi << sh,
                 })
             }
-            Instr::Load {
-                op: op @ (LdOp::Lbu | LdOp::Lhu | LdOp::Lwu),
+            MachineOp::Load {
+                width,
+                unsigned: true,
                 ..
-            } => Some(Interval {
+            } if width * 8 < 64 => Some(Interval {
                 lo: 0,
-                hi: (1u64 << (8 * op.width())) - 1,
+                hi: (1u64 << (8 * width)) - 1,
             }),
-            Instr::IOp {
-                op: IOp::Addi,
-                rs1,
-                imm,
-                ..
-            } => self.interval(rs1).shifted(imm),
-            Instr::IOp {
-                op: IOp::Andi, imm, ..
-            } if imm >= 0 => Some(Interval {
+            MachineOp::AddImm { rs1, imm, .. } => self.interval(rs1).shifted(imm, word_max),
+            MachineOp::AndImm { imm, .. } if imm >= 0 => Some(Interval {
                 lo: 0,
-                hi: imm as u64,
+                hi: (imm as u64).min(word_max),
             }),
-            Instr::IOp {
-                op: IOp::Slti | IOp::Sltiu,
-                ..
-            }
-            | Instr::ROp {
-                op: ROp::Slt | ROp::Sltu,
-                ..
-            } => Some(Interval { lo: 0, hi: 1 }),
+            MachineOp::SetLess { .. } => Some(Interval { lo: 0, hi: 1 }),
             _ => None,
         };
-        let bits = self.transfer_bits(instr);
-        let relative = match *instr {
-            Instr::IOp {
-                op: IOp::Addi,
-                rs1,
-                imm,
-                ..
-            } => self.relative_address(rs1, imm),
-            Instr::ROp {
-                op: ROp::Add | ROp::Sub,
-                rs1,
-                rs2,
-                ..
-            } => {
+        let bits = self.transfer_bits(op);
+        let top = Interval::top(word_max);
+        let relative = match *op {
+            MachineOp::AddImm { rs1, imm, .. } => self.relative_address(rs1, imm),
+            MachineOp::AddReg { rs1, rs2, sub, .. } => {
                 let shifted = |pointer, scalar, subtract| {
                     let relative = self.relative_address(pointer, 0)?;
                     let range = self.interval(scalar);
-                    if range == Interval::TOP {
+                    if range == top {
                         return None;
                     }
                     let (lo, hi) = (i128::from(range.lo), i128::from(range.hi));
@@ -401,29 +498,56 @@ impl AbstractState {
                     let bits = self.known_bits(scalar);
                     relative.offset(lo, hi, if subtract { bits.negate() } else { bits })
                 };
-                if matches!(*instr, Instr::ROp { op: ROp::Sub, .. }) {
+                if sub {
                     shifted(rs1, rs2, true)
                 } else {
                     shifted(rs1, rs2, false).or_else(|| shifted(rs2, rs1, false))
                 }
             }
+            MachineOp::AddShl {
+                rs1, rs2, shl, sub, ..
+            } => {
+                let relative = self.relative_address(rs1, 0);
+                let range = self.interval(rs2);
+                relative.and_then(|rel| {
+                    if range == top || range.hi > word_max >> shl {
+                        return None;
+                    }
+                    let (lo, hi) = (i128::from(range.lo << shl), i128::from(range.hi << shl));
+                    let (lo, hi) = if sub { (-hi, -lo) } else { (lo, hi) };
+                    let b = self.known_bits(rs2);
+                    let shifted_bits = LowBits::new(
+                        (b.count + u32::from(shl)).min(self.isa.word_bits),
+                        b.value.wrapping_shl(u32::from(shl)),
+                    );
+                    rel.offset(
+                        lo,
+                        hi,
+                        if sub {
+                            shifted_bits.negate()
+                        } else {
+                            shifted_bits
+                        },
+                    )
+                })
+            }
             _ => None,
         };
-        let implications = match *instr {
-            Instr::ROp {
-                op: ROp::Sltu,
+        let implications = match *op {
+            MachineOp::SetLess {
                 rs1,
-                rs2,
+                rhs: CmpRhs::Reg(rs2),
+                signed: false,
                 ..
             } => self
                 .exact
-                .reg(rs1)
+                .reg_for(rs1, self.isa)
                 .and_then(|e| e.as_var())
-                .zip(self.exact.reg(rs2).and_then(|e| e.as_var()))
+                .zip(self.exact.reg_for(rs2, self.isa).and_then(|e| e.as_var()))
                 .into_iter()
                 .collect(),
-            Instr::ROp {
-                op: ROp::And,
+            MachineOp::BitwiseReg {
+                op: BitRegOp::And,
                 rs1,
                 rs2,
                 ..
@@ -433,44 +557,60 @@ impl AbstractState {
                 .flatten()
                 .copied()
                 .collect(),
-            Instr::IOp {
-                op: IOp::Addi,
-                rs1,
-                imm: 0,
-                ..
-            } => self
+            MachineOp::AddImm { rs1, imm: 0, .. } => self
                 .nonzero_implies_less
                 .get(&rs1)
                 .cloned()
                 .unwrap_or_default(),
             _ => BTreeSet::new(),
         };
-        self.exact.step(instr, None);
-        if call(instr).is_some() || matches!(*instr, Instr::Ecall | Instr::Jalr { rd: RA, .. }) {
-            self.unsigned.0.retain(|r, _| r.is_preserved());
-            self.addresses.retain(|r, _| r.is_preserved());
-            self.nonzero_implies_less.retain(|r, _| r.is_preserved());
-            self.low_bits.retain(|r, _| r.is_preserved());
+
+        // Handle writeback on Load/Store/Clobber before updating exact state so interval uses pre-step base.
+        let writeback = match *op {
+            MachineOp::Load {
+                base,
+                writeback: Some(delta),
+                ..
+            }
+            | MachineOp::Store {
+                base,
+                writeback: Some(delta),
+                ..
+            } => Some((base, delta)),
+            MachineOp::Clobber { writeback, .. } => writeback,
+            _ => None,
+        };
+
+        self.exact.step_point(point, self.isa, None);
+
+        if op.is_call() {
+            let isa = self.isa;
+            self.unsigned.0.retain(|r, _| isa.is_preserved(*r));
+            self.addresses.retain(|r, _| isa.is_preserved(*r));
+            self.nonzero_implies_less
+                .retain(|r, _| isa.is_preserved(*r));
+            self.low_bits.retain(|r, _| isa.is_preserved(*r));
             self.differences.0.retain(|&(a, b), _| {
-                (a == ZERO || a.is_preserved()) && (b == ZERO || b.is_preserved())
+                (isa.is_zero(a) || isa.is_preserved(a)) && (isa.is_zero(b) || isa.is_preserved(b))
             });
-        } else if let Some(rd) = instr.rd()
-            && rd != ZERO
+        } else if let MachineOp::Clobber { clobbers, .. } = op {
+            for &r in clobbers {
+                if !self.isa.is_zero(r) {
+                    self.clear_reg(r);
+                }
+            }
+        } else if let Some(rd) = op.rd()
+            && !self.isa.is_zero(rd)
         {
             if implications.is_empty() {
                 self.nonzero_implies_less.remove(&rd);
             } else {
                 self.nonzero_implies_less.insert(rd, implications);
             }
-            if let Instr::IOp {
-                op: IOp::Addi,
-                rs1,
-                imm,
-                ..
-            } = *instr
+            if let MachineOp::AddImm { rs1, imm, .. } = *op
                 && bounds.is_some_and(|range| range.lo != range.hi)
             {
-                self.differences.assign_offset(rd, rs1, imm);
+                self.differences.assign_offset(rd, rs1, imm, word_max);
             } else {
                 self.differences.forget(rd);
             }
@@ -492,29 +632,39 @@ impl AbstractState {
                 self.unsigned.0.remove(&rd);
             }
         }
+        if let Some((base, delta)) = writeback
+            && !self.isa.is_zero(base)
+        {
+            self.apply_writeback(base, delta);
+        }
+        if matches!(point.cmp, Some(CmpUpdate::Clear)) {
+            self.clear_reg(FLAG_LHS);
+            self.clear_reg(FLAG_RHS);
+        }
     }
 
-    fn edge(&mut self, instr: &Instr, index: usize, successor: usize) -> bool {
-        if let Instr::Branch {
+    fn edge(&mut self, op: &MachineOp, index: usize, successor: usize) -> bool {
+        let word_max = self.isa.word_max;
+        if let MachineOp::Branch {
             op,
             rs1,
             rs2,
-            target: Target::Local(target),
-        } = *instr
+            target,
+        } = *op
             && target != index + 1
         {
             let taken = successor == target;
             let a = self.interval(rs1);
             let b = self.interval(rs2);
-            if matches!(op, BrOp::Beq | BrOp::Bne) {
-                if taken == (op == BrOp::Beq) {
+            if matches!(op, CondOp::Eq | CondOp::Ne) {
+                if taken == (op == CondOp::Eq) {
                     let common = Interval {
                         lo: a.lo.max(b.lo),
                         hi: a.hi.min(b.hi),
                     };
                     if common.lo > common.hi
-                        || !self.differences.refine(rs1, rs2, 0)
-                        || !self.differences.refine(rs2, rs1, 0)
+                        || !self.differences.refine(rs1, rs2, 0, word_max)
+                        || !self.differences.refine(rs2, rs1, 0, word_max)
                     {
                         return false;
                     }
@@ -522,8 +672,9 @@ impl AbstractState {
                     self.constrain(rs2, common);
                     return self.reduce_intervals();
                 }
-                if let Some(reg) = match (rs1, rs2) {
-                    (ZERO, reg) | (reg, ZERO) => Some(reg),
+                if let Some(reg) = match (self.isa.is_zero(rs1), self.isa.is_zero(rs2)) {
+                    (true, false) => Some(rs2),
+                    (false, true) => Some(rs1),
                     _ => None,
                 } && let Some(facts) = self.nonzero_implies_less.get(&reg)
                 {
@@ -537,37 +688,41 @@ impl AbstractState {
                 return rs1 != rs2 && !(a.lo == a.hi && a == b);
             }
             let op = match op {
-                BrOp::Blt | BrOp::Bge => {
-                    let (Some(left), Some(right)) = (a.negative(), b.negative()) else {
+                CondOp::Lt | CondOp::Ge => {
+                    let (Some(left), Some(right)) = (
+                        a.negative(self.isa.word_bits),
+                        b.negative(self.isa.word_bits),
+                    ) else {
                         return true;
                     };
                     if left != right {
-                        return taken == (left == (op == BrOp::Blt));
+                        return taken == (left == (op == CondOp::Lt));
                     }
-                    if op == BrOp::Blt {
-                        BrOp::Bltu
+                    if op == CondOp::Lt {
+                        CondOp::Ltu
                     } else {
-                        BrOp::Bgeu
+                        CondOp::Geu
                     }
                 }
                 _ => op,
             };
             let ordered = match (op, taken) {
-                (BrOp::Bltu, true) | (BrOp::Bgeu, false) => Some((rs1, rs2, 1i128)),
-                (BrOp::Bltu, false) | (BrOp::Bgeu, true) => Some((rs2, rs1, 0)),
+                (CondOp::Ltu, true) | (CondOp::Geu, false) => Some((rs1, rs2, 1i128)),
+                (CondOp::Ltu, false) | (CondOp::Geu, true) => Some((rs2, rs1, 0)),
                 _ => None,
             };
             if let Some((low, high, gap)) = ordered {
                 if let (Some(left), Some(right)) = (
-                    self.exact.reg(low).and_then(|e| e.as_var()),
-                    self.exact.reg(high).and_then(|e| e.as_var()),
+                    self.exact.reg_for(low, self.isa).and_then(|e| e.as_var()),
+                    self.exact.reg_for(high, self.isa).and_then(|e| e.as_var()),
                 ) {
                     self.value_differences
                         .entry((left, right))
                         .and_modify(|bound| *bound = (*bound).min(-gap))
                         .or_insert(-gap);
                 }
-                return self.differences.refine(low, high, -gap) && self.reduce_intervals();
+                return self.differences.refine(low, high, -gap, word_max)
+                    && self.reduce_intervals();
             }
         }
         true
@@ -580,9 +735,8 @@ impl AbstractState {
             .iter()
             .map(|(&pair, &bound)| (pair, bound))
             .collect();
-        // A simple path through the register relations has at most 31 edges.
-        // Bounding propagation also avoids iterating an inconsistent cycle indefinitely.
-        for _ in Reg::all() {
+        let rounds = tracked_regs(self.isa).len();
+        for _ in 0..rounds {
             let mut changed = false;
             for &((low, high), bound) in &facts {
                 let a = self.interval(low);
@@ -621,7 +775,7 @@ impl AbstractState {
     }
 
     fn narrow(&mut self, incoming: Self) {
-        for reg in Reg::all() {
+        for reg in tracked_regs(self.isa) {
             let old = self.interval(reg);
             let new = incoming.interval(reg);
             let bounds = Interval {
@@ -661,10 +815,14 @@ impl AbstractState {
     }
 
     fn join(&self, incoming: &Self, widen: bool) -> Self {
+        let isa = self.isa;
+        let top = Interval::top(isa.word_max);
         let exact = merge([&self.exact, &incoming.exact].into_iter());
+        let regs = tracked_regs(isa);
         let unsigned = UnsignedDomain(
-            Reg::all()
-                .filter(|&r| r != ZERO)
+            regs.iter()
+                .copied()
+                .filter(|&r| !isa.is_zero(r))
                 .filter_map(|r| {
                     let a = self.interval(r);
                     let b = incoming.interval(r);
@@ -675,12 +833,12 @@ impl AbstractState {
                             a.lo.min(b.lo)
                         },
                         hi: if widen && b.hi > a.hi {
-                            u64::MAX
+                            isa.word_max
                         } else {
                             a.hi.max(b.hi)
                         },
                     };
-                    (bounds != Interval::TOP).then_some((r, bounds))
+                    (bounds != top).then_some((r, bounds))
                 })
                 .collect(),
         );
@@ -694,7 +852,9 @@ impl AbstractState {
                 })
                 .collect(),
         );
-        let addresses = Reg::all()
+        let addresses = regs
+            .iter()
+            .copied()
             .filter_map(|reg| {
                 let left = self.relative_address(reg, 0)?;
                 let right = incoming.relative_address(reg, 0)?;
@@ -715,6 +875,7 @@ impl AbstractState {
             .collect();
         Self {
             exact,
+            isa,
             unsigned,
             differences,
             value_differences: self
@@ -737,8 +898,10 @@ impl AbstractState {
                 })
                 .collect(),
             addresses,
-            low_bits: Reg::all()
-                .filter(|&reg| reg != ZERO)
+            low_bits: regs
+                .iter()
+                .copied()
+                .filter(|&reg| !isa.is_zero(reg))
                 .filter_map(|reg| {
                     let bits = self.known_bits(reg).join(incoming.known_bits(reg));
                     (bits.count > 0).then_some((reg, bits))
@@ -748,7 +911,7 @@ impl AbstractState {
     }
 }
 
-pub(crate) fn analyze(func: &Func, start: State) -> Vec<Option<State>> {
+pub(crate) fn analyze(func: &MachineFunc, start: State) -> Vec<Option<State>> {
     analyze_detailed(func, start)
         .into_iter()
         .map(|entry| entry.map(|entry| entry.exact))
@@ -757,27 +920,26 @@ pub(crate) fn analyze(func: &Func, start: State) -> Vec<Option<State>> {
 
 /// Forward interpretation of the full CFG. The returned states are pre-states.
 /// Widen at the targets of reverse-postorder retreating edges, which cut every cycle.
-pub(crate) fn analyze_detailed(func: &Func, start: State) -> Vec<Option<AbstractState>> {
+pub(crate) fn analyze_detailed(func: &MachineFunc, start: State) -> Vec<Option<AbstractState>> {
     analyze_with_edges(func, start, &crate::chc::Edges::new())
 }
 
 pub(crate) fn analyze_with_edges(
-    func: &Func,
+    func: &MachineFunc,
     start: State,
     unreachable: &crate::chc::Edges,
 ) -> Vec<Option<AbstractState>> {
-    let cfg = Graph::new(func);
-    let mut states = vec![None; func.instrs.len()];
+    let mut states = vec![None; func.points.len()];
     if states.is_empty() {
         return Vec::new();
     }
     let mut rank = vec![usize::MAX; states.len()];
-    for (order, &node) in cfg.inner.reverse_postorder.iter().enumerate() {
+    for (order, &node) in func.reverse_postorder.iter().enumerate() {
         rank[node] = order;
     }
     let mut widening_points = vec![false; states.len()];
-    for &node in &cfg.inner.reverse_postorder {
-        for &next in &cfg.inner.successors[node] {
+    for &node in &func.reverse_postorder {
+        for &next in &func.successors[node] {
             if rank[next] <= rank[node] {
                 widening_points[next] = true;
             }
@@ -789,6 +951,7 @@ pub(crate) fn analyze_with_edges(
     queued[0] = true;
     let initial = AbstractState {
         exact: start,
+        isa: func.isa,
         unsigned: UnsignedDomain(BTreeMap::new()),
         differences: DifferenceBounds::default(),
         value_differences: BTreeMap::new(),
@@ -800,15 +963,15 @@ pub(crate) fn analyze_with_edges(
     let mut widened = false;
     while let Some(node) = pending.pop_front() {
         queued[node] = false;
-        let instr = &func.instrs[node].instr;
+        let point = &func.points[node];
         let mut state = states[node].as_ref().expect("queued CFG state").clone();
-        state.step(instr);
-        for &next in &cfg.inner.successors[node] {
+        state.step_point(point);
+        for &next in &func.successors[node] {
             if unreachable.contains(&(node, next)) {
                 continue;
             }
             let mut candidate = state.clone();
-            if !candidate.edge(instr, node, next) {
+            if !candidate.edge(&point.op, node, next) {
                 continue;
             }
             if let Some(old) = &states[next] {
@@ -834,18 +997,18 @@ pub(crate) fn analyze_with_edges(
         for _ in 0..2 {
             let mut incoming = vec![None; states.len()];
             incoming[0] = Some(initial.clone());
-            for &node in &cfg.inner.reverse_postorder {
+            for &node in &func.reverse_postorder {
                 let Some(mut state) = states[node].clone() else {
                     continue;
                 };
-                let instr = &func.instrs[node].instr;
-                state.step(instr);
-                for &next in &cfg.inner.successors[node] {
+                let point = &func.points[node];
+                state.step_point(point);
+                for &next in &func.successors[node] {
                     if unreachable.contains(&(node, next)) {
                         continue;
                     }
                     let mut edge = state.clone();
-                    if edge.edge(instr, node, next) {
+                    if edge.edge(&point.op, node, next) {
                         incoming[next] = Some(match &incoming[next] {
                             Some(previous) => previous.join(&edge, false),
                             None => edge,
@@ -866,10 +1029,13 @@ pub(crate) fn analyze_with_edges(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::machine::lower_rv64;
+    use nocompiler_typed::isa::{BrOp, IOp, Instr, Target as RvTarget};
 
     fn state() -> AbstractState {
         AbstractState {
             exact: super::super::entry(),
+            isa: IsaSpec::for_target(Target::Riscv64),
             unsigned: UnsignedDomain(BTreeMap::new()),
             differences: DifferenceBounds::default(),
             value_differences: BTreeMap::new(),
@@ -896,7 +1062,7 @@ scan:
         )
         .unwrap();
         let func = &program.funcs[0];
-        let states = analyze_detailed(func, super::super::entry());
+        let states = analyze_detailed(&MachineFunc::from_rv64(func), super::super::entry());
         assert_eq!(
             states[func.labels[".Lloop"]]
                 .as_ref()
@@ -913,12 +1079,12 @@ scan:
         state.constrain(c, Interval { lo: 2, hi: 2 });
         for (rs1, rs2) in [(a, b), (b, c)] {
             assert!(state.edge(
-                &Instr::Branch {
+                &lower_rv64(&Instr::Branch {
                     op: BrOp::Bltu,
                     rs1,
                     rs2,
-                    target: Target::Local(2)
-                },
+                    target: RvTarget::Local(2)
+                }),
                 0,
                 2,
             ));
@@ -933,8 +1099,8 @@ scan:
         let mut right = state();
         let (a, b, c, d) = (Reg(10), Reg(11), Reg(12), Reg(13));
         for (state, via) in [(&mut left, b), (&mut right, c)] {
-            assert!(state.differences.refine(a, via, -1));
-            assert!(state.differences.refine(via, d, 0));
+            assert!(state.differences.refine(a, via, -1, u64::MAX));
+            assert!(state.differences.refine(via, d, 0, u64::MAX));
         }
         let joined = left.join(&right, false);
         assert_eq!(joined.differences.0, BTreeMap::from([((a, d), -1)]));
@@ -945,12 +1111,16 @@ scan:
         let mut state = state();
         let (a, b) = (Reg(10), Reg(11));
         state.constrain(a, Interval { lo: 0, hi: 100 });
-        assert!(state.differences.refine(a, b, -3));
-        state.step(&Instr::IOp {
-            op: IOp::Addi,
-            rd: a,
-            rs1: a,
-            imm: 2,
+        assert!(state.differences.refine(a, b, -3, u64::MAX));
+        state.step_point(&MachinePoint {
+            line: 0,
+            op: lower_rv64(&Instr::IOp {
+                op: IOp::Addi,
+                rd: a,
+                rs1: a,
+                imm: 2,
+            }),
+            cmp: None,
         });
         assert_eq!(state.differences.0[&(a, b)], -1);
     }
@@ -966,12 +1136,16 @@ scan:
                 hi: u64::MAX,
             },
         );
-        state.step(&Instr::IOp {
-            op: IOp::Addi,
-            rd: reg,
-            rs1: reg,
-            imm: 1,
+        state.step_point(&MachinePoint {
+            line: 0,
+            op: lower_rv64(&Instr::IOp {
+                op: IOp::Addi,
+                rd: reg,
+                rs1: reg,
+                imm: 1,
+            }),
+            cmp: None,
         });
-        assert_eq!(state.interval(reg), Interval::TOP);
+        assert_eq!(state.interval(reg), Interval::top(u64::MAX));
     }
 }

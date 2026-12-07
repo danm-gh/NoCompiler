@@ -1,11 +1,18 @@
-//! Forward RV64 abstract interpretation for annotation candidates.
+//! ISA-generic forward abstract interpretation for annotation candidates.
 //! The linked-image checker validates emitted annotations.
+use crate::{
+    machine::{
+        CmpRhs, CmpUpdate, CondOp, FLAG_LHS, FLAG_RHS, IsaSpec, MachineFunc, MachineOp,
+        MachinePoint,
+    },
+    target::Target,
+};
 use nocompiler_typed::{
     asm::Func,
-    isa::*,
+    isa::{Instr, Reg, SP, ZERO},
     lin::{Lin, Var},
 };
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub type Nodes = BTreeSet<usize>;
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -22,116 +29,225 @@ pub fn entry() -> State {
 }
 impl State {
     pub fn reg(&self, reg: Reg) -> Option<Lin> {
-        if reg == ZERO {
+        self.reg_for(reg, IsaSpec::for_target(Target::Riscv64))
+    }
+
+    pub fn reg_for(&self, reg: Reg, isa: IsaSpec) -> Option<Lin> {
+        if isa.is_zero(reg) {
             Some(Lin::default())
         } else {
             self.regs.get(&reg).cloned()
         }
     }
-    pub fn after_call(&mut self) {
-        self.regs.retain(|r, _| r.is_preserved());
+
+    pub fn after_call_for(&mut self, isa: IsaSpec) {
+        self.regs.retain(|r, _| isa.is_preserved(*r));
         self.words.clear();
     }
-    pub fn edge_constant(
+
+    pub fn edge_constant_op(
         &self,
-        instr: &Instr,
+        op: &MachineOp,
         index: usize,
         successor: usize,
+        isa: IsaSpec,
     ) -> Option<(Reg, Lin)> {
-        if let Instr::Branch {
-            op: op @ (BrOp::Beq | BrOp::Bne),
+        if let MachineOp::Branch {
+            op: op @ (CondOp::Eq | CondOp::Ne),
             rs1,
             rs2,
-            target: Target::Local(target),
-        } = *instr
+            target,
+        } = *op
             && target != index + 1
-            && (successor == target) == (op == BrOp::Beq)
+            && (successor == target) == (op == CondOp::Eq)
         {
-            match (self.reg(rs1), self.reg(rs2)) {
-                (Some(value), _) if value.as_const().is_some() && rs2 != ZERO => Some((rs2, value)),
-                (_, Some(value)) if value.as_const().is_some() && rs1 != ZERO => Some((rs1, value)),
+            match (self.reg_for(rs1, isa), self.reg_for(rs2, isa)) {
+                (Some(value), _) if value.as_const().is_some() && !isa.is_zero(rs2) => {
+                    Some((rs2, value))
+                }
+                (_, Some(value)) if value.as_const().is_some() && !isa.is_zero(rs1) => {
+                    Some((rs1, value))
+                }
                 _ => None,
             }
         } else {
             None
         }
     }
-    pub fn step(&mut self, instr: &Instr, opaque: Option<Var>) {
-        let out = match *instr {
-            Instr::IOp {
-                op: IOp::Addi,
-                rs1,
-                imm,
-                ..
-            } => self.reg(rs1).and_then(|v| v.add_const(imm.into())),
-            Instr::Shift {
-                op: ShOp::Slli,
-                rs1,
-                sh,
-                ..
-            } => self.reg(rs1).and_then(|v| v.scale(1i128 << sh)),
-            Instr::ROp {
-                op: op @ (ROp::Add | ROp::Sub),
-                rs1,
-                rs2,
-                ..
+
+    pub fn step_point(&mut self, point: &MachinePoint, isa: IsaSpec, opaque: Option<Var>) {
+        // Snapshot pre-step comparison operands before `op` can overwrite them (e.g. `subs x9, x9, #1`).
+        let cmp_snapshot = match point.cmp {
+            Some(CmpUpdate::Sub { lhs, rhs }) => {
+                let l = self.reg_for(lhs, isa);
+                let r = match rhs {
+                    CmpRhs::Reg(reg) => self.reg_for(reg, isa),
+                    CmpRhs::Imm(imm) => Some(Lin::konst(imm.into())),
+                };
+                Some(Some((l, r)))
+            }
+            Some(CmpUpdate::Clear) => Some(None),
+            None => None,
+        };
+
+        let word_bytes = i128::from(isa.word_bytes);
+        let mut handled = false;
+        let out = match &point.op {
+            MachineOp::Nop | MachineOp::Branch { .. } => {
+                handled = true;
+                None
+            }
+            MachineOp::AddImm { rs1, imm, .. } => self
+                .reg_for(*rs1, isa)
+                .and_then(|v| v.add_const((*imm).into())),
+            MachineOp::ShlImm { rs1, sh, .. } => {
+                self.reg_for(*rs1, isa).and_then(|v| v.scale(1i128 << sh))
+            }
+            MachineOp::AddReg { rs1, rs2, sub, .. } => self
+                .reg_for(*rs1, isa)
+                .zip(self.reg_for(*rs2, isa))
+                .and_then(|(a, b)| if *sub { a.sub(&b) } else { a.add(&b) }),
+            MachineOp::AddShl {
+                rs1, rs2, shl, sub, ..
             } => self
-                .reg(rs1)
-                .zip(self.reg(rs2))
-                .and_then(|(a, b)| if op == ROp::Add { a.add(&b) } else { a.sub(&b) }),
-            _ if low_bit_mask(instr) => opaque.map(Lin::var),
-            Instr::Lui { imm, .. } => Some(Lin::konst(((imm << 12) as i32).into())),
-            Instr::Load {
-                op: LdOp::Ld,
-                rs1,
-                off,
+                .reg_for(*rs1, isa)
+                .zip(self.reg_for(*rs2, isa).and_then(|b| b.scale(1i128 << shl)))
+                .and_then(|(a, b)| if *sub { a.sub(&b) } else { a.add(&b) }),
+            op if op.low_bit_mask() => opaque.map(Lin::var),
+            MachineOp::Const { imm, .. } => Some(Lin::konst((*imm).into())),
+            MachineOp::Load {
+                rd,
+                base,
+                offset,
+                width,
+                writeback,
                 ..
-            } => address(self, rs1, off)
-                .and_then(word_key)
-                .and_then(|key| self.words.get(&key).cloned()),
-            Instr::Store { op, rs1, rs2, off } => {
-                let key = address(self, rs1, off).and_then(word_key);
-                self.words.retain(|&(base, start), _| {
-                    key.is_some_and(|(v, offset)| {
-                        base == v
-                            && (start + 8 <= offset || offset + i128::from(op.width()) <= start)
+            } => {
+                let loaded = if *width == isa.word_bytes {
+                    address_for(self, *base, *offset, isa)
+                        .and_then(word_key)
+                        .and_then(|key| self.words.get(&key).cloned())
+                } else {
+                    None
+                };
+                if let Some(delta) = *writeback {
+                    let updated = self
+                        .reg_for(*base, isa)
+                        .and_then(|v| v.add_const(delta.into()));
+                    if let Some(val) = updated {
+                        self.regs.insert(*base, val);
+                    } else {
+                        self.regs.remove(base);
+                    }
+                }
+                if !isa.is_zero(*rd) {
+                    if let Some(val) = loaded {
+                        self.regs.insert(*rd, val);
+                    } else {
+                        self.regs.remove(rd);
+                    }
+                }
+                handled = true;
+                None
+            }
+            MachineOp::Store {
+                rs,
+                base,
+                offset,
+                width,
+                writeback,
+            } => {
+                let key = address_for(self, *base, *offset, isa).and_then(word_key);
+                self.words.retain(|&(b, start), _| {
+                    key.is_some_and(|(v, off)| {
+                        b == v && (start + word_bytes <= off || off + i128::from(*width) <= start)
                     })
                 });
-                if let (StOp::Sd, Some(key), Some(value)) = (op, key, self.reg(rs2)) {
+                if *width == isa.word_bytes
+                    && let (Some(key), Some(value)) = (key, self.reg_for(*rs, isa))
+                {
                     self.words.insert(key, value);
                 }
-                return;
+                if let Some(delta) = *writeback {
+                    let updated = self
+                        .reg_for(*base, isa)
+                        .and_then(|v| v.add_const(delta.into()));
+                    if let Some(val) = updated {
+                        self.regs.insert(*base, val);
+                    } else {
+                        self.regs.remove(base);
+                    }
+                }
+                handled = true;
+                None
             }
-            Instr::CallPair { .. }
-            | Instr::Jal {
-                target: Target::Symbol(_),
-                ..
+            MachineOp::Call { .. } => {
+                self.after_call_for(isa);
+                handled = true;
+                None
             }
-            | Instr::Jalr { rd: RA, .. }
-            | Instr::Ecall => {
-                self.after_call();
-                return;
+            MachineOp::Clobber {
+                clobbers,
+                writeback,
+            } => {
+                for r in clobbers {
+                    self.regs.remove(r);
+                }
+                if let Some((base, delta)) = *writeback {
+                    let updated = self
+                        .reg_for(base, isa)
+                        .and_then(|v| v.add_const(delta.into()));
+                    if let Some(val) = updated {
+                        self.regs.insert(base, val);
+                    } else {
+                        self.regs.remove(&base);
+                    }
+                }
+                handled = true;
+                None
             }
             _ => None,
         };
-        if let Some(rd) = instr.rd() {
+        if !handled
+            && let Some(rd) = point.op.rd()
+            && !isa.is_zero(rd)
+        {
             if let Some(value) = out {
                 self.regs.insert(rd, value);
             } else {
                 self.regs.remove(&rd);
             }
         }
+        match cmp_snapshot {
+            Some(Some((l, r))) => {
+                if let Some(v) = l {
+                    self.regs.insert(FLAG_LHS, v);
+                } else {
+                    self.regs.remove(&FLAG_LHS);
+                }
+                if let Some(v) = r {
+                    self.regs.insert(FLAG_RHS, v);
+                } else {
+                    self.regs.remove(&FLAG_RHS);
+                }
+            }
+            Some(None) => {
+                self.regs.remove(&FLAG_LHS);
+                self.regs.remove(&FLAG_RHS);
+            }
+            None => {}
+        }
     }
 }
 
-pub fn low_bit_mask(instr: &Instr) -> bool {
-    matches!(*instr, Instr::IOp { op: IOp::Andi, imm, .. }
-        if imm > 0 && (imm as u64 + 1).is_power_of_two())
+pub fn address(state: &State, base: Reg, offset: i64) -> Option<Lin> {
+    address_for(state, base, offset, IsaSpec::for_target(Target::Riscv64))
 }
 
-pub fn address(state: &State, base: Reg, offset: i64) -> Option<Lin> {
-    state.reg(base)?.add_const(offset.into())
+pub fn address_for(state: &State, base: Reg, offset: i64, isa: IsaSpec) -> Option<Lin> {
+    state.reg_for(base, isa)?.add_const(offset.into())
 }
+
 pub fn word_key(value: Lin) -> Option<(Var, i128)> {
     let (var, coef) = value.terms.first_key_value()?;
     (value.terms.len() == 1 && *coef == 1).then_some((*var, value.konst))
@@ -149,12 +265,12 @@ pub fn call(instr: &Instr) -> Option<(&str, bool)> {
     match instr {
         Instr::CallPair {
             rd,
-            target: Target::Symbol(name),
+            target: nocompiler_typed::isa::Target::Symbol(name),
             ..
         }
         | Instr::Jal {
             rd,
-            target: Target::Symbol(name),
+            target: nocompiler_typed::isa::Target::Symbol(name),
         } => Some((name, *rd == ZERO)),
         _ => None,
     }
@@ -182,14 +298,19 @@ pub struct AffineJoin {
 /// Find the integer line through incoming pairs of affine values. The
 /// symbolic components must be fixed across edges; only the distance along
 /// the line can vary.
-pub fn affine_join(incoming: &[&State], anchor: Reg, related: Reg) -> Option<AffineJoin> {
-    let a = incoming.first()?.reg(anchor)?;
-    let b = incoming.first()?.reg(related)?;
+pub fn affine_join_for(
+    incoming: &[&State],
+    anchor: Reg,
+    related: Reg,
+    isa: IsaSpec,
+) -> Option<AffineJoin> {
+    let a = incoming.first()?.reg_for(anchor, isa)?;
+    let b = incoming.first()?.reg_for(related, isa)?;
     let offsets: Vec<_> = incoming
         .iter()
         .map(|state| {
-            let x = state.reg(anchor)?.sub(&a)?.as_const()?;
-            let y = state.reg(related)?.sub(&b)?.as_const()?;
+            let x = state.reg_for(anchor, isa)?.sub(&a)?.as_const()?;
+            let y = state.reg_for(related, isa)?.sub(&b)?.as_const()?;
             Some((x, y))
         })
         .collect::<Option<_>>()?;
@@ -224,64 +345,6 @@ pub fn affine_join(incoming: &[&State], anchor: Reg, related: Reg) -> Option<Aff
     })
 }
 
-pub struct Graph {
-    inner: nocompiler_typed::cfg::ControlFlow,
-}
-impl Graph {
-    pub fn new(func: &Func) -> Self {
-        Self {
-            inner: nocompiler_typed::cfg::ControlFlow::new(func),
-        }
-    }
-    pub fn natural_loops(&self) -> BTreeMap<usize, (Nodes, Nodes)> {
-        let mut bodies: BTreeMap<_, _> =
-            nocompiler_typed::cfg::loop_bodies(&self.inner.predecessors, &self.inner.back_edges)
-                .into_iter()
-                .map(|(head, body)| (head, (Nodes::new(), body)))
-                .collect();
-        for &(latch, head) in &self.inner.back_edges {
-            if let Some((latches, _)) = bodies.get_mut(&head) {
-                latches.insert(latch);
-            }
-        }
-        bodies
-    }
-    pub fn order(&self, loops: &BTreeMap<usize, (Nodes, Nodes)>) -> Option<Schedule> {
-        let mut preds: Vec<Nodes> = self
-            .inner
-            .predecessors
-            .iter()
-            .map(|p| p.iter().copied().collect())
-            .collect();
-        let reachable: Nodes = self.inner.reverse_postorder.iter().copied().collect();
-        let mut successors = vec![vec![]; preds.len()];
-        for &node in &reachable {
-            if let Some((latches, _)) = loops.get(&node) {
-                preds[node].retain(|p| !latches.contains(p));
-            }
-            for &p in &preds[node] {
-                successors[p].push(node);
-            }
-        }
-        let mut pending: VecDeque<_> = reachable
-            .iter()
-            .copied()
-            .filter(|&n| preds[n].is_empty())
-            .collect();
-        let mut degrees: Vec<_> = preds.iter().map(Nodes::len).collect();
-        let mut order = vec![];
-        while let Some(node) = pending.pop_front() {
-            order.push(node);
-            for &next in &successors[node] {
-                degrees[next] -= 1;
-                if degrees[next] == 0 {
-                    pending.push_back(next);
-                }
-            }
-        }
-        (order.len() == reachable.len()).then_some(Schedule { preds, order })
-    }
-}
 pub struct Schedule {
     pub preds: Vec<Nodes>,
     pub order: Vec<usize>,
@@ -296,12 +359,29 @@ pub(crate) use domain::{
     AbstractState, RelativeAddress, analyze, analyze_detailed, analyze_with_edges,
 };
 
+pub(crate) fn analyze_rv64(func: &Func, start: State) -> Vec<Option<State>> {
+    analyze(&MachineFunc::from_rv64(func), start)
+}
+
+pub(crate) fn analyze_detailed_rv64(func: &Func, start: State) -> Vec<Option<AbstractState>> {
+    analyze_detailed(&MachineFunc::from_rv64(func), start)
+}
+
+pub(crate) fn analyze_with_edges_rv64(
+    func: &Func,
+    start: State,
+    unreachable: &crate::chc::Edges,
+) -> Vec<Option<AbstractState>> {
+    analyze_with_edges(&MachineFunc::from_rv64(func), start, unreachable)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn affine_join_accepts_distinct_steps_and_rejects_non_collinear_values() {
+        let isa = IsaSpec::for_target(Target::Riscv64);
         let (a, b) = (Reg(10), Reg(11));
         let (p, n) = (Lin::var(Var(0)), Lin::var(Var(1)));
         let mut states: Vec<_> = [0, 7, 12]
@@ -315,12 +395,12 @@ mod tests {
             })
             .collect();
         let refs: Vec<_> = states.iter().collect();
-        let join = affine_join(&refs, a, b).unwrap();
+        let join = affine_join_for(&refs, a, b, isa).unwrap();
         assert_eq!(join.steps, [6, -4]);
         assert_eq!((join.min, join.max), (0, 12));
 
         states[2].regs.insert(b, n.add_const(-47).unwrap());
         let refs: Vec<_> = states.iter().collect();
-        assert!(affine_join(&refs, a, b).is_none());
+        assert!(affine_join_for(&refs, a, b, isa).is_none());
     }
 }

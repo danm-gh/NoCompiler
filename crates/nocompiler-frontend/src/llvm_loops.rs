@@ -497,14 +497,22 @@ fn counter_count(
 }
 
 /// Unsigned bounds `[lower, upper)` on every value the function returns.
+#[cfg(test)]
 pub fn return_range(function: &Function) -> Option<(u64, u64)> {
+    return_range_for(function, 64)
+}
+
+/// Unsigned bounds `[lower, upper)` on every value the function returns, for a `word_bits`-bit word.
+pub fn return_range_for(function: &Function, word_bits: u8) -> Option<(u64, u64)> {
     if function.result != Type::Word {
         return None;
     }
-    const FULL: (u128, u128) = (0, 1 << 64);
+    let word_bits_u32 = u32::from(word_bits);
+    let full: (u128, u128) = (0, 1u128 << word_bits_u32);
     let defs = definitions(function);
     let mut ranges = BTreeMap::<Id, (u128, u128)>::new();
-    let unsigned = |c: i128| u128::from(c as u64);
+    let mask = full.1 - 1;
+    let unsigned = |c: i128| (c as u128) & mask;
     let hull = |a: (u128, u128), b: (u128, u128)| (a.0.min(b.0), a.1.max(b.1));
     // Phis can depend on later blocks; a few passes reach the values used here.
     for _ in 0..4 {
@@ -515,28 +523,30 @@ pub fn return_range(function: &Function) -> Option<(u64, u64)> {
                 Operand::Value(id) => ranges.get(&id).copied(),
             };
             let value = match **instruction {
-                Instruction::ZeroExtend(_, bits) if bits < 64 => Some((0, 1u128 << bits)),
+                Instruction::ZeroExtend(_, bits) if bits < word_bits_u32 => {
+                    Some((0, 1u128 << bits))
+                }
                 Instruction::And(_, a, b) => {
                     let (a, b) = (range(&ranges, a), range(&ranges, b));
                     a.or(b).map(|_| {
-                        let upper = a.unwrap_or(FULL).1.min(b.unwrap_or(FULL).1);
+                        let upper = a.unwrap_or(full).1.min(b.unwrap_or(full).1);
                         (0, upper)
                     })
                 }
                 Instruction::UnsignedRemainder(_, a, Operand::Constant(c)) if c > 0 => {
-                    let upper = range(&ranges, a).unwrap_or(FULL).1.min(unsigned(c));
+                    let upper = range(&ranges, a).unwrap_or(full).1.min(unsigned(c));
                     Some((0, upper))
                 }
                 Instruction::LogicalShiftRight(_, a, Operand::Constant(c))
-                    if (1..64).contains(&c) =>
+                    if (1..i128::from(word_bits)).contains(&c) =>
                 {
-                    let upper = range(&ranges, a).unwrap_or(FULL).1;
+                    let upper = range(&ranges, a).unwrap_or(full).1;
                     Some((0, upper.div_ceil(1 << c)))
                 }
                 Instruction::Add(_, a, b) => range(&ranges, a)
                     .zip(range(&ranges, b))
                     .map(|(a, b)| (a.0 + b.0, a.1 + b.1 - 1))
-                    .filter(|r| r.1 <= FULL.1),
+                    .filter(|r| r.1 <= full.1),
                 Instruction::Select(_, a, b) => range(&ranges, a)
                     .zip(range(&ranges, b))
                     .map(|(a, b)| hull(a, b)),
@@ -569,7 +579,7 @@ pub fn return_range(function: &Function) -> Option<(u64, u64)> {
             _ => None,
         })
         .reduce(|a, b| a.zip(b).map(|(a, b)| hull(a, b)))??;
-    (lower < upper && upper < FULL.1)
+    (lower < upper && upper < full.1)
         .then(|| Some((u64::try_from(lower).ok()?, u64::try_from(upper).ok()?)))
         .flatten()
 }

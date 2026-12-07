@@ -118,3 +118,18 @@ root = "A64Exec"
 name = "A64ExecTools"
 srcDir = "tools"
 globs = ["A64Exec.+"]
+
+# The hand-written equivalence proof of the unzip crc32 rewrite
+# (benchmarks/optimization/unzip/README.md); not a default target:
+# `lake build UnzipProof` or one module, e.g. `lake build Unzip.Equiv`.
+[[lean_lib]]
+name = "UnzipProof"
+srcDir = "../benchmarks/optimization/unzip/lean"
+globs = ["Unzip.+"]
+
+# The kernel's check that unzip's `.text` words are the two files' bytes (H-bind; ~5 min).
+# Opt-in, not imported by UnzipProof: `lake build UnzipBind`.
+[[lean_lib]]
+name = "UnzipBind"
+srcDir = "../benchmarks/optimization/unzip/lean"
+globs = ["UnzipBind.+"]

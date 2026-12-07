@@ -12,7 +12,7 @@ and `nocompiler-rel` binaries take the same arguments as the unified commands.
 | `typed` | `skeleton`, `annotate`, `verify-text`, `image-proof` | turn a compiled function into checkable typed assembly tied to the object's bytes; `image-proof` exports a linked address range as a Lean module ([details](../implementation/relational-checker.md#linked-code-ranges-typed-image-proof)) |
 | `proof` | `export`, `check`, `inspect` | Lean artifacts: export definitions and open obligations, check a hand proof, show a theorem's statement and axioms |
 | `export` | | Lean definitions of a program's region (and a candidate) with their binding to the ELF bytes, for proofs written against the library ([guide](../guides/lean-library.md#2-the-program-as-lean-data)); independent of checker verdicts |
-| `compile` | | C, C++ or Rust source → checked RV64 code ([frontend](../guides/compile.md)) |
+| `compile` | | C, C++ or Rust source → checked RV64, AArch64 or Thumb-2 code ([frontend](../guides/compile.md)) |
 | `analyze` | `info`, `funcs`, `disasm`, `decompile`, `diff`, … | the binary analysis toolkit; nothing it computes is an input to a proof |
 
 The verbs mean the same thing in every group:

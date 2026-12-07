@@ -3,9 +3,11 @@ use crate::{
     contract_ir::{Access, Expr, Input, Summary},
     contracts::Layout,
     flow::{
-        ENTRY_SP, State, access, address, analyze, analyze_detailed, analyze_with_edges, call,
-        calls, entry,
+        ENTRY_SP, State, access, address, analyze_detailed_rv64, analyze_rv64,
+        analyze_with_edges_rv64, call, calls, entry,
     },
+    machine::MachineFunc,
+    target::Target,
 };
 use nocompiler_typed::{
     asm::Func,
@@ -202,7 +204,7 @@ fn symbolic_accesses(
     let demands = func
         .instrs
         .iter()
-        .zip(analyze_detailed(func, entry_state))
+        .zip(analyze_detailed_rv64(func, entry_state))
         .map(|(point, state)| {
             let mut demands = BTreeSet::new();
             let Some(state) = state else { return demands };
@@ -296,7 +298,7 @@ pub fn requirements(
                     || matches!(p.instr, Instr::Jalr {rd,..} if rd != nocompiler_typed::isa::ZERO)
             }) {
                 let unreachable = solver
-                    .map(|path| crate::chc::unreachable(f, path))
+                    .map(|path| crate::chc::unreachable(&MachineFunc::from_rv64(f), path))
                     .unwrap_or_default();
                 if !unreachable.is_empty() {
                     refined.insert(f.name.clone(), unreachable.len());
@@ -304,7 +306,7 @@ pub fn requirements(
                 for ((point, state), regions) in f
                     .instrs
                     .iter()
-                    .zip(analyze_with_edges(f, start, &unreachable))
+                    .zip(analyze_with_edges_rv64(f, start, &unreachable))
                     .zip(&mut demands)
                 {
                     let Some(state) = state else { continue };
@@ -370,8 +372,8 @@ pub fn requirements(
     (all, refined)
 }
 
-fn frame(func: &Func, requirements: &Requirements) -> (i128, String) {
-    let states = analyze(func, entry());
+fn frame(func: &Func, requirements: &Requirements, target: Target) -> (i128, String) {
+    let states = analyze_rv64(func, entry());
     let depth = |state: &State| {
         state
             .reg(SP)?
@@ -389,14 +391,18 @@ fn frame(func: &Func, requirements: &Requirements) -> (i128, String) {
     };
     // The frame rule permits one fixed allocation depth on each path.
     let mut allocated = depths.into_iter().filter(|&depth| depth != 0);
+    let align = target.stack_align();
     let Some(size) = allocated
         .next()
-        .filter(|&depth| depth > 0 && depth % 16 == 0)
+        .filter(|&depth| depth > 0 && depth % align == 0)
     else {
         return (0, String::new());
     };
     if allocated.next().is_some() {
         return (0, String::new());
+    }
+    if !target.emits_frame_clause() {
+        return (size, String::new());
     }
     let mut taken = BTreeSet::new();
     let mut accesses = BTreeSet::new();
@@ -469,10 +475,11 @@ pub fn stack(
     funcs: &[Func],
     requirements: &Requirements,
     mut budgets: BTreeMap<String, i128>,
+    target: Target,
 ) -> BTreeMap<String, String> {
     let frames: BTreeMap<_, _> = funcs
         .iter()
-        .map(|f| (f.name.clone(), frame(f, requirements)))
+        .map(|f| (f.name.clone(), frame(f, requirements, target)))
         .collect();
     loop {
         let ready: Vec<_> = funcs

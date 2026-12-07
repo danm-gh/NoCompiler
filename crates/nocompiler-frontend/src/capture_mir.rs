@@ -448,9 +448,12 @@ impl<'tcx> Analyzer<'_, 'tcx> {
             Some((start, start.checked_add(bytes)?))
         };
         if let Some((start, end)) = span() {
+            let word_bytes = crate::current_target().word_bytes();
             let separate = |base, word: u64| {
-                start == end || (base == argument
-                    && (word >= end || word.checked_add(8).is_some_and(|limit| limit <= start)))
+                start == end
+                    || (base == argument
+                        && (word >= end
+                            || word.checked_add(word_bytes).is_some_and(|limit| limit <= start)))
             };
             state.fields.retain(|&(base, word), _| separate(base, word));
             state.initialized.retain(|&(base, word)| separate(base, word));
@@ -592,7 +595,9 @@ impl<'tcx> Analyzer<'_, 'tcx> {
                                 &Expr::constant(offset.into()),
                                 &Expr::constant(size.into()),
                             );
-                            if size == 8 && crate::word_integer(self.place_ty(*place)).is_some() {
+                            if size == crate::current_target().word_bytes()
+                                && crate::word_integer(self.place_ty(*place)).is_some()
+                            {
                                 state.initialized.insert((argument, offset));
                                 if let Some(Value::Scalar(expr)) = value {
                                     state.fields.insert((argument, offset), expr);

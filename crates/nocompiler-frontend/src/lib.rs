@@ -5,8 +5,10 @@
 pub use compile::main as compile;
 
 // The rustc adapter encodes layouts; this binary decodes them.
+mod a64_arch;
 #[allow(dead_code)]
 mod abi;
+mod arch;
 mod build;
 mod c_types;
 mod chc;
@@ -24,10 +26,15 @@ mod llvm_ir;
 mod llvm_loops;
 mod llvm_regions;
 mod loops;
+mod machine;
 mod memory;
 mod noreturn;
 mod scope;
 mod source_annotations;
+mod target;
+mod thumb_arch;
+
+use crate::target::Target;
 
 use nocompiler_typed::{asm, formula::Formula, lin::Names, presburger, sig};
 use serde_json::{Value, json};
@@ -226,7 +233,7 @@ fn symbol_kind(line: &str) -> Option<(&str, &str)> {
     let (symbol, kind) = directive(line, ".type")?.split_once(',')?;
     Some((symbol.trim(), kind.trim()))
 }
-fn select(source: &str, selected: &BTreeSet<String>) -> (String, BTreeSet<String>) {
+fn select(source: &str, selected: &BTreeSet<String>, target: Target) -> (String, BTreeSet<String>) {
     let mut body = String::new();
     let mut found = BTreeSet::new();
     let mut keep = true;
@@ -240,7 +247,12 @@ fn select(source: &str, selected: &BTreeSet<String>) -> (String, BTreeSet<String
         if debug {
             continue;
         }
-        if let Some((name, "@function")) = symbol_kind(line) {
+        if target == Target::Aarch64 && directive(line, ".loc").is_some() {
+            continue;
+        }
+        if let Some((name, kind)) = symbol_kind(line)
+            && target.is_function_symbol_kind(kind)
+        {
             keep = selected.contains(name);
             if keep {
                 found.insert(name.into());
@@ -260,7 +272,7 @@ fn select(source: &str, selected: &BTreeSet<String>) -> (String, BTreeSet<String
 const COMPACT_SPAN: u64 = 16 * 1024;
 
 /// The selected functions and their direct callees, if they lie far apart in the image.
-fn compact_order(image: &build::Build, targets: &TextMap) -> Option<Vec<String>> {
+fn compact_order(image: &build::Build, targets: &TextMap, target: Target) -> Option<Vec<String>> {
     let global: BTreeSet<_> = image
         .assembly
         .lines()
@@ -271,19 +283,17 @@ fn compact_order(image: &build::Build, targets: &TextMap) -> Option<Vec<String>>
         .filter(|name| image.symbols.contains_key(*name) && global.contains(name.as_str()))
         .cloned()
         .collect();
-    let (body, _) = select(&image.assembly, &selected);
-    let program = parse(&body).ok()?;
+    let (body, _) = select(&image.assembly, &selected, target);
+    let program = arch::Program::parse_all(&body, target)?;
     // Callees come first: the word after a checked function, where a last call to a
     // function that never returns would return to, must lie outside its callees.
     let mut order: Vec<String> = vec![];
-    for func in &program.funcs {
-        for (callee, _) in flow::calls(func) {
-            if image.symbols.contains_key(callee)
-                && !selected.contains(callee)
-                && !order.iter().any(|n| n == callee)
-            {
-                order.push(callee.to_owned());
-            }
+    for (callee, _) in program.all_calls() {
+        if image.symbols.contains_key(callee)
+            && !selected.contains(callee)
+            && !order.iter().any(|n| n == callee)
+        {
+            order.push(callee.to_owned());
         }
     }
     order.extend(targets.values().filter(|n| selected.contains(*n)).cloned());
@@ -326,7 +336,100 @@ fn checker_attempt(
     Ok((output, attempt))
 }
 
-fn retain_checker_artifacts(attempt: &Path, dir: &Path, report: &mut Value) -> Result<()> {
+fn checker_lean_id(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+fn sanitize_rust_path_id(path: &str) -> String {
+    let mut out = String::new();
+    let mut prev_underscore = false;
+    for ch in path.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch);
+            prev_underscore = false;
+        } else if !prev_underscore && !out.is_empty() {
+            out.push('_');
+            prev_underscore = true;
+        }
+    }
+    while out.ends_with('_') {
+        out.pop();
+    }
+    if out.is_empty() { "fn".to_owned() } else { out }
+}
+
+/// Map checker-generated mangled theorem identifiers (`meets_<mangled>`) to readable theorem
+/// identifiers derived from the requested Rust paths (`meets_<path>`), ensuring uniqueness.
+fn theorem_renames(targets: &TextMap) -> BTreeMap<String, String> {
+    let mut used: BTreeSet<String> = targets
+        .iter()
+        .filter(|(path, symbol)| path == symbol)
+        .map(|(_, symbol)| checker_lean_id(symbol))
+        .collect();
+    let mut renames = BTreeMap::new();
+    for (path, symbol) in targets {
+        if path == symbol {
+            continue;
+        }
+        let mangled = checker_lean_id(symbol);
+        let base = sanitize_rust_path_id(path);
+        let mut readable = base.clone();
+        let mut suffix = 2usize;
+        while !used.insert(readable.clone()) {
+            readable = format!("{base}_{suffix}");
+            suffix += 1;
+        }
+        if mangled != readable {
+            renames.insert(format!("meets_{mangled}"), format!("meets_{readable}"));
+        }
+    }
+    renames
+}
+
+/// Replace exact Lean identifiers (bounded by non-identifier characters) in `text`.
+fn replace_lean_idents(text: &str, renames: &BTreeMap<String, String>) -> String {
+    if renames.is_empty() {
+        return text.to_owned();
+    }
+    let is_ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let mut result = text.to_owned();
+    for (old, new) in renames {
+        let mut out = String::with_capacity(result.len());
+        let bytes = result.as_bytes();
+        let mut pos = 0;
+        while let Some(rel) = result[pos..].find(old.as_str()) {
+            let start = pos + rel;
+            let end = start + old.len();
+            let before_ok = start == 0 || !is_ident(bytes[start - 1]);
+            let after_ok = end == bytes.len() || !is_ident(bytes[end]);
+            out.push_str(&result[pos..start]);
+            if before_ok && after_ok {
+                out.push_str(new);
+            } else {
+                out.push_str(old);
+            }
+            pos = end;
+        }
+        out.push_str(&result[pos..]);
+        result = out;
+    }
+    result
+}
+
+fn retain_checker_artifacts(
+    attempt: &Path,
+    dir: &Path,
+    report: &mut Value,
+    renames: &BTreeMap<String, String>,
+) -> Result<()> {
     for function in report["functions"].as_array_mut().into_iter().flatten() {
         if let Some(module) = function.pointer_mut("/evidence/lean_module")
             && let Some(path) = module.as_str().map(Path::new)
@@ -335,11 +438,24 @@ fn retain_checker_artifacts(attempt: &Path, dir: &Path, report: &mut Value) -> R
         {
             *module = json!(dir.join(name));
         }
+        if !renames.is_empty()
+            && let Some(theorem) = function.pointer_mut("/evidence/theorem")
+            && let Some(text) = theorem.as_str()
+        {
+            *theorem = json!(replace_lean_idents(text, renames));
+        }
     }
     for filename in ["Proof.lean", "Proof.lean.certs.lean"] {
         let path = attempt.join(filename);
         if path.is_file() {
-            fs::rename(path, dir.join(filename))?;
+            let dest = dir.join(filename);
+            if renames.is_empty() {
+                fs::rename(path, dest)?;
+            } else {
+                let contents = fs::read_to_string(&path)?;
+                fs::write(dest, replace_lean_idents(&contents, renames))?;
+                fs::remove_file(path)?;
+            }
         }
     }
     write_json(&dir.join("ledger.json"), report)
@@ -400,6 +516,9 @@ fn refine_invariants(
     selected: &BTreeSet<String>,
     dir: &Path,
     checker: &Checker,
+    image: &Path,
+    lean_dir: &Path,
+    target: Target,
 ) -> Result<(contracts::Rules, Value)> {
     const ROUNDS: usize = 6;
     let mut refuted = BTreeMap::<String, String>::new();
@@ -416,21 +535,34 @@ fn refine_invariants(
             &source,
             assemble(&generated.signatures, &generated.annotations),
         )?;
+        let mut command = checker.command();
+        command.arg("check").arg(&source);
+        if target != Target::Riscv64 {
+            command.args(["--target", target.as_str()]);
+        }
+        if target.requires_image_for_ledger() {
+            command.arg("--image").arg(image);
+            command.arg("--lean-dir").arg(lean_dir);
+        }
         let (output, attempt) = checker_attempt(
-            checker
-                .command()
-                .arg("check")
-                .arg(&source)
-                .stdout(Stdio::null()),
+            command.stdout(Stdio::null()).stderr(Stdio::piped()),
             dir,
             false,
         )?;
         let ledger = attempt.path().join("ledger.json");
+        let stderr_text = String::from_utf8_lossy(&output.stderr);
+        if target == Target::Thumb
+            && output.status.code() == Some(1)
+            && !ledger.is_file()
+            && let Some((synthesized, _)) = parse_thumb_rejection(&stderr_text, &source)
+        {
+            write_json(&ledger, &synthesized)?;
+        }
         if !matches!(output.status.code(), Some(0 | 1)) || !ledger.is_file() {
             return Err(format!(
                 "checker failed during invariant refinement ({}): {}",
                 output.status,
-                String::from_utf8_lossy(&output.stderr).trim()
+                stderr_text.trim()
             )
             .into());
         }
@@ -519,8 +651,15 @@ fn elf_digest(path: &Path) -> Result<String> {
 fn arithmetic_entry_status(
     surface: &nocompiler_typed::syntax::SSig,
     line: usize,
+    target: Target,
 ) -> Result<&'static str> {
-    let signature = sig::resolve(surface, line, &mut Names::default())?;
+    let signature = sig::resolve_for(
+        surface,
+        line,
+        &mut Names::default(),
+        &sig::Scope::new(),
+        target.typed_target(),
+    )?;
     Ok(match presburger::prove(&signature.pre, &Formula::False) {
         presburger::Verdict::Proved => "contradictory",
         presburger::Verdict::Refuted => "satisfiable",
@@ -553,7 +692,7 @@ fn reached_checker(status: &str) -> bool {
     )
 }
 
-fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
+fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target) -> Result<u8> {
     let reviewed: Option<TextMap> = args
         .entry_contracts
         .as_ref()
@@ -575,13 +714,19 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
     }
     let build_started = std::time::Instant::now();
     let mut source_requirements = BTreeMap::new();
-    let (image, targets, mut layouts, mir, unsupported, frontend_report, no_mir_hints) =
+    let (image, targets, mut layouts, mir, mut unsupported, frontend_report, no_mir_hints) =
         match frontend {
             Frontend::Rust(rust) => {
-                let mut image =
-                    build::compile(rust, !args.no_source_trace, &args.function, dir, None)?;
+                let mut image = build::compile(
+                    rust,
+                    !args.no_source_trace,
+                    &args.function,
+                    dir,
+                    None,
+                    target,
+                )?;
                 let (targets, layouts) = metadata(dir)?;
-                if let Some(order) = compact_order(&image, &targets) {
+                if let Some(order) = compact_order(&image, &targets, target) {
                     // The proof image is the contiguous code from the first to the last
                     // checked or assumed function, so place them next to each other.
                     let path = dir.join("symbol-order.txt");
@@ -592,6 +737,7 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
                         &args.function,
                         dir,
                         Some(&path),
+                        target,
                     )?;
                 }
                 let mir = contract_ir::Summary::decode(&fs::read_to_string(
@@ -600,8 +746,8 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
                 .ok_or("malformed MIR contract record")?;
                 let unsupported = unsupported_records(&dir.join("unsupported.tsv"))?;
                 let report = json!({
-                    "frontend":"rust", "target":build::TARGET, "profile":rust.profile,
-                    "rustc_flags":build::flags(!args.no_source_trace),
+                    "frontend":"rust", "target":image.target_triple, "profile":rust.profile,
+                    "rustc_flags":build::flags(target, !args.no_source_trace),
                     "cargo":{"artifacts_file":"cargo-build.json","package":rust.package,"binary":rust.bin,
                              "features":rust.features,"default_features":!rust.no_default_features,
                              "all_features":rust.all_features,"locked":rust.locked},
@@ -621,8 +767,10 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
                 )
             }
             Frontend::Clang(clang) => {
-                let image = clang::compile(clang, !args.no_source_trace, dir)?;
-                let struct_parameters = c_types::struct_parameters(&image.image);
+                let image = clang::compile(clang, !args.no_source_trace, dir, target)?;
+                let struct_parameters = c_types::struct_parameters(&image.image, target);
+                let signed_word = abi::Int::signed_word(target);
+                let unsigned_word = abi::Int::unsigned_word(target);
                 let mut targets = TextMap::new();
                 let mut layouts = BTreeMap::new();
                 let mut unsupported = Unsupported::new();
@@ -633,7 +781,7 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
                         // A pointer to a complete struct names an object of that type.
                         if let Some(params) = struct_parameters.get(name) {
                             for (index, arg) in layout.args.iter_mut().enumerate() {
-                                if *arg == abi::Arg::Int(abi::Int::I64)
+                                if *arg == abi::Arg::Int(signed_word)
                                     && let Some(Some(word @ abi::Arg::Int(_))) = params.get(index)
                                 {
                                     *arg = word.clone();
@@ -671,7 +819,7 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
                                     if let contract_ir::Input::Value(index) = *input
                                         && layout.args.get(index).is_some_and(|a| a.int().is_some())
                                     {
-                                        layout.args[index] = abi::Arg::Int(abi::Int::U64);
+                                        layout.args[index] = abi::Arg::Int(unsigned_word);
                                     }
                                 }
                             }
@@ -681,7 +829,7 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
                             for region in regions.values() {
                                 // The generated entry contract describes this register
                                 // as a nonnegative machine count.
-                                layout.args[region.count_argument] = abi::Arg::Int(abi::Int::U64);
+                                layout.args[region.count_argument] = abi::Arg::Int(unsigned_word);
                             }
                         }
                         layouts.insert(name.clone(), layout);
@@ -691,16 +839,20 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
                         } else {
                             abi::Unsupported::NotFound
                         };
+                        let isa = target.display_name();
                         let reason = match image.llvm_hints.layout_unsupported.get(name) {
-                            Some(reason) => format!("unsupported RV64 entry ABI: {reason}"),
-                            None => "no LLVM definition with a supported RV64 integer/pointer ABI"
-                                .into(),
+                            Some(reason) => format!("unsupported {isa} entry ABI: {reason}"),
+                            None => {
+                                format!(
+                                    "no LLVM definition with a supported {isa} integer/pointer ABI"
+                                )
+                            }
                         };
                         unsupported.insert(name.clone(), (kind, reason));
                     }
                 }
                 let report = json!({
-                    "frontend":"clang", "target":clang::TARGET, "clang_version":image.version,
+                    "frontend":"clang", "target":target.clang_target(), "clang_version":image.version,
                     "source":clang.source, "llvm_ir_file":"clang.ll", "llvm_hints":true,
                 });
                 (
@@ -737,7 +889,13 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
     let trace = if args.no_source_trace {
         json!({})
     } else {
-        build::trace(&args.symbolizer, &image.image, &image.symbols, &targets)?
+        build::trace(
+            &args.symbolizer,
+            &image.image,
+            &image.symbols,
+            &targets,
+            target,
+        )?
     };
     let global: BTreeSet<_> = image
         .assembly
@@ -749,7 +907,7 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
         .filter(|name| image.symbols.contains_key(*name) && global.contains(name.as_str()))
         .cloned()
         .collect();
-    let (mut body, found) = select(&image.assembly, &selected);
+    let (mut body, found) = select(&image.assembly, &selected, target);
     if found != selected {
         return Err(format!(
             "no assembly body for {}",
@@ -761,20 +919,30 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
         )
         .into());
     }
-    let parse_selected = |body: &str, selected: &BTreeSet<String>| -> Vec<asm::Func> {
-        if selected.is_empty() {
-            return vec![];
+    if target == Target::Thumb {
+        // `thumb::parse` rejects the whole file on any unsupported instruction (such as `umull`
+        // or predicated `IT`-block mnemonics). Filter out unparseable selected functions here so
+        // sibling functions in the same run are still analyzed and checked.
+        let mut unparseable = BTreeMap::new();
+        for sym in selected.clone() {
+            let single = BTreeSet::from([sym.clone()]);
+            let (snippet, _) = select(&image.assembly, &single, target);
+            if let Err(err) = nocompiler_typed::thumb::parse::parse(&snippet) {
+                unparseable.insert(sym, err.msg);
+            }
         }
-        // The checker owns parse diagnostics and includes them in the report.
-        // A malformed or unsupported body simply receives no analysis hints.
-        parse(body)
-            .map(|program| program.funcs)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|f| selected.contains(&f.name))
-            .collect()
-    };
-    let mut funcs = parse_selected(&body, &selected);
+        if !unparseable.is_empty() {
+            for (path, sym) in &targets {
+                if let Some(msg) = unparseable.get(sym) {
+                    unsupported.insert(path.clone(), (abi::Unsupported::Instruction, msg.clone()));
+                }
+            }
+            selected.retain(|sym| !unparseable.contains_key(sym));
+            let (filtered, _) = select(&image.assembly, &selected, target);
+            body = filtered;
+        }
+    }
+    let mut funcs = arch::Program::parse_selected(&body, &selected, target);
     let declared_externs = match &args.extern_contracts {
         Some(path) => extern_contracts(&fs::read_to_string(path)?)?,
         None => BTreeMap::new(),
@@ -790,20 +958,22 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
         },
         &image.symbols,
         &image.dependencies,
+        target,
     );
     let mut closure = closure;
     if !closure.callees.is_empty() {
         selected.extend(closure.callees.iter().map(|(symbol, _)| symbol.clone()));
         layouts.extend(closure.layouts.clone());
         body.push_str(&closure.assembly);
-        funcs = parse_selected(&body, &selected);
+        funcs = arch::Program::parse_selected(&body, &selected, target);
     }
     // Callees in the same LLVM module with a supported layout are checked too.
     if matches!(frontend, Frontend::Clang(_)) {
-        let struct_parameters = c_types::struct_parameters(&image.image);
+        let struct_parameters = c_types::struct_parameters(&image.image, target);
+        let signed_word = abi::Int::signed_word(target);
         for _ in 0..64 {
             let mut next = BTreeSet::new();
-            for callee in funcs.iter().flat_map(flow::calls).map(|(c, _)| c) {
+            for (callee, _) in funcs.all_calls() {
                 if selected.contains(callee)
                     || declared_externs.contains_key(callee)
                     || image.noreturn.contains(callee)
@@ -819,7 +989,10 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
                 } else if let Some(reason) = image.llvm_hints.layout_unsupported.get(callee) {
                     Some(reason.clone())
                 } else if !image.llvm_hints.entry_layouts.contains_key(callee) {
-                    Some("no supported RV64 integer/pointer entry layout".to_owned())
+                    Some(format!(
+                        "no supported {} integer/pointer entry layout",
+                        target.display_name()
+                    ))
                 } else {
                     None
                 };
@@ -840,7 +1013,7 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
                 // Unsigned word parameters by their C type, as for the selection.
                 if let Some(params) = struct_parameters.get(&callee) {
                     for (arg, param) in layout.args.iter_mut().zip(params) {
-                        if *arg == abi::Arg::Int(abi::Int::I64)
+                        if *arg == abi::Arg::Int(signed_word)
                             && let Some(word @ abi::Arg::Int(_)) = param
                         {
                             *arg = word.clone();
@@ -851,9 +1024,9 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
                 closure.callees.push((callee.clone(), callee.clone()));
                 selected.insert(callee);
             }
-            let (main, _) = select(&image.assembly, &selected);
+            let (main, _) = select(&image.assembly, &selected, target);
             body = main + &closure.assembly;
-            funcs = parse_selected(&body, &selected);
+            funcs = arch::Program::parse_selected(&body, &selected, target);
         }
     }
     let contract_symbols: Vec<String> = args
@@ -864,11 +1037,10 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
         .collect();
     let raw: BTreeMap<_, _> = selected
         .iter()
-        .map(|name| (name.clone(), contracts::pointers(&layouts[name])))
+        .map(|name| (name.clone(), contracts::pointers(&layouts[name], target)))
         .collect();
-    let (requirements, chc_refinement) =
-        memory::requirements(&funcs, &raw, args.chc_solver.as_deref());
-    let shims: BTreeSet<_> = image
+    let (requirements, chc_refinement) = funcs.requirements(&raw, args.chc_solver.as_deref());
+    let shim_names: BTreeSet<_> = image
         .symbols
         .keys()
         .filter(|name| heap::operation(name).is_some())
@@ -876,33 +1048,9 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
         .collect();
     // Parse shims independently. An unselected allocator body may use instructions
     // outside the checker profile, and only transparent forwarding is relevant here.
-    let shims: Vec<_> = shims
-        .iter()
-        .filter_map(|shim| {
-            let marker = image
-                .assembly
-                .lines()
-                .position(|line| symbol_kind(line) == Some((shim.as_str(), "@function")))?;
-            let body = image
-                .assembly
-                .lines()
-                .skip(marker)
-                .take_while(|line| directive(line, ".size").is_none())
-                .collect::<Vec<_>>()
-                .join("\n");
-            parse(&body)
-                .ok()?
-                .funcs
-                .into_iter()
-                .find(|func| func.name == *shim)
-        })
-        .collect();
-    let mut specs = heap::discover(
-        &funcs,
-        &shims,
-        image.symbols.keys(),
-        args.global_allocator_stack,
-    );
+    let shims = arch::Program::parse_shims(&image.assembly, &shim_names, target);
+    let mut specs =
+        funcs.discover_allocators(&shims, image.symbols.keys(), args.global_allocator_stack);
     if let Some(path) = &args.allocator_contracts {
         let overrides: heap::Specs = serde_json::from_str(&fs::read_to_string(path)?)?;
         specs.extend(overrides);
@@ -910,7 +1058,7 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
     let heap::AllocatorContracts {
         annotations: mut external,
         mut budgets,
-    } = heap::contracts(&specs, &image.symbols, &selected)?;
+    } = heap::contracts(&specs, &image.symbols, &selected, target)?;
     let mut heap_users: BTreeSet<_> = external
         .keys()
         .filter(|name| specs[*name]["operation"] != "rust_no_alloc_shim_is_unstable_v2")
@@ -934,6 +1082,7 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect(),
         args.noreturn_stack,
+        target,
     );
     for (name, contract) in &diverging {
         external.insert(name.clone(), contract.clone());
@@ -950,15 +1099,15 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
     };
     let candidates = if args.infer_type_invariants {
         let mut candidates =
-            contracts::invariant_candidates(selected.iter().map(|name| &layouts[name]));
+            contracts::invariant_candidates(selected.iter().map(|name| &layouts[name]), target);
         candidates.retain(|ty, _| !declared.contains_key(ty));
         candidates
     } else {
         contracts::Rules::new()
     };
-    let inferred_report = contracts::discover(&funcs, &layouts);
-    let symbolic = memory::symbolic_requirements(&funcs, &layouts);
-    let stack = memory::stack(&funcs, &requirements, budgets);
+    let inferred_report = funcs.discover_invariants(&layouts);
+    let symbolic = funcs.symbolic_requirements(&layouts);
+    let stack = funcs.stack(&requirements, budgets, target);
     // Contracts and annotations for every checked function under the type invariants `declared`.
     let generate = |declared: &contracts::Rules| -> Result<Generated> {
         let mut signatures = TextMap::new();
@@ -970,11 +1119,12 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
             let layout = &layouts[name];
             let summary = mir.get(name);
             let empty = contract_ir::Summary::default();
-            let candidate =
-                contracts::infer_source(layout, summary.unwrap_or(&empty)).labeled("mir-accesses");
-            let mut source = contracts::source_report(layout, summary, &candidate);
-            let machine_ir = contracts::infer_source(layout, symbolic.get(name).unwrap_or(&empty))
-                .labeled("machine-accesses");
+            let candidate = contracts::infer_source(layout, summary.unwrap_or(&empty), target)
+                .labeled("mir-accesses");
+            let mut source = contracts::source_report(layout, summary, &candidate, target);
+            let machine_ir =
+                contracts::infer_source(layout, symbolic.get(name).unwrap_or(&empty), target)
+                    .labeled("machine-accesses");
             let mut ir = candidate.with_machine_raw(machine_ir, !no_mir_hints);
             if matches!(frontend, Frontend::Clang(_))
                 && let Some(regions) = image.llvm_hints.pointer_regions.get(name)
@@ -1008,7 +1158,7 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
             } else {
                 "rust-type"
             };
-            source["provenance"] = ir.provenance(layout, requirements.get(name), types);
+            source["provenance"] = ir.provenance(layout, requirements.get(name), types, target);
             let llvm_trips = image
                 .llvm_hints
                 .trips
@@ -1020,7 +1170,7 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
                 .llvm_hints
                 .affine_results
                 .get(name)
-                .filter(|_| layout.args.iter().all(abi::Arg::is_exact_int));
+                .filter(|_| layout.args.iter().all(|a| a.is_exact_int_for(target)));
             let build_contract = |llvm| {
                 contracts::build(
                     name,
@@ -1030,6 +1180,7 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
                     llvm,
                     declared,
                     heap_users.contains(name) || contracts::owned(layout),
+                    target,
                 )
             };
             let mut contract = build_contract((llvm_range, llvm_result))?;
@@ -1044,17 +1195,15 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
                         .peekable();
                     if reviews.peek().is_none() {
                         if !args.no_infer_loops
-                            && let Some(func) = funcs.iter().find(|f| f.name == *name)
+                            && let Some(points) = funcs.annotate_loops(
+                                name,
+                                &baseline.state,
+                                &mut baseline.names,
+                                &baseline.slices,
+                                None,
+                            )
                         {
-                            baseline_annotations.insert(
-                                name.clone(),
-                                loops::annotate(
-                                    func,
-                                    &baseline.state,
-                                    &mut baseline.names,
-                                    &baseline.slices,
-                                ),
-                            );
+                            baseline_annotations.insert(name.clone(), points);
                         }
                         llvm_fallbacks.insert(name.clone(), baseline.text);
                     } else if reviews.all(|signature| {
@@ -1066,13 +1215,14 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
             }
             signatures.insert(name.clone(), contract.text.clone());
 
+            let ret0 = target.ret_reg_name(0);
             if let Some(value) = llvm_result {
                 source["llvm_affine_result"] =
-                    json!({"register": "a0", "expression": value.render(contracts::input_name)});
+                    json!({"register": ret0, "expression": value.render(contracts::input_name)});
             }
             if let Some(range) = llvm_range {
                 source["llvm_result_range"] =
-                    json!({"register": "a0", "lower": range.lower, "upper_exclusive": range.upper});
+                    json!({"register": ret0, "lower": range.lower, "upper_exclusive": range.upper});
             }
             if !llvm_trips.is_empty() {
                 let candidates: Vec<_> = llvm_trips
@@ -1081,7 +1231,7 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
                         json!({
                             "iterations": trip.iterations.map(|n| n.to_string()),
                             "header": trip.header,
-                            "count_arg_register": trip.count_arg.map(|reg| reg.name()),
+                            "count_arg_register": trip.count_arg.map(|reg| target.reg_name(reg)),
                         })
                     })
                     .collect();
@@ -1093,10 +1243,10 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
                 frame.slots.iter().map(|&(a, b)| [a as u64, b as u64]).collect::<Vec<_>>()});
             }
             if let Some(values) = image.llvm_hints.affine_values.get(name)
-                && let Some(func) = funcs.iter().find(|f| f.name == *name)
+                && let Some(locations) =
+                    funcs.affine_locations(name, &contract.state, values, target)
             {
-                source["llvm_affine_locations"] =
-                    json!(llvm::affine_locations(func, &contract.state, values));
+                source["llvm_affine_locations"] = json!(locations);
             }
             if let Some(summary) = summary {
                 source["mir_resolved_callees"] = json!(summary.callees);
@@ -1104,18 +1254,15 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
             source_contracts.insert(name.clone(), source);
             if selected.contains(name)
                 && !args.no_infer_loops
-                && let Some(func) = funcs.iter().find(|f| f.name == *name)
+                && let Some(points) = funcs.annotate_loops(
+                    name,
+                    &contract.state,
+                    &mut contract.names,
+                    &contract.slices,
+                    contract.ensures.as_deref(),
+                )
             {
-                annotations.insert(
-                    name.clone(),
-                    loops::annotate_with(
-                        func,
-                        &contract.state,
-                        &mut contract.names,
-                        &contract.slices,
-                        contract.ensures.as_deref(),
-                    ),
-                );
+                annotations.insert(name.clone(), points);
             }
         }
         Ok(Generated {
@@ -1127,11 +1274,13 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
         })
     };
     let render_contracts = |selected_only: bool, signatures: &TextMap| -> String {
-        let mut text = String::new();
+        let mut text = String::from(target.header_directive());
         for name in &contract_symbols {
-            if !selected_only || selected.contains(name) {
+            if (!selected_only || selected.contains(name))
+                && let Some(sig) = signatures.get(name)
+            {
                 let frame = stack.get(name).map(String::as_str).unwrap_or("stack 0");
-                text.push_str(&format!("{} {frame}\n", signatures[name]));
+                text.push_str(&format!("{sig} {frame}\n"));
             }
         }
         text.extend(external.values().map(String::as_str));
@@ -1152,6 +1301,10 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
         }
         text
     };
+    let lean = args
+        .lean_dir
+        .clone()
+        .unwrap_or_else(nocompiler_typed::prove::default_lean_dir);
     let (rules, invariant_report) = refine_invariants(
         &declared,
         candidates,
@@ -1161,6 +1314,9 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
         &selected,
         dir,
         &args.checker(),
+        &image.image,
+        &lean,
+        target,
     )?;
     let Generated {
         mut signatures,
@@ -1191,9 +1347,22 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
     // Test arithmetic entry conditions, including the resolved ABI register ranges.
     // The test does not establish that the required runtime memory exists.
     let mut arithmetic = BTreeMap::new();
-    for (surface, line) in parse(&render_contracts(true, &signatures))?.sigs {
+    let contract_sigs = match target {
+        Target::Riscv64 => parse(&render_contracts(true, &signatures))?.sigs,
+        Target::Aarch64 => {
+            nocompiler_typed::a64::parse::parse(&render_contracts(true, &signatures))
+                .map_err(|err| format!("contract line {}: {}", err.line, err.msg))?
+                .sigs
+        }
+        Target::Thumb => {
+            nocompiler_typed::thumb::parse::parse(&render_contracts(true, &signatures))
+                .map_err(|err| format!("contract line {}: {}", err.line, err.msg))?
+                .sigs
+        }
+    };
+    for (surface, line) in contract_sigs {
         if selected.contains(&surface.name) {
-            let result = arithmetic_entry_status(&surface, line)?;
+            let result = arithmetic_entry_status(&surface, line, target)?;
             arithmetic.insert(surface.name, result);
         }
     }
@@ -1204,46 +1373,126 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
     let mut checker_attempts_ms = Vec::new();
     // The checker's stdout of the last attempt: the per-function verdicts.
     let mut checker_stdout = String::new();
+    let theorem_map = theorem_renames(&targets);
     if should_check {
         let annotated = dir.join("annotated.s");
         let checker = args.checker();
-        let lean = args
-            .lean_dir
-            .clone()
-            .unwrap_or_else(nocompiler_typed::prove::default_lean_dir);
         loop {
             fs::write(&annotated, assemble(&signatures, &annotations))?;
             let checker_started = std::time::Instant::now();
             let mut command = checker.command();
-            command
-                .arg("check")
-                .arg(&annotated)
-                .arg("--image")
-                .arg(&image.image);
-            if mode.prove {
-                command
-                    .args(["--prove", "--certs"])
-                    .arg("--lean-dir")
-                    .arg(&lean);
+            command.arg("check").arg(&annotated);
+            if target != Target::Riscv64 {
+                command.args(["--target", target.as_str()]);
             }
-            let (output, attempt) =
-                checker_attempt(command.stderr(Stdio::inherit()), dir, mode.prove)?;
+            command.arg("--image").arg(&image.image);
+            if mode.prove {
+                command.arg("--prove");
+                if target.prove_uses_certs() {
+                    command.arg("--certs");
+                }
+            }
+            if mode.prove || target.requires_image_for_ledger() {
+                command.arg("--lean-dir").arg(&lean);
+            }
+            let stderr_cfg = if target == Target::Thumb {
+                Stdio::piped()
+            } else {
+                Stdio::inherit()
+            };
+            let (output, attempt) = checker_attempt(command.stderr(stderr_cfg), dir, mode.prove)?;
             let attempt_ledger = attempt.path().join("ledger.json");
             status = output.status.code().unwrap_or(2);
             checker_stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+            let checker_stderr = String::from_utf8_lossy(&output.stderr);
+            if target == Target::Thumb && !checker_stderr.is_empty() {
+                eprint!("{checker_stderr}");
+            }
             checker_attempts_ms.push(checker_started.elapsed().as_millis());
+            if target == Target::Thumb
+                && status == 1
+                && !attempt_ledger.is_file()
+                && let Some((synthesized, stdout_line)) =
+                    parse_thumb_rejection(&checker_stderr, &annotated)
+            {
+                write_json(&attempt_ledger, &synthesized)?;
+                checker_stdout.push_str(&stdout_line);
+            }
             if !matches!(status, 0 | 1) || !attempt_ledger.is_file() {
                 return Err(
                     format!("checker exited with status {status} without a usable ledger").into(),
                 );
             }
             report = serde_json::from_str(&fs::read_to_string(&attempt_ledger)?)?;
+            if target == Target::Thumb
+                && status == 1
+                && selected.len() > 1
+                && report["functions"]
+                    .as_array()
+                    .is_some_and(|fns| fns.len() < selected.len())
+            {
+                // `thumb/cli.rs` exits on the first rejected function without checking remaining
+                // functions in the file. Check independent remaining functions individually so
+                // every selected function receives its own verdict.
+                let checked_names: BTreeSet<String> = report["functions"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|item| item["name"].as_str().map(str::to_owned))
+                    .collect();
+                let mut merged = report["functions"].as_array().cloned().unwrap_or_default();
+                for sym in &selected {
+                    if checked_names.contains(sym) {
+                        continue;
+                    }
+                    let mut single_sigs = TextMap::new();
+                    if let Some(sig) = signatures.get(sym) {
+                        single_sigs.insert(sym.clone(), sig.clone());
+                    } else {
+                        continue;
+                    }
+                    let single_file = dir.join(format!("single-{sym}.s"));
+                    fs::write(&single_file, assemble(&single_sigs, &annotations))?;
+                    let mut sub = checker.command();
+                    sub.arg("check")
+                        .arg(&single_file)
+                        .args(["--target", target.as_str()])
+                        .arg("--image")
+                        .arg(&image.image)
+                        .arg("--lean-dir")
+                        .arg(&lean)
+                        .stderr(Stdio::piped());
+                    let (sub_out, sub_attempt) = checker_attempt(&mut sub, dir, false)?;
+                    let sub_ledger = sub_attempt.path().join("ledger.json");
+                    let sub_stdout = String::from_utf8_lossy(&sub_out.stdout);
+                    let sub_stderr = String::from_utf8_lossy(&sub_out.stderr);
+                    if !sub_stdout.is_empty() {
+                        checker_stdout.push_str(&sub_stdout);
+                    }
+                    if sub_out.status.code() == Some(1)
+                        && !sub_ledger.is_file()
+                        && let Some((syn, line)) = parse_thumb_rejection(&sub_stderr, &single_file)
+                    {
+                        write_json(&sub_ledger, &syn)?;
+                        checker_stdout.push_str(&line);
+                    }
+                    if sub_ledger.is_file()
+                        && let Ok(sub_rep) =
+                            serde_json::from_str::<Value>(&fs::read_to_string(&sub_ledger)?)
+                        && let Some(arr) = sub_rep["functions"].as_array()
+                    {
+                        merged.extend(arr.iter().cloned());
+                    }
+                    let _ = fs::remove_file(&single_file);
+                }
+                report["functions"] = json!(merged);
+            }
             if llvm_fallbacks.is_empty()
                 || report["global_errors"]
                     .as_array()
                     .is_none_or(|errors| !errors.is_empty())
             {
-                retain_checker_artifacts(attempt.path(), dir, &mut report)?;
+                retain_checker_artifacts(attempt.path(), dir, &mut report, &theorem_map)?;
                 break;
             }
             let functions = report["functions"]
@@ -1271,7 +1520,7 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
                 }
             }
             if !retry {
-                retain_checker_artifacts(attempt.path(), dir, &mut report)?;
+                retain_checker_artifacts(attempt.path(), dir, &mut report, &theorem_map)?;
                 break;
             }
         }
@@ -1373,13 +1622,19 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
         results.insert(name, entry);
     }
     {
-        // `safe check`'s lines, with the requested Rust paths for their linker symbols.
+        // `safe check`'s lines, with the requested Rust paths for their linker symbols and
+        // readable theorem names for mangled per-function theorems.
         let paths: BTreeMap<_, _> = targets
             .iter()
             .filter(|(path, symbol)| path != symbol)
             .map(|(path, symbol)| (format!("{symbol}: "), format!("{path}: ")))
             .collect();
         for line in checker_stdout.lines() {
+            let line = if line.starts_with("prove: ") {
+                replace_lean_idents(line, &theorem_map)
+            } else {
+                line.to_owned()
+            };
             match paths
                 .iter()
                 .find(|(symbol, _)| line.starts_with(symbol.as_str()))
@@ -1392,10 +1647,27 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
             println!("{line}");
         }
     }
-    let inferred_raw:Value=Value::Object(requirements.iter().filter(|(_,r)|!r.is_empty()).map(|(name,r)|{
-        (name.clone(),Value::Object(r.iter().map(|(reg,region)|(reg.name().to_owned(),
-            json!({"bytes":u64::try_from(region.bytes).ok(),"alignment":u64::try_from(region.alignment).ok(),"access":region.mode()}))).collect()))
-    }).collect());
+    let inferred_raw: Value = Value::Object(
+        requirements
+            .iter()
+            .filter(|(_, r)| !r.is_empty())
+            .map(|(name, r)| {
+                (
+                    name.clone(),
+                    Value::Object(
+                        r.iter()
+                            .map(|(reg, region)| {
+                                (
+                                    target.reg_name(*reg).to_owned(),
+                                    json!({"bytes":u64::try_from(region.bytes).ok(),"alignment":u64::try_from(region.alignment).ok(),"access":region.mode()}),
+                                )
+                            })
+                            .collect(),
+                    ),
+                )
+            })
+            .collect(),
+    );
     let mut final_report = json!({
         "schema_version":1,"elf_file":"linked.elf","elf_sha256":elf_sha256,
         "verification_scope":"selected_functions","kernel_proof_requested":mode.prove,
@@ -1429,6 +1701,41 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode) -> Result<u8> {
     write_json(&dir.join("report.json"), &final_report)?;
     Ok(u8::from(failed))
 }
+/// Parse `thumb::cli`'s stderr rejection line (`NAME: rejected [RULE] at line N: MSG`),
+/// which exits 1 without writing a ledger file.
+fn parse_thumb_rejection(stderr: &str, annotated: &Path) -> Option<(Value, String)> {
+    for line in stderr.lines() {
+        let Some((name, rest)) = line.split_once(": rejected [") else {
+            continue;
+        };
+        let Some((rule, rest)) = rest.split_once("] at line ") else {
+            continue;
+        };
+        let Some((line_no, msg)) = rest.split_once(": ") else {
+            continue;
+        };
+        let line_no: usize = line_no.trim().parse().ok()?;
+        let ledger = json!({
+            "schema_version": 1,
+            "target": "thumb",
+            "checker_status": "rejected",
+            "status": "checker-rejected",
+            "functions": [{
+                "name": name,
+                "status": "rejected",
+                "error": {"rule": rule, "line": line_no, "msg": msg},
+            }],
+            "global_errors": [],
+        });
+        let stdout_line = format!(
+            "{name}: REJECTED {}:{line_no}: [{rule}] {msg}\n",
+            annotated.display()
+        );
+        return Some((ledger, stdout_line));
+    }
+    None
+}
+
 /// Function selectors are file and table keys, so they must be unique single lines.
 fn check_function_names(args: &Args) -> Result<()> {
     let names: BTreeSet<_> = args.function.iter().collect();
@@ -1482,7 +1789,56 @@ mod tests {
         ] {
             let program = parse(text).unwrap();
             let (signature, line) = &program.sigs[0];
-            assert_eq!(arithmetic_entry_status(signature, *line).unwrap(), expected);
+            assert_eq!(
+                arithmetic_entry_status(signature, *line, Target::Riscv64).unwrap(),
+                expected
+            );
         }
+    }
+
+    #[test]
+    fn thumb_stderr_rejection_synthesizes_ledger() {
+        let stderr = "too_small: rejected [mem-bounds] at line 12: access outside capability\n";
+        let (ledger, line) =
+            parse_thumb_rejection(stderr, Path::new("/tmp/out/annotated.s")).unwrap();
+        assert_eq!(ledger["target"], "thumb");
+        assert_eq!(ledger["functions"][0]["name"], "too_small");
+        assert_eq!(ledger["functions"][0]["status"], "rejected");
+        assert_eq!(ledger["functions"][0]["error"]["rule"], "mem-bounds");
+        assert_eq!(ledger["functions"][0]["error"]["line"], 12);
+        assert!(line.contains("too_small: REJECTED /tmp/out/annotated.s:12: [mem-bounds]"));
+    }
+
+    #[test]
+    fn readable_theorem_names_rewrite_mangled_rust_theorems() {
+        let targets = BTreeMap::from([
+            (
+                "thumb_ops::write_first".to_owned(),
+                "_RNvCs53jZNGLlFHK_9thumb_ops11write_first".to_owned(),
+            ),
+            ("a::b_c".to_owned(), "_RNvCs0_1a3b_c".to_owned()),
+            ("a_b::c".to_owned(), "_RNvCs0_3a_b1c".to_owned()),
+            ("plain_c".to_owned(), "plain_c".to_owned()),
+        ]);
+        let renames = theorem_renames(&targets);
+        assert_eq!(
+            renames["meets__RNvCs53jZNGLlFHK_9thumb_ops11write_first"],
+            "meets_thumb_ops_write_first"
+        );
+        assert_eq!(renames["meets__RNvCs0_1a3b_c"], "meets_a_b_c");
+        assert_eq!(renames["meets__RNvCs0_3a_b1c"], "meets_a_b_c_2");
+        assert!(!renames.contains_key("meets_plain_c"));
+
+        let lean = "theorem meets__RNvCs53jZNGLlFHK_9thumb_ops11write_first (T : TokEnv32) : True := trivial\n\
+                    #print axioms meets__RNvCs53jZNGLlFHK_9thumb_ops11write_first\n";
+        let rewritten = replace_lean_idents(lean, &renames);
+        assert!(rewritten.contains("theorem meets_thumb_ops_write_first (T : TokEnv32)"));
+        assert!(rewritten.contains("#print axioms meets_thumb_ops_write_first"));
+
+        let line = "prove: NoCompiler.Armv7em.Export.annotated.meets__RNvCs53jZNGLlFHK_9thumb_ops11write_first (axioms: propext)";
+        assert_eq!(
+            replace_lean_idents(line, &renames),
+            "prove: NoCompiler.Armv7em.Export.annotated.meets_thumb_ops_write_first (axioms: propext)"
+        );
     }
 }
