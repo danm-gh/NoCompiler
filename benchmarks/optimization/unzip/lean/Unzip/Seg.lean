@@ -243,4 +243,42 @@ theorem runSeg_right {n : Nat} {f : Arm64.State} (h : runSeg c I n l = .ok f) (h
   | _ => rw [ht] at h; cases h
 end
 
+/-! ## Walking a segment one step at a time
+
+The left run is walked forward (`walk`, `walk_if`, `walk_end`); the right run is built backward
+(`build`, `build_end`). -/
+
+section
+variable {c : Code} {I : Word → Prop} {l s g t : Arm64.State}
+
+theorem walk (run : Core.Run (A64.Step c (Shared.Perm.top 64)) (Seg l I) s g) (hS : Seg l I s)
+    (h : stepF c s = .ok t) : Core.Run (A64.Step c (Shared.Perm.top 64)) (Seg l I) t g := by
+  obtain ⟨t', st, rest⟩ := Run.first run hS
+  rwa [stepF_det h st] at rest
+
+theorem walk_if {p : Prop} [Decidable p]
+    (run : Core.Run (A64.Step c (Shared.Perm.top 64)) (Seg l I) s g) (hS : Seg l I s)
+    (h : stepF c s = if p then .ok t else .stuck) :
+    p ∧ Core.Run (A64.Step c (Shared.Perm.top 64)) (Seg l I) t g := by
+  by_cases hp : p
+  · simp only [hp, ↓reduceIte] at h
+    exact ⟨hp, walk run hS h⟩
+  · simp only [hp, ↓reduceIte] at h
+    obtain ⟨t', st, _⟩ := Run.first run hS
+    exact absurd st (stepF_stuck h)
+
+theorem walk_end (run : Core.Run (A64.Step c (Shared.Perm.top 64)) (Seg l I) s g)
+    (hI : ¬ I s.pc) (hne : s ≠ l) : g = s :=
+  Run.last run (Seg.out hne hI)
+
+theorem build (hS : Seg l I s) (h : stepF c s = .ok t)
+    (rest : Core.Run (A64.Step c (Shared.Perm.top 64)) (Seg l I) t g) :
+    Core.Run (A64.Step c (Shared.Perm.top 64)) (Seg l I) s g :=
+  .step hS (stepF_ok h).1 rest
+
+theorem build_end (hI : ¬ I s.pc) (hne : s ≠ l) :
+    Core.Run (A64.Step c (Shared.Perm.top 64)) (Seg l I) s s :=
+  .done (Seg.out hne hI)
+end
+
 end NoCompiler.Unzip
