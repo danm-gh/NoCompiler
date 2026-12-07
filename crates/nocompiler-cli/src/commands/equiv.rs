@@ -20,6 +20,7 @@ use nocompiler_rel::prove::{Property, Scope, VerifyArgs};
 /// Program and deployment scopes are routed to the replacement route before parsing
 /// (crate::commands::aliases), so this command only sees two functions.
 #[derive(Args)]
+#[group(skip)]
 pub struct ProveArgs {
     #[command(flatten)]
     args: rel::ProveArgs,

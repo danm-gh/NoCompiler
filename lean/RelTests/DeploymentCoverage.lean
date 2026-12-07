@@ -3,7 +3,7 @@ import RelTests.DeploymentFixtures
 
 namespace NoCompiler.Deployment.Fixtures
 
-private def emptySig : Typed.Sig := ⟨[],[],[],[],.tt,[],[],[],.tt,0,false⟩
+private def emptySig : Typed.Sig := ⟨[],[],[],[],.tt,[],[],[],.tt,0,false,.returns⟩
 
 example : Rel.sigPreOk emptySig [.br .beq (.var 2) (.lit (lowerStack rvLeft).sp)] = false :=
   by decide +kernel
