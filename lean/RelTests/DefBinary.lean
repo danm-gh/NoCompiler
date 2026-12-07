@@ -6,7 +6,7 @@ against known values; and the refusals. -/
 namespace RelTests.DefBinary
 open NoCompiler NoCompiler.Rel NoCompiler.Rel.DefBinary
 
-/-- FIPS 180-2 test vectors. -/
+-- FIPS 180-2 test vectors.
 #guard sha256 "abc".toUTF8 ==
   "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 #guard sha256 ByteArray.empty ==
