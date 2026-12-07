@@ -166,6 +166,12 @@ first line `-- nocompiler-export: {…}` recording the files' sha256 and `theore
 NS.imgL NS.codeL = true` over the file's bytes (read when OUT.lean elaborates, decoded by the
 kernel). `nocompiler proof check OUT.lean --theorem NS.binding` re-checks both.
 
+Without the CLI, the Lean command `def_binary NAME from "F.elf"` (or `… at ADDR size BYTES`;
+`import NoCompiler.Rel.Replacement.Mixed.DefBinary`) gives the same binding for one RV64
+function: `NAME.code`, `NAME.entry`, `NAME.dom`, the image `NAME.img`, and `theorem NAME.binding :
+bindB NAME.img NAME.code = true`. The file is read when the command elaborates. The ELF reader,
+the symbol lookup and `NAME.elfSha256` are untrusted; `binding` is the kernel check.
+
 The JSON report has `status` (`proved`, `generated`, `not-established`, …), `scope`
 (`region`, `program`, `deployment`), `property` (`equivalence`, `refinement`), `route`, and
 `assumptions` (`{name, kind, statement}`). `generated` (`equiv export`) means no theorem was
