@@ -1,10 +1,10 @@
 # `nocompiler compile`
 
-`nocompiler compile` builds C, C++ or Rust source for RV64 and links it into one ELF. It
-generates annotations for the functions you select from the compiler output and the
-machine code. The checker of `nocompiler safe check` then type-checks that machine code.
-With `--prove`, the Lean kernel also proves the checked functions. The result for each
-function goes to stdout and `report.json`.
+`nocompiler compile` builds C, C++ or Rust source for RV64 (`riscv64`), AArch64 (`aarch64`) or
+Thumb-2 (`thumb`) and links it into one ELF. It generates annotations for the functions you
+select from the compiler output and the machine code. The checker of `nocompiler safe check`
+then type-checks that machine code. With `--prove`, the Lean kernel also proves the checked
+functions. The result for each function goes to stdout and `report.json`.
 
 A proof covers the selected functions of `linked.elf`, identified by its SHA-256. It assumes:
 
@@ -22,8 +22,10 @@ Compiler facts (MIR, LLVM IR, DWARF) only propose annotations; they are not trus
 
 ```sh
 nocompiler compile foo.c --function foo -o out/ --prove
+nocompiler compile --target aarch64 foo.c --function foo -o out/ --prove
+nocompiler compile --target thumb foo.c --function foo -o out/ --prove
 nocompiler compile a.cpp b.cpp --function f --function g
-nocompiler compile --bin my_app --function my_app::foo [--manifest-path Cargo.toml] -o out/
+nocompiler compile --bin my_app --function my_app::foo [--target aarch64|thumb] [--manifest-path Cargo.toml] -o out/
 ```
 
 A `.c` file is C; `.cpp`, `.cc` or `.cxx` is C++; `--bin` selects a Cargo project. Several
@@ -32,6 +34,7 @@ check` instead.
 
 | Option | Effect |
 | --- | --- |
+| `--target ARCH` | target architecture: `riscv64` (default), `aarch64`, or `thumb` |
 | `--function F` | function to check (C name or Rust path); repeatable |
 | `-o DIR` | artifact directory (default `nocompiler-out/` next to the source or `Cargo.toml`) |
 | `--prove` | also prove the checked functions in Lean |
@@ -44,9 +47,14 @@ check` instead.
 | `--profile`, `--features`, `--package`, `--locked` | Rust only: passed to Cargo |
 | `--checker`, `--lean-dir` | checker binary and Lean project, when not found automatically |
 
-Requirements: clang with the RISC-V target for C/C++. For Rust, nightly-2026-09-17 with
-`rustc-dev`, `llvm-tools` and the `riscv64imac-unknown-none-elf` target. The static musl
-release of `nocompiler` cannot run `compile`; build it from source.
+Requirements: `clang` with the target backend (`riscv64`, `aarch64`, or `thumb`) for C/C++,
+plus `nightly-2026-09-17` with `rustc-dev` and `llvm-tools`. For Rust, install the matching
+bare-metal target on `nightly-2026-09-17`:
+- `riscv64`: `riscv64imac-unknown-none-elf`
+- `aarch64`: `aarch64-unknown-none-softfloat` (or `aarch64-unknown-none`)
+- `thumb`: `thumbv7em-none-eabihf` (or `thumbv7em-none-eabi`)
+
+The static musl release of `nocompiler` cannot run `compile`; build it from source.
 
 ## Output
 
@@ -62,11 +70,11 @@ layout. On Windows, the process needs permission to create directory symlinks.
 
 | File | Content |
 | --- | --- |
-| `linked.elf` | the linked RV64 ELF; see the report for the function and contract scope |
-| `annotated.s` | annotated assembly; `nocompiler safe check DIR/current/annotated.s --image DIR/current/linked.elf` rechecks it |
+| `linked.elf` | the linked ELF (RV64/AArch64 ELF64 or Thumb-2 ELF32); see the report for the function and contract scope |
+| `annotated.s` | annotated assembly; `nocompiler safe check [--target ARCH] DIR/current/annotated.s --image DIR/current/linked.elf` rechecks it |
 | `report.json` | per-function results, assumptions, failure classes, build record, ELF hash |
 | `contracts.json`, `entry-contracts.json` | generated contracts and where each condition comes from |
-| `Proof.lean`, `Proof.lean.certs.lean` | with `--prove`: the Lean proof |
+| `Proof.lean`, `Proof.lean.certs.lean` | with `--prove`: the Lean proof (`Proof.lean.certs.lean` on RV64 and AArch64) |
 
 Stdout has one line per function: `f: checked`, `f: REJECTED FILE:LINE: [rule] ...`, or
 `f: not checked [STATUS] (REASON)`. With `--prove`, a `prove:` line follows.
@@ -86,10 +94,20 @@ A function that fails has a `failure.class` in `report.json`:
 | `rejected/<rule>` | the checker rejected the machine code under this rule |
 | `rejected/call-sig/<kind>` | a callee has no contract: `linked_without_contract`, `not_linked` or `declared` |
 
+## Targets
+
+| `--target` | C/C++ profile | Rust target | Entry registers | Checker / Lean notes |
+| --- | --- | --- | --- | --- |
+| `riscv64` | freestanding RV64IMA / LP64 (`a0`–`a7`, 64-bit) | `riscv64imac-unknown-none-elf` (`-c,-zca`) | up to 8 integer/pointer regs (`a0`–`a7`) | emits `frame` + `stack`; `--prove` uses `--certs` |
+| `aarch64` | freestanding AArch64 / AAPCS64 (`x0`–`x7`, 64-bit, `-mgeneral-regs-only`) | `aarch64-unknown-none-softfloat` or `aarch64-unknown-none` (`-neon,-fp-armv8`) | up to 8 integer/pointer regs (`x0`–`x7`) | emits `stack` only (automatic entry-SP slot tracking); `--prove` uses `--certs` |
+| `thumb` | freestanding ARMv7E-M / Thumb-2 / AAPCS32 (`r0`–`r3`, 32-bit, Cortex-M4 soft-float) | `thumbv7em-none-eabihf` or `thumbv7em-none-eabi` | up to 4 integer/pointer regs (`r0`–`r3`) | emits `stack` only; `--prove` uses `Armv7em.Fn.check_sound` / `Prog.check_sound` (no `--certs`); `bl` requires safe Thumb callees and plain borrows without fields/heap transfers |
+
 ## C and C++
 
-- Code is built freestanding RV64IMA/LP64.
-- An entry takes up to eight integer or pointer parameters and returns an integer or void.
+- Code is built freestanding for the chosen `--target` (LP64 on RV64, AAPCS64 on AArch64,
+  AAPCS32 on Thumb-2), without jump tables or auto-vectorization.
+- An entry takes up to eight integer or pointer parameters on RV64/AArch64 (four on Thumb-2)
+  and returns an integer or void.
 - Callees defined in the same module are checked with the selection. Other linked functions
   need `--extern-contracts`, for example
   [examples/c-typed/libc.contracts](../../examples/c-typed/libc.contracts).
@@ -105,8 +123,9 @@ A function that fails has a `failure.class` in `report.json`:
 
 ## Rust
 
-- The crate is built with the chosen profile (default `release`), without compressed
-  instructions or LTO.
+- The crate is built with the chosen profile (default `release`), without LTO, and with
+  target-specific profile flags (no compressed instructions on RV64, no NEON/FP on AArch64,
+  no frame pointer or loop-alignment padding on Thumb-2).
 - A selected function must have external linkage in the optimized code.
 - Supported entry types: integers, thin raw pointers, references to integers and integer
   arrays, and slices of those. Raw-pointer requirements apply only to `unsafe fn` entries.
