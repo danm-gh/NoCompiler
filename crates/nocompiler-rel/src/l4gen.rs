@@ -122,6 +122,11 @@ pub struct L4Args {
     /// them, under the obligations H-retsp and H-deadstack.
     #[arg(long, default_value_t = 0)]
     pub(crate) stack_zone: u64,
+    /// The registers that may differ after the region (comma-separated ABI names), for the dead
+    /// maps' walks; default: the caller-saved registers but the candidate's results. A smaller
+    /// set needs the region's certificate (or hand proof) to observe the others.
+    #[arg(long, hide = true, value_name = "REGS")]
+    pub(crate) dead_regs: Option<String>,
 }
 
 /// The kind of a hypothesis the generated L4 theorem keeps, by its binder name in the templates
@@ -773,13 +778,27 @@ impl L4Args {
             .map(|s| s + 4)
             .collect();
         let outs_r = sig_outs(&cand_src, &fname);
-        let dead = outs_r.as_ref().and_then(|o| {
-            let k0: BTreeSet<u8> = CALLER_SAVED
-                .into_iter()
-                .filter(|r| !o.contains(r))
-                .collect();
-            dead_map(&text, &rets, &k0, lo, hi)
-        });
+        // The registers that may differ after the region: `--dead-regs`, else the caller-saved
+        // ones but the results.
+        let dead_regs: Option<BTreeSet<u8>> = match &self.dead_regs {
+            Some(list) => Some(
+                list.split(',')
+                    .map(|r| {
+                        crate::prove::reg(r.trim())
+                            .map_err(|_| format!("--dead-regs: unknown register `{r}`"))
+                    })
+                    .collect::<Result<_, _>>()?,
+            ),
+            None => outs_r.as_ref().map(|o| {
+                CALLER_SAVED
+                    .into_iter()
+                    .filter(|r| !o.contains(r))
+                    .collect()
+            }),
+        };
+        let dead = dead_regs
+            .as_ref()
+            .and_then(|k0| dead_map(&text, &rets, k0, lo, hi));
         // A hand-written region proof always takes the dead-register route (an empty dead map
         // and all registers observed when the walk does not close).
         let dead_closed = dead.is_some();
@@ -826,17 +845,17 @@ impl L4Args {
         };
         // Where the plain scan gives up: the dead map with exceptions (`deadx`), whose jumps
         // the input contract H-deadjump covers (reported only; `Rel/ReplaceMixedDeadX`).
-        let dead_x = match (&dead, &outs_r) {
-            (None, Some(o)) => {
-                let k0: BTreeSet<u8> = CALLER_SAVED
-                    .into_iter()
-                    .filter(|r| !o.contains(r))
-                    .collect();
-                deadx::dead_map_x(&text, &deadx::functions(&elf.bytes), &rets, &k0, lo, hi)
-                    .map(|(_, xs)| xs.iter().map(|x| hex(*x)).collect::<Vec<_>>())
+        // It stops at the region's entry, listing the registers still dead when the region is
+        // entered again (`Rel/Replacement/Mixed/DeadEntry`); `dead_map_x` in the report.
+        let dead_xmap = match (dead_closed, &dead_regs) {
+            (false, Some(k0)) => {
+                deadx::dead_map_x(&text, &deadx::functions(&elf.bytes), &rets, k0, lo, hi)
             }
             _ => None,
         };
+        let dead_x = dead_xmap
+            .as_ref()
+            .map(|(_, xs)| xs.iter().map(|x| hex(*x)).collect::<Vec<_>>());
         if let Some(xs) = &dead_x {
             eprintln!(
                 "l4: dead map with the jump contract H-deadjump at {}",
@@ -965,6 +984,22 @@ impl L4Args {
             return Err("the original assembly's linked words differ from the ELF region".into());
         }
         let words = region_words(&stage1, "R", lo, len)?;
+        // The candidate's region entered with the registers the dead map lists at its entry.
+        let dead_map_x = dead_xmap.as_ref().map(|(map, xs)| {
+            let kin: BTreeSet<u8> = map
+                .iter()
+                .find(|(pc, _)| *pc == lo)
+                .map(|(_, k)| k.iter().copied().collect())
+                .unwrap_or_default();
+            let inner = deadx::region_map(&words, lo, &kin);
+            let regs = |k: &[u8]| k.iter().map(|r| format!("x{r}")).collect::<Vec<_>>();
+            serde_json::json!({
+                "map": map.iter().map(|(pc, k)| (hex(*pc), regs(k))).collect::<Vec<_>>(),
+                "jumps": xs.iter().map(|x| hex(*x)).collect::<Vec<_>>(),
+                "entry": regs(&kin.iter().copied().collect::<Vec<_>>()),
+                "region": inner.map(|m| m.iter().map(|(pc, k)| (hex(*pc), regs(k))).collect::<Vec<_>>()),
+            })
+        });
         if linked_words.is_some_and(|linked| linked != words) {
             return Err("linked candidate words differ from the checked assembly".into());
         }
@@ -1562,6 +1597,7 @@ impl L4Args {
             "call_sites": sites.iter().map(|s| hex(*s)).collect::<Vec<_>>(),
             "prechecks": problems,
             "dead_jump_contract": dead_x,
+            "dead_map_x": dead_map_x,
             "dead_stack": stack.as_ref().map(|s| serde_json::json!({
                 "zone": self.stack_zone,
                 "pcs": s.map.len(),
