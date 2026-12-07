@@ -1453,11 +1453,11 @@ fn lower_thumb(
         T::PureOp {
             rd,
             set_flags,
-            lsl_imm,
+            shift_imm,
             zero_mask,
             ..
         } => {
-            let mop = if let Some((rn, sh)) = *lsl_imm {
+            let mop = if let Some((ShiftKind::Lsl, rn, sh)) = *shift_imm {
                 MachineOp::ShlImm {
                     rd: Reg(*rd),
                     rs1: Reg(rn),

@@ -1564,6 +1564,36 @@ pub(super) fn function(
                             state.regs.insert(reg, value);
                         }
                     }
+                    Instr::PureOp {
+                        rd,
+                        set_flags,
+                        dsp: false,
+                        shift_imm: Some((kind, rn, amount)),
+                        ..
+                    } if (*rd < SP || *rd == LR) && *rn < SP => {
+                        // Shift by an immediate, as the Lean transfer (`Lower.affine` of the
+                        // lowered `shiftImm`): `lsl #k` is the affine `rn·2^k` (mod 2^32, like
+                        // every register value here); `lsr`/`asr`, or an `lsl` of an unknown
+                        // register, is a fresh word in [0, 2^32).
+                        let shifted = match kind {
+                            super::parse::ShiftKind::Lsl => state
+                                .regs
+                                .get(rn)
+                                .and_then(|value| value.scale(1i128 << *amount)),
+                            _ => None,
+                        };
+                        let value = shifted.unwrap_or_else(|| {
+                            let value = Lin::var(names.fresh("x"));
+                            state
+                                .facts
+                                .splice(0..0, Formula::unsigned_bounds(&value, WORD).unwrap());
+                            value
+                        });
+                        if *set_flags {
+                            state.extra = None;
+                        }
+                        state.regs.insert(*rd, value);
+                    }
                     instr => {
                         let (dest, lowered) = effect(instr).ok_or_else(|| {
                             error(

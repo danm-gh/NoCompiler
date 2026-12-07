@@ -167,8 +167,9 @@ pub enum Instr {
         rd: u8,
         set_flags: bool,
         dsp: bool,
-        /// `Some((rn, shift))` for `lsl rd, rn, #shift` when `shift < 32`.
-        lsl_imm: Option<(u8, u8)>,
+        /// `Some((kind, rn, amount))` for `lsl`/`lsr`/`asr rd, rn, #amount` (`lsl` amounts
+        /// `0..32`, `lsr`/`asr` amounts `1..=32`).
+        shift_imm: Option<(ShiftKind, u8, u8)>,
         /// `Some((rn, mask_bits))` for `and rd, rn, #(2^k - 1)` / `uxtb` / `uxth`.
         zero_mask: Option<(u8, u8)>,
     },
@@ -742,22 +743,25 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
             mn,
             "qadd" | "qsub" | "qdadd" | "qdsub" | "smlabb" | "smlabt" | "smlatb" | "smlatt"
         );
-        let lsl_imm = if matches!(mn, "lsl" | "lsls") {
-            match ops.as_slice() {
-                [_, rn, imm] => parse_reg(rn).zip(
-                    parse_imm(imm)
-                        .and_then(|v| u8::try_from(v).ok())
-                        .filter(|&v| v < 32),
-                ),
-                [_, imm] => parse_imm(imm)
-                    .and_then(|v| u8::try_from(v).ok())
-                    .filter(|&v| v < 32)
-                    .map(|s| (rd, s)),
-                _ => None,
-            }
-        } else {
-            None
+        let shift_kind = match mn {
+            "lsl" | "lsls" => Some(ShiftKind::Lsl),
+            "lsr" | "lsrs" => Some(ShiftKind::Lsr),
+            "asr" | "asrs" => Some(ShiftKind::Asr),
+            _ => None,
         };
+        let shift_imm = shift_kind.and_then(|kind| {
+            let (rn, imm) = match ops.as_slice() {
+                [_, rn, imm] => (parse_reg(rn)?, *imm),
+                [_, imm] => (rd, *imm),
+                _ => return None,
+            };
+            let amount = parse_imm(imm).and_then(|v| u8::try_from(v).ok())?;
+            let ok = match kind {
+                ShiftKind::Lsl => amount < 32,
+                _ => (1..=32).contains(&amount),
+            };
+            ok.then_some((kind, rn, amount))
+        });
         let zero_mask = match mn {
             "uxtb" if ops.len() == 2 => parse_reg(ops[1]).map(|rn| (rn, 8)),
             "uxth" if ops.len() == 2 => parse_reg(ops[1]).map(|rn| (rn, 16)),
@@ -767,7 +771,7 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
             rd,
             set_flags,
             dsp,
-            lsl_imm,
+            shift_imm,
             zero_mask,
         });
     }
