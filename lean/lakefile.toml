@@ -137,7 +137,7 @@ globs = ["UnzipBind.+"]
 
 # The person detection proofs (benchmarks/optimization/person/README.md): person-orig with requant
 # replaced in place by the fast candidate, `Person.L4FastFull.person_l4_fast_full`. Not a default
-# target (it reads the 1 MB ELF; the image scans take minutes): `lake build PersonProof`, or one module,
+# target (it reads the 1 MB ELF; the image scans are in PersonScan): `lake build PersonProof`, or one module,
 # e.g. `lake build Person.L4FastFull`. Reads examples/deploy/person-orig.elf (`file_tree`).
 [[lean_lib]]
 name = "PersonProof"

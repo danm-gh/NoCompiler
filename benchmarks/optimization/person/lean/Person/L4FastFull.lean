@@ -14,8 +14,10 @@ same trust as the tool that produced the dead map `K`, the jumps `J` and the cal
 are stated for. The opt-in library `PersonScan` checks all of them in the kernel for person's `K`,
 `J`, `C` and instantiates the theorem (`PersonScan.Final.person_l4_fast_full_kernel`).
 
-The scans (all over person-orig's image `imgL` but `hin`, over the candidate's `imgR`):
-- `hscan`: no static successor of any pc lies in requant's region (CFI);
+The scans are closed Boolean checks `… = true` over finite ranges (`scan2`, `scan4`, `List.all`),
+what the tool runs (all over person-orig's image `imgL` but `hin`, over the candidate's `imgR`):
+- `hscan`: no static successor of any 2-aligned pc of the text lies in requant's region (CFI;
+  every other pc fetches nothing, `fetch_none`);
 - `hreg`: requant's own words (its region's static successors, its return);
 - `hcalls`: every pc of `C` is an `auipc ra`+`jalr ra` call of requant's entry;
 - `hnoEcall`: no `ecall` in the region;
@@ -67,6 +69,55 @@ theorem h0r {inL : Linux.Input} {chL : LinuxRV64.Choice} (fp : NoCompiler.Reg �
     (C : List Word) : RaInv (regionDL fnL []) C (initM elfL inL chL fp) :=
   fun _ hD => absurd hD init_pc
 
+/-- Outside its text the original's image fetches nothing. -/
+theorem fetch_none (pc : Word) (h : ¬ (pc - 0x8341c).toNat < 0x5974c) : imgL.fetch pc = none := by
+  rw [Person.Orig.fetchL]
+  unfold fetchG
+  have hg : Person.Orig.getL (pc - 0x8341c).toNat = none := by
+    unfold Person.Orig.getL; simp only [h, ↓reduceIte]
+  split
+  · rfl
+  · simp only [hg, Option.bind_eq_bind, Option.bind_none]
+
+/-- The CFI scan of the text, for every pc. -/
+theorem cfi_all (hscan : scan2 (cfiOk imgL.fetch (regionDL fnL []) 0) 0x8341c 0x2cba6 = true)
+    (pc : Word) : cfiOk imgL.fetch (regionDL fnL []) 0 pc = true := by
+  by_cases hin : (pc - 0x8341c).toNat < 0x5974c
+  · by_cases ha : aligned pc 2
+    · refine scan2_sound hscan pc (by omega) ?_
+      simp only [aligned] at ha; bv_omega
+    · have hf : imgL.fetch pc = none := by
+        rw [Person.Orig.fetchL]; simp [fetchG, ha]
+      simp [cfiOk, hf]
+  · simp [cfiOk, fetch_none pc hin]
+
+theorem reg_all (hreg : scan4 (regionOk imgL.fetch (regionDL fnL []) fnL.entry) fnL.entry 35 = true) :
+    ∀ pc, (regionDL fnL []).mem pc → (pc - fnL.entry).toNat % 4 = 0 →
+      regionOk imgL.fetch (regionDL fnL []) fnL.entry pc = true := by
+  intro pc hD ha
+  have hm := (Person.L4Fast.region_mem pc).mp hD
+  rw [show fnL.entry = 0x8dbf4 from rfl] at *
+  exact scan4_sound hreg pc (by omega) ha
+
+theorem noEcall_all (hno : scan2 (noEcall imgL.fetch) fnL.entry 70 = true) :
+    ∀ pc, (regionDL fnL []).mem pc → noEcall imgL.fetch pc = true := by
+  intro pc hD
+  have hm := (Person.L4Fast.region_mem pc).mp hD
+  rw [show fnL.entry = 0x8dbf4 from rfl] at hno
+  by_cases ha : aligned pc 2
+  · refine scan2_sound hno pc (by omega) ?_
+    simp only [aligned] at ha; bv_omega
+  · rw [Person.Orig.fetchL]; simp [noEcall, fetchG, ha]
+
+theorem exits_all {K : DeadMap}
+    (hex : scan4 (exitOk imgL.fetch (regionDL fnL []) K obsV) fnL.entry 35 = true) :
+    ∀ pc, (regionDL fnL []).mem pc → (pc - fnL.entry).toNat % 4 = 0 →
+      exitOk imgL.fetch (regionDL fnL []) K obsV pc = true := by
+  intro pc hD ha
+  have hm := (Person.L4Fast.region_mem pc).mp hD
+  rw [show fnL.entry = 0x8dbf4 from rfl] at *
+  exact scan4_sound hex pc (by omega) ha
+
 theorem noEcall_of_all {K : DeadMap} (h : K.all (fun p => noEcall imgL.fetch p.1) = true) :
     ∀ p ∈ K, imgL.fetch p.1 ≠ some (.ordinary, 0x00000073) := by
   intro p hp
@@ -81,18 +132,17 @@ theorem noEcall_of_all {K : DeadMap} (h : K.all (fun p => noEcall imgL.fetch p.1
     candidate's from its own, the results equal but for memory in the 140 replaced bytes and the
     registers still dead (`K`). Hypotheses: see the module's doc. -/
 theorem person_l4_fast_full (K : DeadMap) (J C : List Word)
-    -- checked by the tool: no static successor of any pc of the original lies in the region
-    (hscan : ∀ pc, cfiOk imgL.fetch (regionDL fnL []) 0 pc = true)
-    -- checked by the tool: requant's words
-    (hreg : ∀ pc, (regionDL fnL []).mem pc → (pc - fnL.entry).toNat % 4 = 0 →
-      regionOk imgL.fetch (regionDL fnL []) fnL.entry pc = true)
+    -- checked by the tool: no static successor of any 2-aligned pc of the original's text
+    -- (0x5974c bytes at 0x8341c) lies in the region
+    (hscan : scan2 (cfiOk imgL.fetch (regionDL fnL []) 0) 0x8341c 0x2cba6 = true)
+    -- checked by the tool: requant's 35 words
+    (hreg : scan4 (regionOk imgL.fetch (regionDL fnL []) fnL.entry) fnL.entry 35 = true)
     -- checked by the tool: the call sites `C`
-    (hcalls : ∀ pc ∈ C, callOk imgL.fetch (regionDL fnL []) pc = true)
+    (hcalls : C.all (callOk imgL.fetch (regionDL fnL [])) = true)
     -- checked by the tool: no `ecall` in the region
-    (hnoEcall : ∀ pc, (regionDL fnL []).mem pc → noEcall imgL.fetch pc = true)
+    (hnoEcall : scan2 (noEcall imgL.fetch) fnL.entry 70 = true)
     -- checked by the tool: the region's static exits keep the observed registers
-    (hexits : ∀ pc, (regionDL fnL []).mem pc → (pc - fnL.entry).toNat % 4 = 0 →
-      exitOk imgL.fetch (regionDL fnL []) K obsV pc = true)
+    (hexits : scan4 (exitOk imgL.fetch (regionDL fnL []) K obsV) fnL.entry 35 = true)
     -- checked by the tool: the return sites of `C` keep them
     (hret : retOk K obsV C = true)
     -- checked by the tool: no pc of the dead map is an `ecall`
@@ -131,14 +181,19 @@ theorem person_l4_fast_full (K : DeadMap) (J C : List Word)
     Core.TotalRefine (stepM E imgL) (stepM E imgR) (inP fullDom) (inP fullDom)
       (InvV E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry Z K)
       (initM elfL inL chL fp) (initM elfR inR chR fp) :=
+  have hscan := cfi_all hscan
+  have hreg := reg_all hreg
+  have hcalls : ∀ pc ∈ C, callOk imgL.fetch (regionDL fnL []) pc = true :=
+    List.all_eq_true.mp hcalls
   have hcfi : CfiHyp E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry :=
     cfiHyp_of_scan (fun pc => cfiOk_strict _ hzero (hscan pc)) (atEntry0 inL chL fp) hdyn
   Person.L4Fast.person_l4_fast E h aux fp T K J hdead hin hsafe hterm hcfi
     (entryHyp_of_scanP T hcfi hscan hzero hreg hcalls hpre hent (h0 fp) hcall hcallsp)
     (missHypM_of_sp zone_below hsp hrest) hjump
-    (exitHyp_of_scan hcfi hscan hzero hreg hcalls (h0 fp) (h0r fp C) hcall hcallsp hexits hret)
+    (exitHyp_of_scan hcfi hscan hzero hreg hcalls (h0 fp) (h0r fp C) hcall hcallsp
+      (exits_all hexits) hret)
     (sysHypV_of_sysHypM (noEcall_of_all hdeadEc)
-      (sysHyp_of_local hloc hsysmiss hnoEcall Person.L4Fast.hfetch))
+      (sysHyp_of_local hloc hsysmiss (noEcall_all hnoEcall) Person.L4Fast.hfetch))
 
 end Person.L4FastFull
 
