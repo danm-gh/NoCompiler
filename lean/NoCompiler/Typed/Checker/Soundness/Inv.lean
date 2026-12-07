@@ -500,15 +500,33 @@ theorem entFull_sound {ι : Val} {S : STy} {ψ : Constr} (h : S.entFull ψ = tru
     · exact Constr.conjuncts_holds fun c hc => ent0_sound (List.all_eq_true.1 h c hc) hh'
     · simp at h
 
-theorem ent_sound {ι : Val} {S : STy} {ψ : Constr} (h : S.ent ψ = true)
+theorem entC_sound {ι : Val} {S : STy} {ψ : Constr} (h : S.entC ψ = true)
     (hh' : ∀ p ∈ S.hyps, p.holds ι) : ψ.holds ι := by
-  unfold ent at h
+  unfold entC at h
   split at h
   · exact entFull_sound h hh'
   · split at h
     · exact entFull_sound (by assumption) hh'
     · cases h
   · exact entFull_sound (Bool.and_eq_true _ _ ▸ h).2 hh'
+/-- A lemma of the point gives its goal: its hypotheses are among Ψ, and it holds under
+    every valuation. -/
+theorem byLemma_sound {ι : Val} {S : STy} {ψ : Constr} (h : S.byLemma ψ = true)
+    (hh' : ∀ p ∈ S.hyps, p.holds ι) : ψ.holds ι := by
+  obtain ⟨l, -, hl⟩ := List.any_eq_true.1 h
+  simp only [Bool.and_eq_true, List.all_eq_true] at hl
+  refine coversS_sound 8 hl.1 (l.valid ι fun h hm => ?_)
+  obtain ⟨p, hp, hc⟩ := List.any_eq_true.1 (hl.2 h hm)
+  obtain ⟨c, hcm, hc⟩ := List.any_eq_true.1 hc
+  exact coversS_sound _ hc (Constr.eval_of_conjunct hcm (hh' p hp))
+
+theorem ent_sound {ι : Val} {S : STy} {ψ : Constr} (h : S.ent ψ = true)
+    (hh' : ∀ p ∈ S.hyps, p.holds ι) : ψ.holds ι := by
+  unfold ent at h
+  rcases Bool.or_eq_true _ _ ▸ h with h | h
+  · exact byLemma_sound h hh'
+  · exact entC_sound h hh'
+
 theorem entEqMod_sound {ι : Val} {S : STy} {a b : IExpr} (h : S.entEqMod a b = true)
     (hh : ∀ p ∈ S.hyps, p.holds ι) : (a.eval ι - b.eval ι) % 2 ^ 64 = 0 := by
   unfold entEqMod at h

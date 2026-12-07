@@ -150,3 +150,4 @@ import NoCompiler.ISA.RV64
 import NoCompiler.ISA.AArch64
 import NoCompiler.ISA.Armv7EM
 import NoCompiler.Deployment.Linux
+import NoCompiler.Tactic

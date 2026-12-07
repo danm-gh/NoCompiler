@@ -1,4 +1,5 @@
 import NoCompiler.Typed.Checker.Soundness
+import NoCompiler.Tactic.Safe
 
 /-!
 # A checked function, then its functional correctness by hand
@@ -55,7 +56,7 @@ def sig : Sig where
 def entryTy : STy := { regs := kept ++ [(10, ρ), (11, n)], facts := [.dvd 8 ρ], caps := [cap] }
 def headTy : STy :=
   ⟨⟨kept ++ [(10, (ρ.add (n.smul 8)).sub (m.smul 8)), (11, m)], [.dvd 8 ρ, .le (.lit 1) m, .le m n]⟩,
-    [cap], [], 0, .search⟩
+    [cap], [], 0, .search, []⟩
 
 def fn : Fn where
   sig := sig
@@ -83,8 +84,8 @@ theorem fn_checked : fn.check code = true := by decide
 
 /-- **`sum` meets its signature** (memory safety, termination, callee-saved registers), for every
     meaning of tokens. -/
-theorem sum_safe (T : TokEnv) : Meets code D fn.entry T sig :=
-  Fn.check_sound_leaf fn code T fn_checked rfl
+theorem sum_safe (T : TokEnv) : Meets code D fn.entry T sig := by
+  nocompiler_safe fn
 
 /-! ## The value: by hand -/
 
