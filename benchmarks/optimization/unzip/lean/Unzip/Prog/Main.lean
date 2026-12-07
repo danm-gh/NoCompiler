@@ -1,5 +1,6 @@
 import Unzip.Prog.All
 import Unzip.Prog.Region
+import Unzip.Prog.CtxK
 
 /-!
 # unzip's `.text`: the patched program against the original
@@ -58,11 +59,13 @@ theorem agr_out {q : Word} (h : inText q = false) : C.agr q = dec x9x10 := by
     bitfield moves by their region proofs. -/
 theorem prog_relSim (G : Arm64.State → Prop) (hc : Closed G) (h : Hyps G) :
     RelSim SW SWR inL inR (Rel G) (Rel G) :=
-  Ctx.relSim C rowsOk regs_complete
-    (fun l i ops g c hi hl => by
-      cases hb : hasLoad ops
-      · exact missesRd_noLoad _ hb Zc
-      · exact h.miss l i ops g c hi hl hb)
+  Ctx.K.relSim C rowsOk regs_complete
+    (fun l i ops g c k hi hl => by
+      cases hk : kmissOk l.pc
+      · cases hb : hasLoad ops
+        · exact missesRd_noLoad _ hb Zc
+        · exact h.miss l i ops g c hk hi hl hb
+      · exact kmiss_sound k hk hi hl)
     (fun _ _ g _ hs => hc _ _ g hs)
     (fun l l' g c hr hs => by
       have hx := h.exit l l' g c hr hs
@@ -96,7 +99,7 @@ theorem rel_start {l0 : Arm64.State} {m : Arm64.Memory} (hpc : l0.pc = 0x21b404#
     change Ctx.okPt C l0.pc = true ∧ _
     rw [hpc]
     refine ⟨row_main.1, fun _ => ⟨?_, ?_⟩⟩
-    · intro rv hrv; change rv ∈ C.kv l0.pc at hrv; cases hrv
+    · intro rv hrv; change rv ∈ C.kv l0.pc at hrv; rw [hpc, kv_main] at hrv; cases hrv
     · intro rv hrv
       change rv ∈ kvInF l0.pc at hrv
       rw [hpc] at hrv

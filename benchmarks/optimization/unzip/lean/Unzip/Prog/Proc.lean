@@ -301,7 +301,7 @@ theorem rel_entry {l0 l r : Arm64.State} (g : G svc l0 l) (hq : l.pc ∈ reentry
     Rel (G svc l0) l r := by
   have := List.all_eq_true.mp reentry_rows _ hq
   simp only [Bool.and_eq_true, decide_eq_true_eq] at this
-  exact rel_of g this.1 this.2 ag
+  exact rel_of g this.1 this.2 (kv_reentry hq) ag
 
 /-- **The two processes simulate each other** (`Core.RelSim` on the machine). -/
 theorem proc_relSim (l0 : Arm64.State) (h : PHyps svc l0) :

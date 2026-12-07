@@ -43,9 +43,30 @@ def cWR (p : Word) : Option Arm64.Instr :=
 def kvInF (q : Word) : List (NoCompiler.A64.Lower.Slot × List Word) :=
   if q = 0x21cb0c#64 then [(.gpr 30#5, returnSites)] else []
 
-/-- The context certificate: the table's, with the known return address at crc32's entry.
-    (`SegTable` has no `kvIn`; `segOkC` is `SegTable.segOk` for this certificate.) -/
-def C : Ctx.Cert L := { T.cert with kvIn := kvInF }
+/-- The context certificate: the table's, with the known return address at crc32's entry
+    (`kvIn`) and the `adrp` pages known at the pcs after them (`kv`, `kvTree`).
+    (`SegTable` has neither; `segOkC` is `SegTable.segOk` for this certificate.) -/
+def C : Ctx.Cert L := { T.cert with kvIn := kvInF, kv := kvTree.find }
+
+/-- Where the region proofs and the environment start (crc32's return sites, the re-entry
+    points, the pc after crc32's first instruction, `main`, the pc after each bitfield move):
+    no known values there. -/
+def kvNilAt : List Word := returnSites ++ reentry ++ [0x21cb10#64, 0x21b404#64] ++ bfEntries.map (· + 4#64)
+
+theorem kvNil_ok : kvNilAt.all (fun q => (kvTree.find q).isEmpty) = true := by decide +kernel
+
+theorem kv_nil_of {q : Word} (h : q ∈ kvNilAt) : C.kv q = [] := by
+  have := List.all_eq_true.mp kvNil_ok q h
+  exact List.isEmpty_iff.mp this
+
+theorem kv_ret {q : Word} (h : q ∈ returnSites) : C.kv q = [] :=
+  kv_nil_of (by simp [kvNilAt, h])
+theorem kv_reentry {q : Word} (h : q ∈ reentry) : C.kv q = [] :=
+  kv_nil_of (by simp [kvNilAt, h])
+theorem kv_cb10 : C.kv 0x21cb10#64 = [] := kv_nil_of (by simp [kvNilAt])
+theorem kv_main : C.kv 0x21b404#64 = [] := kv_nil_of (by simp [kvNilAt])
+theorem kv_bf {e : Word} (h : e ∈ bfEntries) : C.kv (e + 4#64) = [] :=
+  kv_nil_of (by simp only [kvNilAt, List.mem_append, List.mem_map]; exact .inr ⟨e, h, rfl⟩)
 
 /-- `SegTable.segOk` for `C`. -/
 def segOkC (s : Seg L Nat) : Bool :=

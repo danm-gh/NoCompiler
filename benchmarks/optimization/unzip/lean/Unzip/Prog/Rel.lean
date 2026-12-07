@@ -1,6 +1,7 @@
 import Unzip.Prog.Cert
 import Unzip.Equiv
 import Unzip.Prog.NoLoad
+import Unzip.Prog.KMiss
 
 /-!
 # unzip's `.text`: the two programs and their relation
@@ -55,8 +56,9 @@ def RegionOk (G : Arm64.State → Prop) (e : Word) : Prop :=
 /-- The obligations on the original, each over the states of `G`. -/
 structure Hyps (G : Arm64.State → Prop) : Prop where
   /-- H-miss: no shared load reads a byte of crc32 (only instructions whose lowering has a
-      load: the others read nothing, `missesRd_noLoad`). -/
-  miss : ∀ l i ops, G l → C.cov l.pc = true → cWL l.pc = some i →
+      load: the others read nothing, `missesRd_noLoad`; and not at a load from a known `adrp`
+      page, which the kernel decides, `kmiss_sound`). -/
+  miss : ∀ l i ops, G l → C.cov l.pc = true → kmissOk l.pc = false → cWL l.pc = some i →
     L.lower i = some ops → hasLoad ops = true →
     ∀ e ∈ (MOp.run L.I ops (L.view l)).2, MissesRd Zc e
   /-- H-exit: a declared exit (a return of `unzip`, tail-called by `main`) leaves `.text`. -/

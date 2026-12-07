@@ -356,6 +356,7 @@ while work:
 bad = [p for p in pend if p in covered and pend[p] & ~((1 << 9) | (1 << 10))]
 
 
+
 def isBF(op, args):
     ops = operands(args)
     return op in BF or (op in SHIFT_IMM and len(ops) == 3 and ops[2].startswith("#"))
@@ -373,6 +374,51 @@ for p in sorted(covered):
             bfEntries.append(p)
 for p in bfEntries:
     del covered[p]
+
+
+# ---------------------------------------------------------------- known values (Ctx.Cert.kv)
+# An `adrp xB, page` row makes xB = page known at the next pcs while they fall through and do not
+# write xB. A pc gets a known value only if its one predecessor is that row: no branch or declared
+# target lands there, and it is no re-entry or return site (where the region proofs and the
+# environment start, with no known values). The kernel checks every one (`kvSub` in `rowOk`).
+def _writes(op, args):
+    ops = operands(args)
+    w = set()
+    if op.startswith("st") or op in ("cmp", "cmn", "tst", "ccmp", "ccmn", "fcmp", "fccmp", "prfm", "nop"):
+        pass
+    elif ops and gpr(ops[0]) is not None:
+        w.add(gpr(ops[0]))
+    if op in ("ldp", "ldpsw", "ldnp") and len(ops) > 1 and gpr(ops[1]) is not None:
+        w.add(gpr(ops[1]))
+    m = re.search(r"\[(\w+)", args)
+    if m and ("]!" in args or re.search(r"\],\s*#", args)) and gpr(m.group(1)) is not None:
+        w.add(gpr(m.group(1)))
+    return w
+
+
+kvTargets = set(returnSites) | set(reentry) | {0x21CB10}
+for a, (op, args) in ins.items():
+    if inDom(a) and (op in ("b", "bl") or op.startswith("b.") or op in ("cbz", "cbnz", "tbz", "tbnz")):
+        try:
+            kvTargets.add(tgt(args))
+        except Exception:
+            pass
+for _p, _ts in jt.items():
+    kvTargets |= set(_ts)
+kvAt = defaultdict(dict)
+for p, (op, args) in sorted(covered.items()):
+    if op != "adrp":
+        continue
+    B, page = gpr(operands(args)[0]), tgt(args)
+    q = p + 4
+    while q in covered and q not in kvTargets:
+        kvAt[q][B] = page
+        op2, a2 = covered[q]
+        if op2 in ("b", "br", "ret", "blr", "bl") or op2.startswith("b.") or \
+                op2 in ("cbz", "cbnz", "tbz", "tbnz") or B in _writes(op2, a2):
+            break
+        q += 4
+print(f"known-value pcs {len(kvAt)}", file=sys.stderr)
 print(f"bitfield entries {len(bfEntries)}", file=sys.stderr)
 print(f"covered {len(covered)}  pending pcs {sum(1 for p in pend if p in covered and pend[p])}"
       f"  jt rows {len(jt)}  exits {len(exits)}  blr targets {len(blrTargets)}"
@@ -416,6 +462,15 @@ def stree(lo, hi):
     return "(.node seg%d %s %s)" % (mid, stree(lo, mid), stree(mid + 1, hi))
 
 
+def ktree(items):
+    if not items:
+        return ".leaf"
+    mid = len(items) // 2
+    k, v = items[mid]
+    return "(.node 0x%x#64 [%s] %s %s)" % (k, ", ".join("(.gpr %d#5, 0x%x#64)" % (b, pg) for b, pg in sorted(v.items())),
+                                          ktree(items[:mid]), ktree(items[mid + 1:]))
+
+
 def jtree(items):
     if not items:
         return ".leaf"
@@ -450,6 +505,7 @@ open(f"{OUT}/Table.lean", "w").write(
     + "def returnSites : List Word := [%s]\n\n" % ", ".join("0x%x#64" % p for p in returnSites)
     + "/-- Where the environment may enter `.text` (H-reenter): call return sites, libc's callbacks. -/\n"
     + "def reentry : List Word := [%s]\n\n" % ", ".join("0x%x#64" % p for p in reentry)
+    + f"def kvTree : KTree := {ktree(sorted(kvAt.items()))}\n\n"
     + "def bfEntries : List Word := [%s]\n\n" % ", ".join("0x%x#64" % p for p in bfEntries)
     + "/-- What may differ at each bitfield entry (the default row there). -/\n"
     + "def bfMask : List (Word × Nat) := [%s]\n\n" % ", ".join("(0x%x#64, %d)" % (p, pend[p]) for p in bfEntries)

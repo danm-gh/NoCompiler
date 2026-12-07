@@ -36,6 +36,16 @@ def JTree.find : JTree → Word → List Word
   | .leaf, _ => []
   | .node k v l r, q => if q = k then v else if q.toNat < k.toNat then l.find q else r.find q
 
+/-- Known values of the original's registers at a pc (`Ctx.Cert.kv`: an `adrp` page carried to
+    the loads that use it), as a search tree on the pc. -/
+inductive KTree where
+  | leaf
+  | node (k : Word) (v : List (Slot × Word)) (l r : KTree)
+
+def KTree.find : KTree → Word → List (Slot × Word)
+  | .leaf, _ => []
+  | .node k v l r, q => if q = k then v else if q.toNat < k.toNat then l.find q else r.find q
+
 /-- The domain: `.text` from `main` (the start-up stubs before it, `.init`, `.fini` and `.plt` are
     outside; a call there leaves the domain). -/
 def inText (q : Word) : Bool := decide (0x21b404 ≤ q.toNat ∧ q.toNat < 0x233fe0)
