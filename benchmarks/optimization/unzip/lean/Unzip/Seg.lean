@@ -279,6 +279,91 @@ theorem build (hS : Seg l I s) (h : stepF c s = .ok t)
 theorem build_end (hI : ¬ I s.pc) (hne : s ≠ l) :
     Core.Run (A64.Step c (Shared.Perm.top 64)) (Seg l I) s s :=
   .done (Seg.out hne hI)
+
+theorem walk_if2 {p q : Prop} [Decidable p] [Decidable q]
+    (run : Core.Run (A64.Step c (Shared.Perm.top 64)) (Seg l I) s g) (hS : Seg l I s)
+    (h : stepF c s = if p then (if q then .ok t else .stuck) else .stuck) :
+    p ∧ q ∧ Core.Run (A64.Step c (Shared.Perm.top 64)) (Seg l I) t g := by
+  by_cases hp : p
+  · simp only [hp, ↓reduceIte] at h
+    exact ⟨hp, walk_if run hS h⟩
+  · simp only [hp, ↓reduceIte] at h
+    obtain ⟨t', st, _⟩ := Run.first run hS
+    exact absurd st (stepF_stuck h)
+
+/-- A branch: the run goes on from one of the two targets. -/
+theorem walk_ite {p : Prop} [Decidable p] {t' : Arm64.State}
+    (run : Core.Run (A64.Step c (Shared.Perm.top 64)) (Seg l I) s g) (hS : Seg l I s)
+    (h : stepF c s = if p then .ok t else .ok t') :
+    (p ∧ Core.Run (A64.Step c (Shared.Perm.top 64)) (Seg l I) t g) ∨
+      (¬ p ∧ Core.Run (A64.Step c (Shared.Perm.top 64)) (Seg l I) t' g) := by
+  by_cases hp : p
+  · simp only [hp, ↓reduceIte] at h
+    exact .inl ⟨hp, walk run hS h⟩
+  · simp only [hp, ↓reduceIte] at h
+    exact .inr ⟨hp, walk run hS h⟩
+
+theorem build_if {p : Prop} [Decidable p] (hp : p) (hS : Seg l I s)
+    (h : stepF c s = if p then .ok t else .stuck)
+    (rest : Core.Run (A64.Step c (Shared.Perm.top 64)) (Seg l I) t g) :
+    Core.Run (A64.Step c (Shared.Perm.top 64)) (Seg l I) s g := by
+  simp only [hp, ↓reduceIte] at h
+  exact build hS h rest
+
+theorem build_if2 {p q : Prop} [Decidable p] [Decidable q] (hp : p) (hq : q) (hS : Seg l I s)
+    (h : stepF c s = if p then (if q then .ok t else .stuck) else .stuck)
+    (rest : Core.Run (A64.Step c (Shared.Perm.top 64)) (Seg l I) t g) :
+    Core.Run (A64.Step c (Shared.Perm.top 64)) (Seg l I) s g := by
+  simp only [hp, hq, ↓reduceIte] at h
+  exact build hS h rest
+
+theorem build_ite_pos {p : Prop} [Decidable p] {t' : Arm64.State} (hp : p) (hS : Seg l I s)
+    (h : stepF c s = if p then .ok t else .ok t')
+    (rest : Core.Run (A64.Step c (Shared.Perm.top 64)) (Seg l I) t g) :
+    Core.Run (A64.Step c (Shared.Perm.top 64)) (Seg l I) s g := by
+  simp only [hp, ↓reduceIte] at h
+  exact build hS h rest
+
+theorem build_ite_neg {p : Prop} [Decidable p] {t' : Arm64.State} (hp : ¬ p) (hS : Seg l I s)
+    (h : stepF c s = if p then .ok t' else .ok t)
+    (rest : Core.Run (A64.Step c (Shared.Perm.top 64)) (Seg l I) t g) :
+    Core.Run (A64.Step c (Shared.Perm.top 64)) (Seg l I) s g := by
+  simp only [hp, ↓reduceIte] at h
+  exact build hS h rest
+end
+
+
+/-! The right run, built forward toward an existential end state. -/
+section
+variable {c : Code} {I : Word → Prop} {l s t : Arm64.State} {P : Arm64.State → Prop}
+local notation "E" s => ∃ f, Core.Run (A64.Step c (Shared.Perm.top 64)) (Seg l I) s f ∧ P f
+
+theorem fwd (hS : Seg l I s) (h : stepF c s = .ok t) (rest : E t) : E s := by
+  obtain ⟨f, run, hp⟩ := rest
+  exact ⟨f, build hS h run, hp⟩
+
+theorem fwd_if {p : Prop} [Decidable p] (hp : p) (hS : Seg l I s)
+    (h : stepF c s = if p then .ok t else .stuck) (rest : E t) : E s := by
+  simp only [hp, ↓reduceIte] at h
+  exact fwd hS h rest
+
+theorem fwd_if2 {p q : Prop} [Decidable p] [Decidable q] (hp : p) (hq : q) (hS : Seg l I s)
+    (h : stepF c s = if p then (if q then .ok t else .stuck) else .stuck) (rest : E t) : E s := by
+  simp only [hp, hq, ↓reduceIte] at h
+  exact fwd hS h rest
+
+theorem fwd_pos {p : Prop} [Decidable p] {t' : Arm64.State} (hp : p) (hS : Seg l I s)
+    (h : stepF c s = if p then .ok t else .ok t') (rest : E t) : E s := by
+  simp only [hp, ↓reduceIte] at h
+  exact fwd hS h rest
+
+theorem fwd_neg {p : Prop} [Decidable p] {t' : Arm64.State} (hp : ¬ p) (hS : Seg l I s)
+    (h : stepF c s = if p then .ok t' else .ok t) (rest : E t) : E s := by
+  simp only [hp, ↓reduceIte] at h
+  exact fwd hS h rest
+
+theorem fwd_end (hI : ¬ I s.pc) (hne : s ≠ l) (hp : P s) : E s :=
+  ⟨s, build_end hI hne, hp⟩
 end
 
 end NoCompiler.Unzip
