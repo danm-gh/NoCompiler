@@ -263,6 +263,8 @@ pub struct FnResult {
     pub tau: Vec<usize>,
     /// The variable of the entry low half of each of v8 to v15 (when the function writes one).
     pub v_var: Vec<(u8, Var)>,
+    /// The last instruction is a `bl` (to a callee that does not return): the Lean `lastCall`.
+    pub last_call: bool,
 }
 
 impl FnResult {
@@ -282,6 +284,7 @@ impl FnResult {
             blrs: vec![],
             tau: vec![],
             v_var: vec![],
+            last_call: false,
         }
     }
 }
@@ -1120,7 +1123,19 @@ impl Ck<'_> {
                     }
                 }
             }
-            Ins::Bl { callee } => vec![(next, self.call(k, s, callee, line, false)?)],
+            Ins::Bl { callee } => {
+                let t = self.call(s, callee, line, false)?;
+                if next < self.f.instrs.len() {
+                    vec![(next, t)]
+                } else if self.ent(&t, &Formula::False) {
+                    // a last call to a callee that does not return (its exit condition is
+                    // false, as `panic_bounds_check`): no successor (the Lean `edge` to a point
+                    // past the end with an infeasible type)
+                    vec![]
+                } else {
+                    return self.err(Rule::Cfg, line, "a call as the last instruction");
+                }
+            }
             Ins::Blr { rn } => {
                 // the register holds a function's address the code took (the Lean `blrOk`)
                 let e = self.read(s, *rn);
@@ -1142,13 +1157,16 @@ impl Ck<'_> {
                     );
                 };
                 self.blr_targets.insert(k, callee.clone());
-                vec![(next, self.call(k, s, &callee, line, false)?)]
+                if next >= self.f.instrs.len() {
+                    return self.err(Rule::Cfg, line, "a call as the last instruction");
+                }
+                vec![(next, self.call(s, &callee, line, false)?)]
             }
             Ins::TailCall { callee } => {
                 // the frame given back, then the callee's exit is ours (the Lean `tailOk`)
                 let rv = self.reg_var.clone();
                 ret_kept(self, s, &rv, line)?;
-                let t = self.call(k, s, callee, line, true)?;
+                let t = self.call(s, callee, line, true)?;
                 ret_out(self, &t, line)?;
                 vec![]
             }
@@ -1751,7 +1769,7 @@ impl Ck<'_> {
     }
 
     /// `bl` from point `k` (the Lean `callOk`): the type after the callee returns.
-    fn call(&mut self, k: usize, s: &Ty, callee: &str, line: usize, tail: bool) -> F<Ty> {
+    fn call(&mut self, s: &Ty, callee: &str, line: usize, tail: bool) -> F<Ty> {
         let Some(g) = self.callees.get(callee).cloned() else {
             return self.err(Rule::CallSig, line, format!("no signature for '{callee}'"));
         };
@@ -1773,9 +1791,6 @@ impl Ck<'_> {
                 line,
                 format!("{what}: a capability with fields or a token is held (the callee could change them)"),
             );
-        }
-        if !tail && k + 1 >= self.f.instrs.len() {
-            return self.err(Rule::Cfg, line, "a call as the last instruction");
         }
         // the parameters (the Lean `callInst`)
         let pre = Formula::and(g.pre.clone());
@@ -2967,6 +2982,7 @@ fn check_fn(
             res.callees.push(callee.clone());
         }
     }
+    res.last_call = matches!(f.instrs.last().map(|p| &p.ins), Some(Ins::Bl { .. }));
     let r = check_body(names, sig, f, scope, st, callees, natural, &mut res);
     if let Err(e) = r {
         res.error = Some(e);
