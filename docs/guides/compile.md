@@ -96,6 +96,9 @@ A function that fails has a `failure.class` in `report.json`:
 
 ## Targets
 
+RV64 is the most complete target. AArch64 and Thumb-2 accept fewer of the benchmark functions
+([ISA-PARITY.md](../../benchmarks/memory-safety/ISA-PARITY.md) has the counts per target).
+
 | `--target` | C/C++ profile | Rust target | Entry registers | Checker / Lean notes |
 | --- | --- | --- | --- | --- |
 | `riscv64` | freestanding RV64IMA / LP64 (`a0`–`a7`, 64-bit) | `riscv64imac-unknown-none-elf` (`-c,-zca`) | up to 8 integer/pointer regs (`a0`–`a7`) | emits `frame` + `stack`; `--prove` uses `--certs` |
