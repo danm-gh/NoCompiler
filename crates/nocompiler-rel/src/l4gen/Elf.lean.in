@@ -1,5 +1,6 @@
 import @P@.RegionOk
 import NoCompiler.Rel.ReplaceMixedL4
+import NoCompiler.Rel.Replacement.Mixed.Instance
 import NoCompiler.Rel.ReplaceMixedDead
 
 /-!
@@ -103,7 +104,7 @@ theorem region_eq : regionDL fnL [] = [(@LO@, @LEN@)] := by decide +kernel
 
 theorem region_mem (pc : Word) :
     (regionDL fnL []).mem pc ↔ (pc - @LO@).toNat < @LEN@ := by
-  rw [region_eq]; simp [Shared.Dom.mem]
+  rw [region_eq]; exact dom_mem_single
 
 theorem hfetch (pc : Word) (h : ¬ (regionDL fnL []).mem pc) : imgL.fetch pc = imgR.fetch pc := by
   rw [region_mem] at h

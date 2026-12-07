@@ -15,6 +15,10 @@ theorem dom_mem_single {lo x : Word} {n : Nat} :
     Dom.mem ([(lo, n)] : Shared.Dom 64) x ↔ (x - lo).toNat < n := by
   simp [Dom.mem]
 
+/-- An address in the zone `[lo, hi)` is below `hi`. -/
+theorem inRegion_lt {lo hi a : Nat} (h : Deployment.inRegion lo hi a = true) : a < hi := by
+  simp only [Deployment.inRegion, decide_eq_true_eq] at h; exact h.2
+
 /-- **A scan of the region's words** (`scan4 f lo n`, `len ≤ 4 n`) **holds at each word-aligned pc
     of the region `[(lo, len)]`.** -/
 theorem scan4_region {f : Word → Bool} {lo : Word} {n len : Nat} (h : scan4 f lo n = true)

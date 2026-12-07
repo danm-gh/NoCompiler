@@ -21,9 +21,7 @@ open NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceMixedElf @P@.Elf
 open NoCompiler.Rel.Replace.Safe (FaultFreeS TermS)
 open @P@.R @P@.Hyps
 
-theorem zone_below (x : Word) (h : Z x) : x.toNat < @HI@ := by
-  simp only [Z, inRegion, decide_eq_true_eq] at h
-  omega
+theorem zone_below (x : Word) (h : Z x) : x.toNat < @HI@ := inRegion_lt h
 
 /-- **L4 under the original program's obligations and environment locality.** -/
 theorem l4_contracts (E : SysEnv) {inL inR : Linux.Input} {chL chR : LinuxRV64.Choice}
