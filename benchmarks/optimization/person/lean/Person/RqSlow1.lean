@@ -1,10 +1,10 @@
-import RelTests.PersonRqSlow1c
+import Person.RqSlow1c
 
-/-! person requant, fast candidate: slow_1, cases `s = -24 … -31` and the split on `s` (see `PersonRqSlow1a`). -/
+/-! person requant, fast candidate: slow_1, cases `s = -24 … -31` and the split on `s` (see `Person.RqSlow1a`). -/
 
 open NoCompiler NoCompiler.Rel
 
-namespace RelTests.PersonRqGoals
+namespace Person.RqGoals
 
 set_option maxHeartbeats 4000000 in
 theorem slow_1_c24 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551592#64) : False := by
@@ -346,6 +346,6 @@ theorem slow_1 : HandGoal [((.br NoCompiler.BrOp.beq (.rop NoCompiler.ROp.add (.
   · exact slow_1_c30 ρ h0 (by rw [es]; apply BitVec.eq_of_toInt_eq; rw [RqK.ti_sext, hk]; rfl)
   · exact slow_1_c31 ρ h0 (by rw [es]; apply BitVec.eq_of_toInt_eq; rw [RqK.ti_sext, hk]; rfl)
 
-end RelTests.PersonRqGoals
+end Person.RqGoals
 
-#print axioms RelTests.PersonRqGoals.slow_1
+#print axioms Person.RqGoals.slow_1

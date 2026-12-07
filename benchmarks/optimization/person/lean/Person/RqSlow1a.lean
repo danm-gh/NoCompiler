@@ -1,13 +1,21 @@
-import RelTests.PersonRqSlow1b
+import Person.RqTk
 
-/-! person requant, fast candidate: slow_1, cases `s = -16 … -23` (see `PersonRqSlow1a`). -/
+/-!
+# person requant, fast candidate: slow_1 (`s ≤ 0`, the product non-negative, not saturated)
+
+The shift amount `s` takes 32 values on this path; each is its own theorem (`slow_1_c<k>` for
+`s = -k`). `slow_1` splits on `s` and uses them. Standard axioms only.
+-/
 
 open NoCompiler NoCompiler.Rel
 
-namespace RelTests.PersonRqGoals
+namespace Person.RqGoals
+
+/-- The literals of slow_1 (`goals.lem`). -/
+def lits_s1 : List (Tm × Bool) := [((.br NoCompiler.BrOp.beq (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.sra (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.sll (.lit 0x1#64) (.rop NoCompiler.ROp.mul (.lit 0xffffffffffffffff#64) (.var 12))) (.sh NoCompiler.ShOp.srai (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.mul (.var 11) (.rwop NoCompiler.RWOp.sllw (.var 10) (.rop NoCompiler.ROp.mul (.lit 0x1#64) (.ite (.br NoCompiler.BrOp.blt (.var 12) (.lit 0x0#64)) (.lit 0x0#64) (.var 12))))) (.lit 0x40000000#64)) 63)) (.rop NoCompiler.ROp.mul (.lit 0x2#64) (.ite (.br NoCompiler.BrOp.blt (.sh NoCompiler.ShOp.srai (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.mul (.var 11) (.rwop NoCompiler.RWOp.sllw (.var 10) (.rop NoCompiler.ROp.mul (.lit 0x1#64) (.ite (.br NoCompiler.BrOp.blt (.var 12) (.lit 0x0#64)) (.lit 0x0#64) (.var 12))))) (.lit 0x40000000#64)) 31) (.lit 0x7fffffff#64)) (.sh NoCompiler.ShOp.srai (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.mul (.var 11) (.rwop NoCompiler.RWOp.sllw (.var 10) (.rop NoCompiler.ROp.mul (.lit 0x1#64) (.ite (.br NoCompiler.BrOp.blt (.var 12) (.lit 0x0#64)) (.lit 0x0#64) (.var 12))))) (.lit 0x40000000#64)) 31) (.lit 0x7fffffff#64)))) (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.mul (.lit 0xffffffffffffffff#64) (.var 12)) (.lit 0x1#64))) (.rop NoCompiler.ROp.mul (.lit 0xffffffffffffffff#64) (.rwop NoCompiler.RWOp.addw (.rop NoCompiler.ROp.add (.rwop NoCompiler.RWOp.sraw (.sh NoCompiler.ShOp.srai (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.mul (.var 11) (.rwop NoCompiler.RWOp.sllw (.var 10) (.rop NoCompiler.ROp.mul (.lit 0x1#64) (.ite (.br NoCompiler.BrOp.blt (.var 12) (.lit 0x0#64)) (.lit 0x0#64) (.var 12))))) (.sh NoCompiler.ShOp.srli (.sh NoCompiler.ShOp.srai (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.mul (.var 11) (.rwop NoCompiler.RWOp.sllw (.var 10) (.rop NoCompiler.ROp.mul (.lit 0x1#64) (.ite (.br NoCompiler.BrOp.blt (.var 12) (.lit 0x0#64)) (.lit 0x0#64) (.var 12))))) (.lit 0x40000000#64)) 63) 33)) (.lit 0x40000000#64)) 31) (.rop NoCompiler.ROp.mul (.lit 0xffffffffffffffff#64) (.var 12))) (.b2w (.br NoCompiler.BrOp.blt (.rop NoCompiler.ROp.add (.shw NoCompiler.ShWOp.srliw (.sh NoCompiler.ShOp.srai (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.mul (.var 11) (.rwop NoCompiler.RWOp.sllw (.var 10) (.rop NoCompiler.ROp.mul (.lit 0x1#64) (.ite (.br NoCompiler.BrOp.blt (.var 12) (.lit 0x0#64)) (.lit 0x0#64) (.var 12))))) (.sh NoCompiler.ShOp.srli (.sh NoCompiler.ShOp.srai (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.mul (.var 11) (.rwop NoCompiler.RWOp.sllw (.var 10) (.rop NoCompiler.ROp.mul (.lit 0x1#64) (.ite (.br NoCompiler.BrOp.blt (.var 12) (.lit 0x0#64)) (.lit 0x0#64) (.var 12))))) (.lit 0x40000000#64)) 63) 33)) (.lit 0x40000000#64)) 31) 31) (.shw NoCompiler.ShWOp.sraiw (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.sll (.lit 0x1#64) (.rop NoCompiler.ROp.mul (.lit 0xffffffffffffffff#64) (.var 12))) (.lit 0xffffffffffffffff#64)) 1)) (.rwop NoCompiler.RWOp.addw (.rop NoCompiler.ROp.andn (.sh NoCompiler.ShOp.srai (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.mul (.var 11) (.rwop NoCompiler.RWOp.sllw (.var 10) (.rop NoCompiler.ROp.mul (.lit 0x1#64) (.ite (.br NoCompiler.BrOp.blt (.var 12) (.lit 0x0#64)) (.lit 0x0#64) (.var 12))))) (.sh NoCompiler.ShOp.srli (.sh NoCompiler.ShOp.srai (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.mul (.var 11) (.rwop NoCompiler.RWOp.sllw (.var 10) (.rop NoCompiler.ROp.mul (.lit 0x1#64) (.ite (.br NoCompiler.BrOp.blt (.var 12) (.lit 0x0#64)) (.lit 0x0#64) (.var 12))))) (.lit 0x40000000#64)) 63) 33)) (.lit 0x40000000#64)) 31) (.rop NoCompiler.ROp.mul (.lit 0xffffffffffffffff#64) (.rop NoCompiler.ROp.sll (.lit 0x1#64) (.rop NoCompiler.ROp.mul (.lit 0xffffffffffffffff#64) (.var 12))))) (.lit 0x0#64))))) (.lit 0x0#64)))) (.lit 0x0#64)), false), ((.br NoCompiler.BrOp.blt (.lit 0x0#64) (.var 12)), false), ((.br NoCompiler.BrOp.blt (.rop NoCompiler.ROp.mul (.var 11) (.rwop NoCompiler.RWOp.sllw (.var 10) (.rop NoCompiler.ROp.mul (.lit 0x1#64) (.ite (.br NoCompiler.BrOp.blt (.var 12) (.lit 0x0#64)) (.lit 0x0#64) (.var 12))))) (.lit 0x0#64)), false), ((.br NoCompiler.BrOp.beq (.rop NoCompiler.ROp.or (.rop NoCompiler.ROp.xor (.var 11) (.lit 0xffffffff80000000#64)) (.rop NoCompiler.ROp.xor (.lit 0xffffffff80000000#64) (.rwop NoCompiler.RWOp.sllw (.var 10) (.rop NoCompiler.ROp.mul (.lit 0x1#64) (.ite (.br NoCompiler.BrOp.blt (.var 12) (.lit 0x0#64)) (.lit 0x0#64) (.var 12)))))) (.lit 0x0#64)), false), ((.br NoCompiler.BrOp.beq (.rop NoCompiler.ROp.add (.var 10) (.rop NoCompiler.ROp.mul (.lit 0xffffffffffffffff#64) (.rwop NoCompiler.RWOp.addw (.var 10) (.lit 0x0#64)))) (.lit 0x0#64)), true), ((.br NoCompiler.BrOp.beq (.rop NoCompiler.ROp.add (.var 11) (.rop NoCompiler.ROp.mul (.lit 0xffffffffffffffff#64) (.rwop NoCompiler.RWOp.addw (.var 11) (.lit 0x0#64)))) (.lit 0x0#64)), true), ((.br NoCompiler.BrOp.beq (.rop NoCompiler.ROp.add (.var 12) (.rop NoCompiler.ROp.mul (.lit 0xffffffffffffffff#64) (.rwop NoCompiler.RWOp.addw (.var 12) (.lit 0x0#64)))) (.lit 0x0#64)), true), ((.br NoCompiler.BrOp.blt (.var 12) (.lit 0xffffffffffffffe1#64)), false), ((.br NoCompiler.BrOp.blt (.lit 0x1f#64) (.var 12)), false)]
 
 set_option maxHeartbeats 4000000 in
-theorem slow_1_c16 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551600#64) : False := by
+theorem slow_1_c0 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 0#64) : False := by
   simp only [lits_s1] at h
   goal_unfold_at
   obtain ⟨h1, hp0, hn, hsat, hx, hm, hs, hlo, hhi⟩ := h
@@ -44,7 +52,7 @@ theorem slow_1_c16 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.
     omega
 
 set_option maxHeartbeats 4000000 in
-theorem slow_1_c17 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551599#64) : False := by
+theorem slow_1_c1 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551615#64) : False := by
   simp only [lits_s1] at h
   goal_unfold_at
   obtain ⟨h1, hp0, hn, hsat, hx, hm, hs, hlo, hhi⟩ := h
@@ -81,7 +89,7 @@ theorem slow_1_c17 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.
     omega
 
 set_option maxHeartbeats 4000000 in
-theorem slow_1_c18 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551598#64) : False := by
+theorem slow_1_c2 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551614#64) : False := by
   simp only [lits_s1] at h
   goal_unfold_at
   obtain ⟨h1, hp0, hn, hsat, hx, hm, hs, hlo, hhi⟩ := h
@@ -118,7 +126,7 @@ theorem slow_1_c18 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.
     omega
 
 set_option maxHeartbeats 4000000 in
-theorem slow_1_c19 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551597#64) : False := by
+theorem slow_1_c3 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551613#64) : False := by
   simp only [lits_s1] at h
   goal_unfold_at
   obtain ⟨h1, hp0, hn, hsat, hx, hm, hs, hlo, hhi⟩ := h
@@ -155,7 +163,7 @@ theorem slow_1_c19 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.
     omega
 
 set_option maxHeartbeats 4000000 in
-theorem slow_1_c20 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551596#64) : False := by
+theorem slow_1_c4 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551612#64) : False := by
   simp only [lits_s1] at h
   goal_unfold_at
   obtain ⟨h1, hp0, hn, hsat, hx, hm, hs, hlo, hhi⟩ := h
@@ -192,7 +200,7 @@ theorem slow_1_c20 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.
     omega
 
 set_option maxHeartbeats 4000000 in
-theorem slow_1_c21 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551595#64) : False := by
+theorem slow_1_c5 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551611#64) : False := by
   simp only [lits_s1] at h
   goal_unfold_at
   obtain ⟨h1, hp0, hn, hsat, hx, hm, hs, hlo, hhi⟩ := h
@@ -229,7 +237,7 @@ theorem slow_1_c21 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.
     omega
 
 set_option maxHeartbeats 4000000 in
-theorem slow_1_c22 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551594#64) : False := by
+theorem slow_1_c6 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551610#64) : False := by
   simp only [lits_s1] at h
   goal_unfold_at
   obtain ⟨h1, hp0, hn, hsat, hx, hm, hs, hlo, hhi⟩ := h
@@ -266,7 +274,7 @@ theorem slow_1_c22 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.
     omega
 
 set_option maxHeartbeats 4000000 in
-theorem slow_1_c23 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551593#64) : False := by
+theorem slow_1_c7 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551609#64) : False := by
   simp only [lits_s1] at h
   goal_unfold_at
   obtain ⟨h1, hp0, hn, hsat, hx, hm, hs, hlo, hhi⟩ := h
@@ -302,4 +310,4 @@ theorem slow_1_c23 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.
     rq_int h1
     omega
 
-end RelTests.PersonRqGoals
+end Person.RqGoals

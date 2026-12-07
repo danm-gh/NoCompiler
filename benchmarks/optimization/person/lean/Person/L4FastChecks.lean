@@ -1,10 +1,10 @@
-import RelTests.PersonL4FastDead
-import RelTests.PersonHyps
+import Person.L4FastDead
+import Person.Hyps
 
 /-!
 # person L4, fast candidate: the checks for H-sys and H-exit
 
-Kernel checks over person-orig's image (read through the file's tree), for `PersonL4FastFull`:
+Kernel checks over person-orig's image (read through the file's tree), for `Person.L4FastFull`:
 - `noEcK`: no pc of the dead map `deadK` fetches as `ecall` (in parts, as the dead scan), so at
   every reached `ecall` all registers agree and H-sys with dead registers follows from H-sys
   (`sysHypV_of_sysHypM`);
@@ -16,12 +16,12 @@ Kernel checks over person-orig's image (read through the file's tree), for `Pers
 set_option maxRecDepth 200000
 set_option maxHeartbeats 0
 
-namespace RelTests.PersonL4Fast
+namespace Person.L4Fast
 open NoCompiler NoCompiler.Rel NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceCtxRV64
 open NoCompiler.Rel.ReplaceMixedElf
 
 /-- The dead-map entry's pc does not fetch as `ecall` in the original. -/
-noncomputable def noEcK (p : Word × List NoCompiler.Reg) : Bool := noEcall (fetchG RelTests.PersonL4.getL 0x8341c) p.1
+noncomputable def noEcK (p : Word × List NoCompiler.Reg) : Bool := noEcall (fetchG Person.Orig.getL 0x8341c) p.1
 
 theorem ecIn : deadIn.all noEcK = true := by decide +kernel
 theorem ec0 : deadOut0.all noEcK = true := by decide +kernel
@@ -43,19 +43,19 @@ theorem ec_all : deadK.all noEcK = true := by
   simp only [List.all_append, ecIn, ec0, ec1, ec2, ec3, ec4, ec5, ec6, ec7, ec8, ec9, ec10, Bool.and_self]
 
 /-- No pc of the dead map is an `ecall` of the original. -/
-theorem deadK_noEcall : ∀ p ∈ deadK, RelTests.PersonL4.imgL.fetch p.1 ≠ some (.ordinary, 0x00000073) := by
+theorem deadK_noEcall : ∀ p ∈ deadK, Person.Orig.imgL.fetch p.1 ≠ some (.ordinary, 0x00000073) := by
   intro p hp
   have := List.all_eq_true.mp ec_all p hp
-  rw [RelTests.PersonL4.fetchL]
+  rw [Person.Orig.fetchL]
   simpa [noEcK, noEcall] using this
 
 /-- requant's words: static successors outside the region keep the observed registers. -/
-theorem exit_scan : NoCompiler.Rel.ReplaceMixed.scan4 (exitOk (fetchG RelTests.PersonL4.getL 0x8341c) [(0x8dbf4, 140)] deadK
-    RelTests.PersonRqFastL4.obsV) 0x8dbf4 35 = true := by
+theorem exit_scan : NoCompiler.Rel.ReplaceMixed.scan4 (exitOk (fetchG Person.Orig.getL 0x8341c) [(0x8dbf4, 140)] deadK
+    Person.RqFastL4.obsV) 0x8dbf4 35 = true := by
   decide +kernel
 
 /-- The return sites of requant's call sites keep the observed registers. -/
-theorem ret_ok : retOk deadK RelTests.PersonRqFastL4.obsV RelTests.PersonHyps.callSites = true := by
+theorem ret_ok : retOk deadK Person.RqFastL4.obsV Person.Hyps.callSites = true := by
   decide +kernel
 
-end RelTests.PersonL4Fast
+end Person.L4Fast

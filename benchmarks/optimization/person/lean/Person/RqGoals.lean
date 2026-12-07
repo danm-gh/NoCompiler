@@ -1,4 +1,4 @@
-import RelTests.PersonRqTk
+import Person.RqTk
 
 /-!
 # person requant, fast 76-byte candidate: the path checker's goals, proved in the kernel
@@ -7,13 +7,13 @@ import RelTests.PersonRqTk
 candidate, signature ranges `-2^31 ≤ x, m < 2^31`, `-31 ≤ s ≤ 31`) leaves seven goals the path
 checker does not decide (`goals.lem`). Each is a `HandGoal`: no environment satisfies the path's
 literals together with the negated equality of the two results. Proved here with standard axioms
-only (`bv_decide` is not used): the words go to integers (`RelTests.PersonRqTk`), the product of
+only (`bv_decide` is not used): the words go to integers (`Person.RqTk`), the product of
 the two sign-extended words is an integer with its exact bounds, and `omega` decides the rest.
 -/
 
 open NoCompiler NoCompiler.Rel
 
-namespace RelTests.PersonRqGoals
+namespace Person.RqGoals
 
 set_option maxHeartbeats 4000000 in
 theorem goal_2 : HandGoal [((.br NoCompiler.BrOp.beq (.rop NoCompiler.ROp.add (.rwop NoCompiler.RWOp.addw (.rwop NoCompiler.RWOp.sraw (.sh NoCompiler.ShOp.srai (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.mul (.var 11) (.rwop NoCompiler.RWOp.sllw (.var 10) (.var 12))) (.sh NoCompiler.ShOp.srli (.sh NoCompiler.ShOp.srai (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.mul (.var 11) (.rwop NoCompiler.RWOp.sllw (.var 10) (.var 12))) (.lit 0xffffffffc0000001#64)) 63) 33)) (.lit 0xffffffffc0000001#64)) 31) (.lit 0x0#64)) (.lit 0x0#64)) (.rop NoCompiler.ROp.mul (.lit 0xffffffffffffffff#64) (.sh NoCompiler.ShOp.srai (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.mul (.lit 0x2#64) (.sh NoCompiler.ShOp.srai (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.mul (.var 11) (.rwop NoCompiler.RWOp.sllw (.var 10) (.var 12))) (.lit 0x40000000#64)) 31)) (.sh NoCompiler.ShOp.srai (.rop NoCompiler.ROp.add (.rop NoCompiler.ROp.mul (.var 11) (.rwop NoCompiler.RWOp.sllw (.var 10) (.var 12))) (.lit 0x40000000#64)) 63)) (.lit 0x1#64)) 1))) (.lit 0x0#64)), false), ((.br NoCompiler.BrOp.blt (.lit 0x0#64) (.var 12)), true), ((.br NoCompiler.BrOp.blt (.rop NoCompiler.ROp.mul (.var 11) (.rwop NoCompiler.RWOp.sllw (.var 10) (.rop NoCompiler.ROp.mul (.lit 0x1#64) (.ite (.br NoCompiler.BrOp.blt (.var 12) (.lit 0x0#64)) (.lit 0x0#64) (.var 12))))) (.lit 0x0#64)), true), ((.br NoCompiler.BrOp.beq (.rop NoCompiler.ROp.or (.rop NoCompiler.ROp.xor (.var 11) (.lit 0xffffffff80000000#64)) (.rop NoCompiler.ROp.xor (.lit 0xffffffff80000000#64) (.rwop NoCompiler.RWOp.sllw (.var 10) (.rop NoCompiler.ROp.mul (.lit 0x1#64) (.ite (.br NoCompiler.BrOp.blt (.var 12) (.lit 0x0#64)) (.lit 0x0#64) (.var 12)))))) (.lit 0x0#64)), false), ((.br NoCompiler.BrOp.beq (.rop NoCompiler.ROp.add (.var 10) (.rop NoCompiler.ROp.mul (.lit 0xffffffffffffffff#64) (.rwop NoCompiler.RWOp.addw (.var 10) (.lit 0x0#64)))) (.lit 0x0#64)), true), ((.br NoCompiler.BrOp.beq (.rop NoCompiler.ROp.add (.var 11) (.rop NoCompiler.ROp.mul (.lit 0xffffffffffffffff#64) (.rwop NoCompiler.RWOp.addw (.var 11) (.lit 0x0#64)))) (.lit 0x0#64)), true), ((.br NoCompiler.BrOp.beq (.rop NoCompiler.ROp.add (.var 12) (.rop NoCompiler.ROp.mul (.lit 0xffffffffffffffff#64) (.rwop NoCompiler.RWOp.addw (.var 12) (.lit 0x0#64)))) (.lit 0x0#64)), true), ((.br NoCompiler.BrOp.blt (.var 12) (.lit 0xffffffffffffffe1#64)), false), ((.br NoCompiler.BrOp.blt (.lit 0x1f#64) (.var 12)), false)] := by
@@ -137,10 +137,10 @@ theorem goal_6 : HandGoal [((.br NoCompiler.BrOp.beq (.rop NoCompiler.ROp.add (.
   rq_int h2
   omega
 
-end RelTests.PersonRqGoals
+end Person.RqGoals
 
-#print axioms RelTests.PersonRqGoals.goal_2
-#print axioms RelTests.PersonRqGoals.goal_7
-#print axioms RelTests.PersonRqGoals.goal_4
-#print axioms RelTests.PersonRqGoals.goal_5
-#print axioms RelTests.PersonRqGoals.goal_6
+#print axioms Person.RqGoals.goal_2
+#print axioms Person.RqGoals.goal_7
+#print axioms Person.RqGoals.goal_4
+#print axioms Person.RqGoals.goal_5
+#print axioms Person.RqGoals.goal_6

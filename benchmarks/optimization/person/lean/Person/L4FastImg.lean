@@ -1,5 +1,5 @@
-import RelTests.PersonL4
-import RelTests.PersonRqFastL4Defs
+import Person.Orig
+import Person.RqFastL4Defs
 
 /-!
 # person L4, fast candidate: the files and images
@@ -7,18 +7,18 @@ import RelTests.PersonRqFastL4Defs
 person-orig with requant's 140 bytes at `0x8dbf4` (file offset `0x7cbf4`) replaced by the fast
 candidate padded to 140 bytes (`examples/rel/requant_fast_pad.s`: the 76-byte candidate and 16
 `nop`s after its `ret`). The original's side (the file's tree, its image, its segments) is
-`RelTests.PersonL4`'s; here the candidate's bytes, image and the facts that relate the two, as
+`Person.Orig`'s; here the candidate's bytes, image and the facts that relate the two, as
 there.
 -/
 
 set_option maxRecDepth 100000
 
-namespace RelTests.PersonL4Fast
+namespace Person.L4Fast
 open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64
 open NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceMixedElf
-open RelTests.PersonL4 (origTree bytesL bytesL_size elfL segs textSeg fo imgL getL fetchL seg_text
+open Person.Orig (origTree bytesL bytesL_size elfL segs textSeg fo imgL getL fetchL seg_text
   page_eq byteL imgL_size patch_ok)
-open RelTests.PersonRqFastL4 (codeL codeR fnL fnR)
+open Person.RqFastL4 (codeL codeR fnL fnR)
 
 /-- The candidate's 140 bytes: `codeR`'s words, little-endian. -/
 def candBytes : List UInt8 :=
@@ -46,7 +46,7 @@ theorem imgR_get : (fun j => imgR.bytes[j]?) = getR := by
   funext j
   simp only [imgR, textImage_get, elfR, patchElf]
   rw [patch_get hs, candBytes_length]
-  simp only [elfL, bytesL, treeBytes_get, RelTests.PersonL4.origSize_eq, getR]
+  simp only [elfL, bytesL, treeBytes_get, Person.Orig.origSize_eq, getR]
 
 theorem fetchR : imgR.fetch = fetchG getR 0x8341c := by
   rw [fetch_eq_fetchG, imgR_get]; rfl
@@ -57,7 +57,7 @@ theorem bindL : bindB imgL codeL = true := by
 theorem bindR : bindB imgR codeR = true := by
   rw [bindB_eq, fetchR]; decide +kernel
 
-theorem region_eq : RelTests.PersonRqFastL4.fnL.domIn (Typed.Prog.env [] []) = [(0x8dbf4, 140)] := by
+theorem region_eq : Person.RqFastL4.fnL.domIn (Typed.Prog.env [] []) = [(0x8dbf4, 140)] := by
   decide +kernel
 
 theorem region_mem (pc : Word) :
@@ -143,4 +143,4 @@ example : bindB imgL codeR = false := by
 /-- Inside the region the two images fetch differently (`hfetch` holds only outside it). -/
 example : fetchG getL 0x8341c 0x8dbf4 ≠ fetchG getR 0x8341c 0x8dbf4 := by decide +kernel
 
-end RelTests.PersonL4Fast
+end Person.L4Fast

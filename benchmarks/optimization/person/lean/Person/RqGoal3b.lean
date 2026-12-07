@@ -1,10 +1,10 @@
-import RelTests.PersonRqGoal3a
+import Person.RqGoal3a
 
-/-! person requant, fast candidate: goal_3, cases `s = -11 … -20` (see `PersonRqGoal3a`). -/
+/-! person requant, fast candidate: goal_3, cases `s = -11 … -20` (see `Person.RqGoal3a`). -/
 
 open NoCompiler NoCompiler.Rel
 
-namespace RelTests.PersonRqGoals
+namespace Person.RqGoals
 
 set_option maxHeartbeats 4000000 in
 theorem goal_3_c11 (ρ : Env) (h : ∀ q ∈ lits_3, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551605#64) : False := by
@@ -346,4 +346,4 @@ theorem goal_3_c20 (ρ : Env) (h : ∀ q ∈ lits_3, q.1.B ρ = q.2) (e12 : ρ.w
     rq_int h1
     omega
 
-end RelTests.PersonRqGoals
+end Person.RqGoals

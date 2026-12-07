@@ -1,13 +1,13 @@
-import RelTests.PersonRqSlow1a
+import Person.RqSlow1b
 
-/-! person requant, fast candidate: slow_1, cases `s = -8 … -15` (see `PersonRqSlow1a`). -/
+/-! person requant, fast candidate: slow_1, cases `s = -16 … -23` (see `Person.RqSlow1a`). -/
 
 open NoCompiler NoCompiler.Rel
 
-namespace RelTests.PersonRqGoals
+namespace Person.RqGoals
 
 set_option maxHeartbeats 4000000 in
-theorem slow_1_c8 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551608#64) : False := by
+theorem slow_1_c16 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551600#64) : False := by
   simp only [lits_s1] at h
   goal_unfold_at
   obtain ⟨h1, hp0, hn, hsat, hx, hm, hs, hlo, hhi⟩ := h
@@ -44,7 +44,7 @@ theorem slow_1_c8 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w
     omega
 
 set_option maxHeartbeats 4000000 in
-theorem slow_1_c9 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551607#64) : False := by
+theorem slow_1_c17 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551599#64) : False := by
   simp only [lits_s1] at h
   goal_unfold_at
   obtain ⟨h1, hp0, hn, hsat, hx, hm, hs, hlo, hhi⟩ := h
@@ -81,7 +81,7 @@ theorem slow_1_c9 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w
     omega
 
 set_option maxHeartbeats 4000000 in
-theorem slow_1_c10 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551606#64) : False := by
+theorem slow_1_c18 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551598#64) : False := by
   simp only [lits_s1] at h
   goal_unfold_at
   obtain ⟨h1, hp0, hn, hsat, hx, hm, hs, hlo, hhi⟩ := h
@@ -118,7 +118,7 @@ theorem slow_1_c10 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.
     omega
 
 set_option maxHeartbeats 4000000 in
-theorem slow_1_c11 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551605#64) : False := by
+theorem slow_1_c19 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551597#64) : False := by
   simp only [lits_s1] at h
   goal_unfold_at
   obtain ⟨h1, hp0, hn, hsat, hx, hm, hs, hlo, hhi⟩ := h
@@ -155,7 +155,7 @@ theorem slow_1_c11 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.
     omega
 
 set_option maxHeartbeats 4000000 in
-theorem slow_1_c12 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551604#64) : False := by
+theorem slow_1_c20 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551596#64) : False := by
   simp only [lits_s1] at h
   goal_unfold_at
   obtain ⟨h1, hp0, hn, hsat, hx, hm, hs, hlo, hhi⟩ := h
@@ -192,7 +192,7 @@ theorem slow_1_c12 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.
     omega
 
 set_option maxHeartbeats 4000000 in
-theorem slow_1_c13 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551603#64) : False := by
+theorem slow_1_c21 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551595#64) : False := by
   simp only [lits_s1] at h
   goal_unfold_at
   obtain ⟨h1, hp0, hn, hsat, hx, hm, hs, hlo, hhi⟩ := h
@@ -229,7 +229,7 @@ theorem slow_1_c13 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.
     omega
 
 set_option maxHeartbeats 4000000 in
-theorem slow_1_c14 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551602#64) : False := by
+theorem slow_1_c22 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551594#64) : False := by
   simp only [lits_s1] at h
   goal_unfold_at
   obtain ⟨h1, hp0, hn, hsat, hx, hm, hs, hlo, hhi⟩ := h
@@ -266,7 +266,7 @@ theorem slow_1_c14 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.
     omega
 
 set_option maxHeartbeats 4000000 in
-theorem slow_1_c15 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551601#64) : False := by
+theorem slow_1_c23 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.w 12 = 18446744073709551593#64) : False := by
   simp only [lits_s1] at h
   goal_unfold_at
   obtain ⟨h1, hp0, hn, hsat, hx, hm, hs, hlo, hhi⟩ := h
@@ -302,4 +302,4 @@ theorem slow_1_c15 (ρ : Env) (h : ∀ q ∈ lits_s1, q.1.B ρ = q.2) (e12 : ρ.
     rq_int h1
     omega
 
-end RelTests.PersonRqGoals
+end Person.RqGoals

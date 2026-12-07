@@ -1,5 +1,5 @@
-import RelTests.PersonL4
-import RelTests.PersonRqFastL4Defs
+import Person.Orig
+import Person.RqFastL4Defs
 import NoCompiler.Rel.ReplaceMixedCfi
 
 /-!
@@ -11,10 +11,10 @@ H-cfi's static part for person **discharged by a scan of the original's image**
 `cfiHyp_of_scan`, `CfiHyp` reduces to H-dyn (`DynHyp`: dynamic jumps and `ecall` outside the
 region do not land strictly inside it), and the start state is not in the region.
 -/
-namespace RelTests.PersonCfi
+namespace Person.Cfi
 open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64
-open NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceMixedElf RelTests.PersonL4
-open RelTests.PersonRqFastL4 (fnL)
+open NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceMixedElf Person.Orig
+open Person.RqFastL4 (fnL)
 
 /-- requant's region. -/
 abbrev D : Dom := [(0x8dbf4, 140)]
@@ -84,4 +84,4 @@ theorem atEntry0 (inL : Linux.Input) (chL : LinuxRV64.Choice) (fp : NoCompiler.R
   have hn : ¬ D.mem elfL.entry := by decide +kernel
   exact absurd h hn
 
-end RelTests.PersonCfi
+end Person.Cfi

@@ -69,7 +69,8 @@ globs = ["TypedTests.+"]
 name = "deploymentFixtures"
 path = "RelTests/deployment-fixtures"
 
-# The linked pairs of `nocompiler verify` at level 2 (RelTests.VerifyL2*, via `elf_file`).
+# The linked pairs of `nocompiler verify` at level 2 (RelTests.VerifyL2*, via `elf_file`) and
+# person-orig.elf (PersonProof, via `file_tree`).
 [[input_dir]]
 name = "deployExamples"
 path = "../examples/deploy"
@@ -133,3 +134,13 @@ globs = ["Unzip.+"]
 name = "UnzipBind"
 srcDir = "../benchmarks/optimization/unzip/lean"
 globs = ["UnzipBind.+"]
+
+# The person detection proofs (benchmarks/optimization/person/README.md): person-orig with requant
+# replaced in place by the fast candidate, `Person.L4FastFull.person_l4_fast_full`. Not a default
+# target (the region's path check alone takes ~25 min): `lake build PersonProof`, or one module,
+# e.g. `lake build Person.L4FastFull`. Reads examples/deploy/person-orig.elf (`file_tree`).
+[[lean_lib]]
+name = "PersonProof"
+srcDir = "../benchmarks/optimization/person/lean"
+needs = ["@/deployExamples"]
+globs = ["Person.+"]
