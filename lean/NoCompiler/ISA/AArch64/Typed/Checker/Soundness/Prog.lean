@@ -10,7 +10,7 @@ namespace NoCompiler.A64
 open NoCompiler.Typed Arm64
 
 theorem apartFrom_sound {f : Fn} {Dg : Dom} (h : f.apartFrom Dg = true) :
-    ∀ j < f.size, ¬ Dg.mem (f.pcOf j) := by
+    ∀ j < f.span, ¬ Dg.mem (f.pcOf j) := by
   intro j hj hm
   unfold Shared.Dom.mem at hm
   obtain ⟨r, hr, hlt⟩ := List.any_eq_true.1 hm

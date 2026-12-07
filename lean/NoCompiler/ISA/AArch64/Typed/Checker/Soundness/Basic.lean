@@ -715,8 +715,7 @@ theorem edge_sound {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
     (he : f.edge k S k' = true) : ∃ S' θ, f.tyAt k' = some S' ∧ f.edgeOk k S S' k' θ = true := by
   unfold Fn.edge at he
   split at he
-  · simp only [Bool.and_eq_true] at he
-    have := h.ent hs hE he.2
+  · have := h.ent hs hE he
     simp [Constr.holds, Constr.eval] at this
   · rename_i S' hS'
     rcases Bool.or_eq_true _ _ ▸ he with direct | inferred
