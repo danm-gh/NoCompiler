@@ -97,7 +97,7 @@ from `LinuxRV64` initial states for the same input and coupled layout choices (`
 and the conclusion is
 
 ```lean
-Loaded imgL s0L ∧ Loaded imgR s0R ∧
+ImageLoaded imgL s0L ∧ ImageLoaded imgR s0R ∧
   Core.TotalRefine (stepM E imgL) (stepM E imgR) (inP fullDom) (inP fullDom) (InvV …) s0L s0R
 ```
 

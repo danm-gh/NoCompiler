@@ -46,7 +46,7 @@ theorem l4_contracts (E : SysEnv) {inL inR : Linux.Input} {chL chR : LinuxRV64.C
     (hloc : EnvRegs E linuxFoot linuxRegs)
     (hsysmiss : SysMissHyp E imgL fullDom (initM elfL inL chL fp) linuxFoot Z)
     (hsysdead : SysDeadHyp E imgL fullDom (initM elfL inL chL fp) linuxRegs deadK) :
-    Loaded imgL (initM elfL inL chL fp) ∧ Loaded imgR (initM elfR inR chR fp) ∧
+    ImageLoaded imgL (initM elfL inL chL fp) ∧ ImageLoaded imgR (initM elfR inR chR fp) ∧
     Core.TotalRefine (stepM E imgL) (stepM E imgR) (inP fullDom) (inP fullDom)
       (InvV E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry Z deadK)
       (initM elfL inL chL fp) (initM elfR inR chR fp) :=

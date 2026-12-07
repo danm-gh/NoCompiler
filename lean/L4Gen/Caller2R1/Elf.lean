@@ -52,9 +52,7 @@ noncomputable def elfR : Elf := patchElf elfL fo candBytes
 noncomputable def imgL : RV64Mixed.Image := textImage elfL.bytes 0x100000 0x0 0xb4
 noncomputable def imgR : RV64Mixed.Image := textImage elfR.bytes 0x100000 0x0 0xb4
 
-noncomputable def getL (j : Nat) : Option Byte :=
-  if j < 0xb4 then (if 0x0 + j < 656 then getP 7 origTree (0x0 + j) else none).map toByte
-  else none
+noncomputable def getL : Nat → Option Byte := treeGet 7 origTree 0x0 0xb4 656
 
 noncomputable def getR (j : Nat) : Option Byte :=
   if j < 0xb4 then
@@ -62,9 +60,8 @@ noncomputable def getR (j : Nat) : Option Byte :=
      else if 0x0 + j < 656 then getP 7 origTree (0x0 + j) else none).map toByte
   else none
 
-theorem imgL_get : (fun j => imgL.bytes[j]?) = getL := by
-  funext j
-  simp only [imgL, textImage_get, elfL, bytesL, treeBytes_get, origSize_eq, getL]
+theorem imgL_get : (fun j => imgL.bytes[j]?) = getL :=
+  textImage_tree_get 7 origSize origTree 0x100000 0x0 0xb4
 
 theorem hs : fo + candBytes.length ≤ elfL.bytes.size := by
   rw [candBytes_length]; show _ ≤ bytesL.size; rw [bytesL_size]; decide
@@ -75,8 +72,8 @@ theorem imgR_get : (fun j => imgR.bytes[j]?) = getR := by
   rw [patch_get hs, candBytes_length]
   simp only [elfL, bytesL, treeBytes_get, origSize_eq, getR]
 
-theorem fetchL : imgL.fetch = fetchG getL 0x100000 := by
-  rw [fetch_eq_fetchG, imgL_get]; rfl
+theorem fetchL : imgL.fetch = fetchG getL 0x100000 :=
+  fetch_textImage_tree 7 origSize origTree 0x100000 0x0 0xb4
 
 theorem fetchR : imgR.fetch = fetchG getR 0x100000 := by
   rw [fetch_eq_fetchG, imgR_get]; rfl
@@ -98,7 +95,7 @@ theorem fetch_before : fetchG getL 0x100000 0x10009a = fetchG getR 0x100000 0x10
   decide +kernel
 
 theorem getL_getR {j : Nat} (h : ¬ (0x9c ≤ j ∧ j < 0xa8)) : getL j = getR j := by
-  unfold getL getR
+  unfold getL getR treeGet
   rw [if_neg (show ¬ (fo ≤ 0x0 + j ∧ 0x0 + j < fo + 12) by simp only [fo]; omega)]
 
 theorem region_eq : regionDL fnL [] = [(0x10009c, 12)] := by decide +kernel
@@ -128,14 +125,7 @@ theorem seg_text (x : Word) (h1 : 0x100000 ≤ x.toNat) (h2 : x.toNat < 0x100000
   segmentAt_of_covers (elf := elfL) (show segCovers linux4K textSeg 0x100000 (0x100000 + 0xb4) segs = true by
     decide +kernel) x h1 h2
 
-theorem bytesR_size : elfR.bytes.size = 656 := by
-  show (bytesL.data.toList.take fo ++ candBytes ++ bytesL.data.toList.drop (fo + candBytes.length)).toArray.size = _
-  have := bytesL_size
-  have hl : bytesL.data.toList.length = bytesL.size :=
-    (by simp : bytesL.data.toList.length = bytesL.data.size).trans rfl
-  simp only [List.size_toArray, List.length_append, List.length_take, List.length_drop, hl, this,
-    candBytes_length]
-  decide
+theorem bytesR_size : elfR.bytes.size = 656 := (patch_size hs).trans bytesL_size
 
 theorem page_eq : elfL.page = linux4K := rfl
 
@@ -162,19 +152,6 @@ theorem byteR (i : Nat) (hi : i < 0xb4) :
     (fun x h1 h2 => seg_textR x h1 h2) rfl (by decide)
     (by rw [show elfR.page = linux4K from rfl]; decide) (by rw [show elfR.page = linux4K from rfl]; decide)
     (by decide) (by rw [bytesR_size]; decide) hi
-
-/-- The code image is loaded: each image byte is in the process's initial memory. -/
-def Loaded (img : RV64Mixed.Image) (s : RV64Mixed.State) : Prop :=
-  ∀ i (h : i < img.bytes.size), s.integer.mem (img.base + BitVec.ofNat 64 i) = img.bytes[i]
-
-theorem loaded_of {elf : Elf} {img : RV64Mixed.Image} {input : Linux.Input} {ch : LinuxRV64.Choice}
-    {fp : NoCompiler.Reg → Word}
-    (hb : ∀ i, i < img.bytes.size → elf.byte (img.base + BitVec.ofNat 64 i) = img.bytes[i]?) :
-    Loaded img (initM elf input ch fp) := by
-  intro i h
-  show (elf.byte _).getD _ = _
-  rw [hb i h, Array.getElem?_eq_getElem h]
-  rfl
 
 theorem imgL_size : imgL.bytes.size = 0xb4 :=
   textImage_size _ _ _ _ (by show _ ≤ bytesL.size; rw [bytesL_size]; decide)
@@ -210,12 +187,12 @@ theorem l4 (E : SysEnv) {inL inR : Linux.Input} {chL chR : LinuxRV64.Choice}
     (hentry : EntryHypM E imgL fullDom (initM elfL inL chL fp) fnL T)
     (hmiss : MissHypM E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) Z)
     (hsys : SysHypM E imgL imgR fullDom (initM elfL inL chL fp) Z) :
-    Loaded imgL (initM elfL inL chL fp) ∧ Loaded imgR (initM elfR inR chR fp) ∧
+    ImageLoaded imgL (initM elfL inL chL fp) ∧ ImageLoaded imgR (initM elfR inR chR fp) ∧
     Core.TotalRefine (stepM E imgL) (stepM E imgR) (inP fullDom) (inP fullDom)
       (InvM E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry Z)
       (initM elfL inL chL fp) (initM elfR inR chR fp) :=
-  ⟨loaded_of (img := imgL) fun i hi => byteL i (imgL_size ▸ hi),
-    loaded_of (img := imgR) fun i hi => byteR i (imgR_size ▸ hi),
+  ⟨imageLoaded_of (img := imgL) fun i hi => byteL i (imgL_size ▸ hi),
+    imageLoaded_of (img := imgR) fun i hi => byteR i (imgR_size ▸ hi),
     refineM T L4Gen.Caller2R1.RegionOk.region_ok tab_ok outs_ok zone_ok noFp_ok bindL bindR dom_ok
       entry_ok hfetch (fun _ _ => fullDom_mem _) (agm_initial h aux entry_eq same_bytes fp)
       hsafe hterm hcfi hentry hmiss hsys⟩

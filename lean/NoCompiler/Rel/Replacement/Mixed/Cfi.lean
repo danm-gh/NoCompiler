@@ -363,6 +363,17 @@ def leafPair (off c nxt x : Nat) : UInt8 := leafByte (if x < off + 8 then c else
 def treeGet (d : Nat) (t : PTree d) (T0 TS FS j : Nat) : Option Byte :=
   if j < TS then (if T0 + j < FS then getP d t (T0 + j) else none).map toByte else none
 
+/-- **The text of an embedded file, as a code image, reads through `treeGet`.** -/
+theorem textImage_tree_get (d FS : Nat) (t : PTree d) (base : Word) (T0 TS : Nat) :
+    (fun j => (ReplaceMixedElf.textImage (ReplaceMixedElf.treeBytes d FS t) base T0 TS).bytes[j]?) = treeGet d t T0 TS FS := by
+  funext j
+  simp only [ReplaceMixedElf.textImage_get, ReplaceMixedElf.treeBytes_get, treeGet]
+
+/-- **The text of an embedded file fetches through `treeGet`** (a generated module's `fetchL`). -/
+theorem fetch_textImage_tree (d FS : Nat) (t : PTree d) (base : Word) (T0 TS : Nat) :
+    (ReplaceMixedElf.textImage (ReplaceMixedElf.treeBytes d FS t) base T0 TS).fetch = fetchG (treeGet d t T0 TS FS) base := by
+  rw [ReplaceMixedElf.fetch_eq_fetchG, textImage_tree_get]; rfl
+
 /-- The same text read from two leaves only. -/
 def pairGet (T0 TS FS off c nxt j : Nat) : Option Byte :=
   if j < TS then (if T0 + j < FS then some (leafPair off c nxt (T0 + j)) else none).map toByte
