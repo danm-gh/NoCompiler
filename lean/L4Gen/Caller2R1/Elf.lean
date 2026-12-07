@@ -130,12 +130,8 @@ theorem byteL (i : Nat) (hi : i < 0xb4) :
     (by show _ ≤ bytesL.size; rw [bytesL_size]; decide) hi
 
 theorem seg_textR (x : Word) (h1 : 0x100000 ≤ x.toNat) (h2 : x.toNat < 0x100000 + 0xb4) :
-    elfR.segmentAt x = some textSeg := by
-  have h := seg_text x h1 h2
-  unfold Elf.segmentAt at h ⊢
-  rw [show elfL.segments = segs from rfl, page_eq] at h
-  rw [show elfR.segments = segs from rfl, show elfR.page = linux4K from rfl]
-  exact h
+    elfR.segmentAt x = some textSeg :=
+  (patchElf_segmentAt elfL fo candBytes x).trans (seg_text x h1 h2)
 
 theorem byteR (i : Nat) (hi : i < 0xb4) :
     elfR.byte (0x100000 + BitVec.ofNat 64 i) =
@@ -156,7 +152,7 @@ theorem patch_ok : patchOkB elfL fo 12 0x10009c = true := by decide +kernel
 /-- The replaced code bytes. -/
 abbrev Z (x : Word) : Prop := inRegion 0x10009c 0x1000a8 x.toNat = true
 
-theorem entry_eq : elfL.entry = elfR.entry := rfl
+theorem entry_eq : elfL.entry = elfR.entry := (patchElf_entry elfL fo candBytes).symm
 
 theorem same_bytes (x : Word) (hx : ¬ Z x) : elfL.byte x = elfR.byte x := by
   refine byte_patch (candBytes_length ▸ patch_ok) hs x ?_

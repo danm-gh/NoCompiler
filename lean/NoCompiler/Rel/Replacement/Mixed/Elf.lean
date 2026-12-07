@@ -167,6 +167,13 @@ theorem patch_size {b : ByteArray} {fo : Nat} {nb : List UInt8} (hs : fo + nb.le
 /-- The ELF `elf` with its file bytes patched (segments, entry and headers unchanged). -/
 def patchElf (elf : Elf) (fo : Nat) (nb : List UInt8) : Elf := { elf with bytes := patchBytes elf.bytes fo nb }
 
+/-- Patching the file bytes keeps the segments' address mapping. -/
+theorem patchElf_segmentAt (elf : Elf) (fo : Nat) (nb : List UInt8) (x : Word) :
+    (patchElf elf fo nb).segmentAt x = elf.segmentAt x := rfl
+
+theorem patchElf_entry (elf : Elf) (fo : Nat) (nb : List UInt8) :
+    (patchElf elf fo nb).entry = elf.entry := rfl
+
 /-- Each segment's pages read file bytes either away from the patch `[fo, fo + len)`, or with
     the patch exactly at the addresses `[lo, lo + len)`. -/
 def patchOkB (elf : Elf) (fo len lo : Nat) : Bool :=
