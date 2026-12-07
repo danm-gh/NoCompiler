@@ -44,6 +44,11 @@ theorem agV_trans {V : RV64MixedLower.Reg → Bool} {Z : Word → Prop} {a b c :
   ⟨fun r hr => (h1.reg r hr).trans (h2.reg r hr), fun f hf => (h1.flag f hf).trans (h2.flag f hf),
     fun x hx => (h1.mem x hx).trans (h2.mem x hx), h1.pc.trans h2.pc, h1.aux.trans h2.aux⟩
 
+theorem agV_trans_none {V : RV64MixedLower.Reg → Bool} {Z : Word → Prop} {a b c : RV64Mixed.State}
+    (h1 : AgV V Z a b) (h2 : AgV V (fun _ => False) b c) : AgV V Z a c :=
+  ⟨fun r hr => (h1.reg r hr).trans (h2.reg r hr), fun f hf => (h1.flag f hf).trans (h2.flag f hf),
+    fun x hx => (h1.mem x hx).trans (h2.mem x id), h1.pc.trans h2.pc, h1.aux.trans h2.aux⟩
+
 /-- `r` with the integer registers of `l`. -/
 def withRegs (r l : RV64Mixed.State) : RV64Mixed.State :=
   { r with integer := { r.integer with regs := l.integer.regs } }
@@ -66,8 +71,8 @@ theorem agM_withRegs {V : RV64MixedLower.Reg → Bool} {Z : Word → Prop} {l r 
 
 /-- The candidate's state with the original's registers agrees with its own on the registers
     the original's and its agree on. -/
-theorem agV_withRegs {V : RV64MixedLower.Reg → Bool} {Z : Word → Prop} {l r : RV64Mixed.State}
-    (ag : AgV V Z l r) : AgV V Z (withRegs r l) r := by
+theorem agV_withRegs {V : RV64MixedLower.Reg → Bool} {Z Z' : Word → Prop} {l r : RV64Mixed.State}
+    (ag : AgV V Z l r) : AgV V Z' (withRegs r l) r := by
   obtain ⟨h0, _, _, _⟩ := agV_parts ag
   refine ⟨fun x hx => ?_, fun _ _ => rfl, fun _ _ => rfl, rfl, ?_⟩
   · have := ag.reg x hx
@@ -94,26 +99,10 @@ theorem dAll_mem {D : Dom} {f : Word → Bool} (h : dAll D f = true) {pc : Word}
 
 /-! ## The candidate's region with dead registers -/
 
-/-- An operation that reads no memory. -/
-def opNoRd : Operation → Bool
-  | .integer (.load ..) => false
-  | .integer _ => true
-  | .fsw .. | .fsd .. => true
-  | _ => false
-
-theorem miss_noRd {w : Width} {op : Operation} (h : opNoRd op = true) (s : RV64Mixed.State)
-    (Z : Word → Prop) : ∀ e ∈ RV64MixedLower.evs (w, op) s, MissesRd Z e := by
-  intro e he
-  cases op with
-  | integer i =>
-    cases i <;> simp_all [opNoRd, RV64MixedLower.evs, RV64.Lower.evs] <;> subst he <;> trivial
-  | fsw => simp only [RV64MixedLower.evs, List.mem_singleton] at he; subst he; trivial
-  | fsd => simp only [RV64MixedLower.evs, List.mem_singleton] at he; subst he; trivial
-  | _ => simp [opNoRd] at h
-
-/-- The candidate's step at `pc` of its region `D`: no memory read, the agreeing set computed
-    (`postAt`), covering the observed registers `V` and the agreeing sets of the successors (of
-    every pc of `D` for a dynamic one). A pc fetching or decoding nothing has no step. -/
+/-- The candidate's step at `pc` of its region `D`: the agreeing set computed (`postAt`: it
+    reads no register that may differ), covering the observed registers `V` and the agreeing sets
+    of the successors (of every pc of `D` for a dynamic one). A pc fetching or decoding nothing
+    has no step. -/
 def inStepOk (fetch : Word → Option (Width × BitVec 32)) (D : Dom) (K : DeadMap)
     (V : RV64MixedLower.Reg → Bool) (pc : Word) : Bool :=
   match fetch pc with
@@ -122,14 +111,13 @@ def inStepOk (fetch : Word → Option (Width × BitVec 32)) (D : Dom) (K : DeadM
     match decodeFetched raw with
     | none => true
     | some op =>
-      opNoRd op &&
-        match postAt fetch K pc with
-        | none => false
-        | some a =>
-          fAll a.2 && vLe V a.1 &&
-            match staticSuccs pc raw.1 op with
-            | some L => L.all fun q => vLe (vAt K q) a.1
-            | none => dAll D fun q => vLe (vAt K q) a.1
+      match postAt fetch K pc with
+      | none => false
+      | some a =>
+        fAll a.2 && vLe V a.1 &&
+          match staticSuccs pc raw.1 op with
+          | some L => L.all fun q => vLe (vAt K q) a.1
+          | none => dAll D fun q => vLe (vAt K q) a.1
 
 /-- **The candidate's region scan with dead registers**: `inStepOk` at every byte of `D`. -/
 def regionInOk (fetch : Word → Option (Width × BitVec 32)) (D : Dom) (K : DeadMap)
@@ -140,14 +128,12 @@ theorem inStep_spec {fetch : Word → Option (Width × BitVec 32)} {D : Dom} {K 
     {V : RV64MixedLower.Reg → Bool} {pc : Word} (h : inStepOk fetch D K V pc = true)
     {raw : Width × BitVec 32} {op : Operation} (hf : fetch pc = some raw)
     (hd : decodeFetched raw = some op) :
-    opNoRd op = true ∧ ∃ a, postAt fetch K pc = some a ∧ (∀ f, a.2 f = true) ∧
+    ∃ a, postAt fetch K pc = some a ∧ (∀ f, a.2 f = true) ∧
       (∀ r, V r = true → a.1 r = true) ∧
       ∀ q, (∀ L, staticSuccs pc raw.1 op = some L → q ∈ L) →
         (staticSuccs pc raw.1 op = none → D.mem q) → ∀ r, vAt K q r = true → a.1 r = true := by
   unfold inStepOk at h
-  rw [hf] at h; simp only at h; rw [hd] at h; simp only [Bool.and_eq_true] at h
-  obtain ⟨hn, h⟩ := h
-  refine ⟨hn, ?_⟩
+  rw [hf] at h; simp only at h; rw [hd] at h; simp only at h
   cases hp : postAt fetch K pc with
   | none => rw [hp] at h; cases h
   | some a =>
@@ -168,7 +154,7 @@ theorem inStep_noEcall {fetch : Word → Option (Width × BitVec 32)} {D : Dom} 
     fetch pc ≠ some (.ordinary, 0x00000073) := by
   intro hf
   have hd : decodeFetched (.ordinary, 0x00000073) = some (.integer .ecall) := by decide
-  obtain ⟨_, a, hp, _⟩ := inStep_spec h hf hd
+  obtain ⟨a, hp, _⟩ := inStep_spec h hf hd
   unfold postAt at hp
   rw [hf] at hp; simp only at hp; rw [hd] at hp; simp at hp
 
@@ -215,13 +201,14 @@ theorem inDom_of_agV {V : RV64MixedLower.Reg → Bool} {Z : Word → Prop} {D : 
   unfold inDom; rw [agV_pc ag, (agV_parts ag).2.2.1]
 
 /-- **The candidate's run with dead registers** (`regionInOk`): from a state in its region
-    agreeing with another as `K` allows at its pc, its run in the region is matched by the
-    other's, the ends agreeing on `V`. -/
+    agreeing with another as `K` allows at its pc, with the same memory, its run in the region is
+    matched by the other's, the ends agreeing on `V` and on memory. -/
 theorem run_congrIn {E : SysEnv} {img : Image} {D : Dom} {K : DeadMap}
-    {V : RV64MixedLower.Reg → Bool} {Z : Word → Prop} (hscan : regionInOk img.fetch D K V = true) :
+    {V : RV64MixedLower.Reg → Bool} (hscan : regionInOk img.fetch D K V = true) :
     ∀ {s s' t : RV64Mixed.State}, Core.Run (stepM E img) (fun u => inDom D u.integer) s s' →
-      inDom D s.integer → AgV (vAt K s.integer.pc) Z s t →
-      ∃ t', Core.Run (stepM E img) (fun u => inDom D u.integer) t t' ∧ AgV V Z s' t' := by
+      inDom D s.integer → AgV (vAt K s.integer.pc) (fun _ => False) s t →
+      ∃ t', Core.Run (stepM E img) (fun u => inDom D u.integer) t t' ∧
+        AgV V (fun _ => False) s' t' := by
   intro s s' t run
   induction run generalizing t with
   | done hn => intro hin; exact absurd hin hn
@@ -232,13 +219,14 @@ theorem run_congrIn {E : SysEnv} {img : Image} {D : Dom} {K : DeadMap}
     rcases st with sm | ⟨hf, _, _⟩
     · cases hsm : sm with
       | @exec raw op f d live allowed run =>
-        obtain ⟨hnr, a, hp, hF, hV, hcov⟩ := inStep_spec hok f d
+        obtain ⟨a, hp, hF, hV, hcov⟩ := inStep_spec hok f d
         have miss : ∀ raw' op', img.fetch x.integer.pc = some raw' →
             decodeFetched raw' = some op' →
-            ∀ e ∈ RV64MixedLower.evs (raw'.1, op') x, MissesRd Z e := by
-          intro raw' op' f' d'
-          rw [f] at f'; cases f'; rw [d] at d'; cases d'
-          exact miss_noRd hnr x Z
+            ∀ e ∈ RV64MixedLower.evs (raw'.1, op') x, MissesRd (fun _ => False) e := by
+          intro _ _ _ _ e _
+          cases e with
+          | rd => intro _ _ h; exact h
+          | wr => trivial
         have hsucc : ∀ L, staticSuccs x.integer.pc raw.1 op = some L → x1.integer.pc ∈ L :=
           fun L hL => step_succ sm f d hL
         by_cases h1 : inDom D x1.integer
@@ -350,10 +338,10 @@ theorem simVSE {cL cR : Code} {D : Dom} {e : Word} {Pr : (Word → Prop) → NoC
       obtain ⟨r0', hr0', ag0'⟩ := regionSegEq (E := E) h hbL hbR heL hp (agM_withRegs ag) l' run
       have hpc0 : (withRegs r l).integer.pc = l.integer.pc := (agV_pc ag).symm
       have hin0 : inDom D (withRegs r l).integer := (inDom_of_agV (agM_withRegs ag)).mp ⟨hD, hl.2⟩
-      have ag0 : AgV (vAt K (withRegs r l).integer.pc) Z (withRegs r l) r := by
+      have ag0 : AgV (vAt K (withRegs r l).integer.pc) (fun _ => False) (withRegs r l) r := by
         rw [hpc0]; exact agV_withRegs ag
       obtain ⟨r', hr', ag''⟩ := run_congrIn hin hr0' hin0 ag0
-      have ag' := agV_trans ag0' ag''
+      have ag' := agV_trans_none ag0' ag''
       have hend := run_last run
       refine ⟨r', hr', reach.trans (run_steps hsubL run), agV_mono ?_ ag',
         fun hl' hD' => absurd ⟨hD', hl'⟩ hend⟩
