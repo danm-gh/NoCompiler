@@ -416,6 +416,9 @@ structure Fn where
   /-- The variable standing for the entry low half of each of v8 to v15 the function saves and
       restores (by number). Empty: the function writes none of them. -/
   vVar : List (Nat × Var) := []
+  /-- Entailments proved outside the checker (residual obligations; `Fn.assuming`), usable at
+      every point (`STy.byLemma`). -/
+  lemmas : List Lemma := []
   deriving Repr
 
 /-- The registers the return check compares with their entry values. -/
@@ -460,10 +463,12 @@ def protectedVars : List Var := f.sig.params ++ f.regVar.map (·.2) ++ f.vVar.ma
 
 
 /-- The type as the entailment procedure reads it: facts, and the capabilities' facts. -/
-def sty (S : Ty) : STy := { regs := [], facts := S.facts, caps := f.caps ++ S.own, certs := S.certs }
+def sty (S : Ty) : STy :=
+  { regs := [], facts := S.facts, caps := f.caps ++ S.own, certs := S.certs, lemmas := f.lemmas }
 
 /-- The same with the static capabilities only: what a call may lend (`Typed.Fn.lends`). -/
-def styS (S : Ty) : STy := { regs := [], facts := S.facts, caps := f.caps, certs := S.certs }
+def styS (S : Ty) : STy :=
+  { regs := [], facts := S.facts, caps := f.caps, certs := S.certs, lemmas := f.lemmas }
 
 def ent (S : Ty) (ψ : Constr) : Bool := (f.sty S).ent ψ
 def entEqMod (S : Ty) (a b : IExpr) : Bool := (f.sty S).entEqMod a b

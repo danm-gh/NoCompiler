@@ -3,6 +3,7 @@ import NoCompiler.Shared.BV
 import NoCompiler.Shared.Flags
 import NoCompiler.ISA.Armv7EM.Typed.Checker
 import NoCompiler.ISA.Armv7EM.ImageStep
+import NoCompiler.Typed.Checker.Soundness.Inv
 
 /-
 Soundness of the ARMv7E-M typed checker, Part 1:
@@ -14,9 +15,9 @@ open NoCompiler.Typed
 
 /-! ## Arithmetic & modular congruence helpers -/
 
-theorem ent_sound {hyps : List Constr} {goal : Constr} (h : ent hyps goal = true) (ι : Val)
+theorem entD_sound {hyps : List Constr} {goal : Constr} (h : entD hyps goal = true) (ι : Val)
     (hh : ∀ p ∈ hyps, p.holds ι) : goal.holds ι := by
-  unfold ent at h
+  unfold entD at h
   cases goal with
   | tt => rfl
   | eq a b =>
@@ -39,6 +40,12 @@ theorem ent_sound {hyps : List Constr} {goal : Constr} (h : ent hyps goal = true
       have : p = _ := eq_of_beq hpeq
       exact this ▸ hh p hp
     · exact Query.decide_sound h ι hh
+
+theorem ent_sound {hyps : List Constr} {goal : Constr} (h : ent hyps goal = true) (ι : Val)
+    (hh : ∀ p ∈ hyps, p.holds ι) : goal.holds ι := by
+  rcases Bool.or_eq_true _ _ ▸ h with h | h
+  · exact entD_sound h ι hh
+  · exact byImp_sound h hh
 
 theorem hasInt32_iff {ι : Val} {w : Word32} {e : IExpr} :
     HasInt32 ι w e ↔ (w.toNat : Int) = e.eval ι % 2 ^ 32 :=
@@ -533,6 +540,10 @@ theorem baseFacts_hold {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D :
   rcases List.mem_append.1 hp with hf | hb
   · exact h.facts p hf
   · unfold Fn.baseFacts at hb
+    rcases List.mem_append.1 hb with hb | hlem
+    case inr =>
+      obtain ⟨l, -, rfl⟩ := List.mem_map.1 hlem
+      exact Lemma.fact_holds l ι
     rcases List.mem_append.1 hb with hsp_lr | hcap
     · rcases List.mem_append.1 hsp_lr with hsp | hlr
       · cases hspv : f.spVar with

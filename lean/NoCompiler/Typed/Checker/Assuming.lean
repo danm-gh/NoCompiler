@@ -33,6 +33,13 @@ theorem Query.allValid_cons {q : Query} {qs : List Query} (h : q.Valid) (t : Que
   · exact h
   · exact t x hx
 
+/-- `∀ hv, P hv` from `P` at one proof `hv` (proof irrelevance: all proofs of `AllValid qs` are
+    equal). `nocompiler_safe … assuming qs using h` checks the function with the lemmas of the
+    closed proof `h` (a theorem proved beforehand), not of a variable: every term the kernel
+    reduces is then closed, which it reduces much faster. -/
+theorem Query.forall_of_valid {qs : List Query} {P : Query.AllValid qs → Prop}
+    (hv : Query.AllValid qs) (h : P hv) : ∀ hv', P hv' := fun _ => h
+
 /-- An expression in constructor form (as the Rust export writes them) evaluated. -/
 theorem IExpr.eval_mk (ι : Val) (c : Int) (ts : List (Int × Var)) :
     IExpr.eval ι ⟨c, ts⟩ = c + (ts.map fun t => t.1 * ι t.2).sum := rfl
