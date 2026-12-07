@@ -384,7 +384,12 @@ pub(super) fn region_map(
             k2.remove(&d);
         }
         for q in succs {
+            // Leaving the region other than by a dynamic jump: the target is outside the map
+            // `regionInOk` reads here, so nothing may be dead.
             if !(lo..hi).contains(&q) {
+                if !k2.is_empty() {
+                    return None;
+                }
                 continue;
             }
             let e = map.entry(q).or_default();
@@ -400,4 +405,46 @@ pub(super) fn region_map(
             .map(|(pc, k)| (pc, k.into_iter().collect()))
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn set(rs: &[u8]) -> BTreeSet<u8> {
+        rs.iter().copied().collect()
+    }
+
+    #[test]
+    fn fp_int_regs_classifies() {
+        // fld f0, 0(a0): reads a0
+        assert_eq!(fp_int_regs(0x0005_3007), Some((vec![10], None)));
+        // fmv.x.d a0, f0: writes a0
+        assert_eq!(fp_int_regs(0xe200_0553), Some((vec![], Some(10))));
+        // fcvt.d.l f0, a1: reads a1
+        assert_eq!(fp_int_regs(0xd225f053), Some((vec![11], None)));
+        // addi a3, zero, 1: not floating point
+        assert_eq!(fp_int_regs(0x0010_0693), None);
+    }
+
+    const ADDI_A3: u32 = 0x0010_0693; // addi a3, zero, 1
+    const ADD_A0_A3: u32 = 0x0006_8533; // add a0, a3, zero
+    const RET: u32 = 0x0000_8067; // jalr zero, 0(ra)
+    const JAL_8: u32 = 0x0080_006f; // jal zero, +8
+
+    #[test]
+    fn region_map_writes_before_ret() {
+        let m = region_map(&[ADDI_A3, RET], 0x1000, &set(&[13]));
+        assert_eq!(m, Some(vec![(0x1000, vec![13])]));
+    }
+
+    #[test]
+    fn region_map_rejects() {
+        // a register still dead at the `ret`
+        assert_eq!(region_map(&[ADDI_A3, RET], 0x1000, &set(&[14])), None);
+        // a dead register read
+        assert_eq!(region_map(&[ADD_A0_A3, RET], 0x1000, &set(&[13])), None);
+        // leaving the region by a static jump with a register still dead
+        assert_eq!(region_map(&[JAL_8], 0x1000, &set(&[14])), None);
+    }
 }
