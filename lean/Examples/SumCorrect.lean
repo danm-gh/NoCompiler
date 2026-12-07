@@ -1,4 +1,5 @@
 import NoCompiler.Typed.Checker.Soundness
+import NoCompiler.Tactic.Safe
 
 /-!
 # A checked function, then its functional correctness by hand
@@ -83,8 +84,8 @@ theorem fn_checked : fn.check code = true := by decide
 
 /-- **`sum` meets its signature** (memory safety, termination, callee-saved registers), for every
     meaning of tokens. -/
-theorem sum_safe (T : TokEnv) : Meets code D fn.entry T sig :=
-  Fn.check_sound_leaf fn code T fn_checked rfl
+theorem sum_safe (T : TokEnv) : Meets code D fn.entry T sig := by
+  nocompiler_safe fn
 
 /-! ## The value: by hand -/
 

@@ -140,11 +140,12 @@ macro "nocompiler_residual_norm" : tactic => `(tactic| (
     IExpr.eval_smul, IExpr.eval_mk, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil,
     Int.one_mul, Int.add_zero, Int.zero_add, Int.neg_one_mul, Int.reducePow, Nat.reducePow]))
 
-/-- The elements of a list literal (or a definition unfolding to one). -/
+/-- The elements of a list literal (or a definition unfolding to one), each unfolded to head
+    normal form (a residual named by a definition shows its literals). -/
 partial def listItems (e : Expr) : MetaM (Array Expr) := do
   let e ← whnfD e
   match_expr e with
-  | List.cons _ hd tl => return #[hd] ++ (← listItems tl)
+  | List.cons _ hd tl => return #[← whnfD hd] ++ (← listItems tl)
   | List.nil _ => return #[]
   | _ => throwError "nocompiler: the residuals are not a list literal{indentExpr e}"
 

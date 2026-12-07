@@ -1,6 +1,6 @@
 name = "nocompiler"
 version = "0.1.0"
-defaultTargets = ["NoCompiler", "NoCompilerCompat", "TypedTests", "RelTests", "GuideExamples"]
+defaultTargets = ["NoCompiler", "NoCompilerCompat", "TypedTests", "RelTests", "GuideExamples", "LeanExamples"]
 
 # No dependencies on purpose: the trusted base of a nocompiler proof is the Lean
 # kernel plus the definitions docs/trust.md lists.
@@ -97,6 +97,14 @@ globs = ["Examples.+"]
 [[lean_lib]]
 name = "GuideExamples"
 roots = ["Examples.SumCorrect"]
+
+# The library examples (examples/lean/, Addendum 2 "Lean-library-first"): proofs written in Lean
+# with the tactics (`NoCompiler.Tactic`) from certificates the CLI exports; each file states what
+# it proves.
+[[lean_lib]]
+name = "LeanExamples"
+srcDir = "../examples/lean"
+globs = ["LeanExamples.+"]
 
 # The AArch64 execution tester's machine (A64Exec.lean): upstream's evaluator behind a line
 # protocol, driven by crates/nocompiler-typed/tests/a64_exec.rs. A test tool, not a proof.
