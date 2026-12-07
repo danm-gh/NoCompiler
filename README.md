@@ -113,6 +113,33 @@ nocompiler analyze decompile <binary> <symbol|address|all>
 nocompiler analyze diff /bin/true /bin/false
 ```
 
+### 1.3. Lean 4 Library Example
+
+The CLI is a thin wrapper over a Lean library. You can also state and prove the theorems in
+Lean yourself. The tactics check a certificate from the Rust checker in the kernel, one
+program point at a time, and leave any goal they cannot decide for you to prove
+(full files in [examples/lean](examples/lean)).
+
+```lean
+import NoCompiler.Tactic
+
+-- Memory safety: `sum` (examples/typed/sum.s) meets its signature. Every run from an
+-- admitted entry is memory safe, terminates and returns with the callee-saved registers.
+theorem sum_meets (T : TokEnv) : Meets code [(0x1000#64, 36)] 0x1000#64 T sig := by
+  nocompiler_safe fn        -- fn: the checker's per-point types (untrusted certificate)
+
+-- Equivalence: `mul a0,a0,a0; andi a0,a0,1; ret` and `andi a0,a0,1; ret` return the
+-- same a0 and memory. The checker cannot decide "low bit of x·x = low bit of x",
+-- so it is left as `residual_0` and proved by hand.
+theorem parity_equiv : PartialEquiv codeL DL eL codeR DR eR
+    (fun s => cert.Pre s ∧ cert.Uni codeL DL codeR DR eR s) cert.obs := by
+  nocompiler_equiv cert assuming [hg_low_bit]
+  case residual_0 =>
+    goal_unfold
+    rw [← low_bit_sq] at h
+    ...
+```
+
 ## 2. Benchmarks
 
 **Memory Safety Verification:** We evaluate NoCompiler on compiler-generated machine code from `musl` libc, verifying memory safety without modifying the original machine instructions.
