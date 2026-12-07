@@ -62,6 +62,7 @@ impl Target {
                 "-mgeneral-regs-only",
                 "-fno-vectorize",
                 "-fno-slp-vectorize",
+                "-fno-unroll-loops",
                 "-fno-builtin",
             ],
             Self::Thumb => &[
@@ -70,6 +71,7 @@ impl Target {
                 "-mfloat-abi=soft",
                 "-fno-vectorize",
                 "-fno-slp-vectorize",
+                "-fno-unroll-loops",
                 "-fno-builtin",
             ],
         }
