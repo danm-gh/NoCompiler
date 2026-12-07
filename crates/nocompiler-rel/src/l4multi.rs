@@ -418,10 +418,7 @@ impl MultiSpec {
             ("PS", prevs.join(", ")),
             (
                 "WIN",
-                join(
-                    &|_, r| format!("({}, {})", hex(r.lo - base), len(r)),
-                    ", ",
-                ),
+                join(&|_, r| format!("({}, {})", hex(r.lo - base), len(r)), ", "),
             ),
             ("PATCHOKS", patchoks),
             ("SAMEBYTES", samebytes),
