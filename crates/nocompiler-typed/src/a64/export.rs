@@ -236,7 +236,7 @@ fn program_order<'a>(
 
 /// The module: records of every checked safe function; with `image` (symbol addresses) and
 /// `text` (the linked `.text`), also the code, and with `theorems` each function's theorems
-/// (`chk_f` by `decide +kernel`, and `meets_f`; for a function with calls, from the program's
+/// (`chk_f` by the library tactic `nocompiler_check`, one kernel check per point, and `meets_f`; for a function with calls, from the program's
 /// theorem over the callee-first order, assuming the external callees, `ext`, meet theirs).
 pub fn to_lean(
     rep: &Report,
@@ -247,7 +247,11 @@ pub fn to_lean(
     theorems: bool,
 ) -> String {
     let mut s = String::new();
-    let _ = writeln!(s, "import NoCompiler.A64.Sound.Prog\n");
+    let _ = writeln!(s, "import NoCompiler.A64.Sound.Prog");
+    if theorems {
+        let _ = writeln!(s, "import NoCompiler.Tactic");
+    }
+    s.push('\n');
     let _ = writeln!(
         s,
         "/-! Exported by `nocompiler safe check --export-lean` (AArch64). The record is a hint:\n    `A64.Fn.check` re-checks it against the decoded image. -/\n"
@@ -322,31 +326,12 @@ pub fn to_lean(
         }
         for f in &fns {
             let id = ident(&f.name);
-            // one kernel check per point, then the function's (each point's search is its own
-            // declaration: a whole-function `decide` of a large -O0 function needs > 12 GB)
-            let size = f.types.len();
+            // one kernel check for the structure and one per point (`nocompiler_check`; a
+            // whole-function `decide` of a large -O0 function needs > 12 GB)
             let _ = writeln!(
                 s,
-                "set_option maxRecDepth 100000 in\ntheorem chk_{id}_s : (fn_{id}.structOk && fn_{id}.edge none fn_{id}.initTy 0) = true := by\n  decide +kernel\n"
+                "set_option maxRecDepth 100000 in\ntheorem chk_{id} : fn_{id}.check code = true := by\n  nocompiler_check\n"
             );
-            let point_checks = crate::certificate::write_point_decisions(
-                &mut s,
-                "set_option maxRecDepth 100000 in\ntheorem",
-                &format!("chk_{id}"),
-                size,
-                |point| format!("fn_{id}.instr code {point}"),
-            );
-            let mut body = format!(
-                "set_option maxRecDepth 100000 in\ntheorem chk_{id} : fn_{id}.check code = true :=\n  Fn.check_of_parts_n _ (n := {size}) rfl chk_{id}_s "
-            );
-            for _ in 0..size {
-                body.push_str("(rangeAll_succ ");
-            }
-            let _ = write!(body, "(rangeAll_zero (fn_{id}.instr code))");
-            for point_check in point_checks {
-                let _ = write!(body, " {point_check})");
-            }
-            let _ = writeln!(s, "{body}\n");
             let partial = f.sig.as_ref().is_some_and(|g| g.partial);
             if f.callees.is_empty() && partial {
                 let _ = writeln!(

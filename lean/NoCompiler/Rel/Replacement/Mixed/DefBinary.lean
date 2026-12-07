@@ -30,6 +30,12 @@ RV64 (`e_machine` 243) and AArch64 (183), ELF64 little-endian, the range inside 
 as `nocompiler verify` level 2 writes it): `NAME.parsed : Image.parse NAME.elfBytes = some
 NAME.image` and `NAME.binding : Image.rvBind NAME.image ADDR NAME.code = true` (no mixed-width
 image: `img`, `get`, `fetch_eq` are RV64 only).
+
+ARMv7E-M / Thumb-2 (`e_machine` 40), ELF32 little-endian: `code` is an `Armv7em.Code` of
+halfwords (the range a positive multiple of 2 bytes; a symbol's Thumb bit is dropped), `entry`
+and `dom` are 32-bit, and the binding is the deployment one, as on AArch64: `NAME.parsed` and
+`NAME.binding : Image.thumbBind NAME.image ADDR NAME.code = true` (`Image.thumbBind_loaded` turns
+it into `Code.Loaded`).
 -/
 namespace NoCompiler.Rel.DefBinary
 
@@ -90,6 +96,35 @@ def lookup (b : ByteArray) (name : String) : Option (Nat × Nat) := Id.run do
           return some (le b (p + 8) 8, le b (p + 16) 8)
   return none
 
+/-- ELF32: the `PT_LOAD` program headers. -/
+def loadSegs32 (b : ByteArray) : List Seg := Id.run do
+  let phoff := le b 0x1C 4
+  let phentsize := le b 0x2A 2
+  let phnum := le b 0x2C 2
+  let mut out := []
+  for k in [0:phnum] do
+    let p := phoff + k * phentsize
+    if le b p 4 == 1 then
+      out := out ++ [{ off := le b (p + 4) 4, vaddr := le b (p + 8) 4, filesz := le b (p + 16) 4,
+                       flags := le b (p + 24) 4 }]
+  return out
+
+/-- ELF32: the symbol `name`'s value (its Thumb bit cleared) and size, if any. -/
+def lookup32 (b : ByteArray) (name : String) : Option (Nat × Nat) := Id.run do
+  let shoff := le b 0x20 4
+  let shentsize := le b 0x2E 2
+  let shnum := le b 0x30 2
+  let sh (k f n : Nat) := le b (shoff + k * shentsize + f) n
+  for k in [0:shnum] do
+    if sh k 4 4 == 2 then
+      let (symoff, symsize, link) := (sh k 0x10 4, sh k 0x14 4, sh k 0x18 4)
+      let stroff := sh link 0x10 4
+      for e in [0:symsize / 16] do
+        let p := symoff + 16 * e
+        if cstr b (stroff + le b p 4) == name then
+          return some (le b (p + 4) 4 / 2 * 2, le b (p + 8) 4)
+  return none
+
 /-! ## SHA-256 (untrusted, provenance only) -/
 
 private def kSha : Array UInt32 := #[
@@ -142,11 +177,12 @@ def sha256 (b : ByteArray) : String := Id.run do
 private def hexN (n : Nat) : String := "0x" ++ (Nat.toDigits 16 n).asString
 
 /-- The declarations of `def_binary` (the shape `nocompiler export` writes). -/
-def source (a64 : Bool) (name file sha : String) (fsize lo len : Nat) (s : Seg) (words : List Nat) :
+def source (isa : Nat) (name file sha : String) (fsize lo len : Nat) (s : Seg) (words : List Nat) :
     String :=
+  let thumb := isa == 40
   let d := (List.range 64).find? (fun d => fsize ≤ 8 * 2 ^ d) |>.getD 63
   let (base, t0, ts) := (hexN s.vaddr, hexN s.off, hexN s.filesz)
-  let ws := ", ".intercalate (words.map fun w => s!"{hexN w}#32")
+  let ws := ", ".intercalate (words.map fun w => s!"{hexN w}#{if thumb then 16 else 32}")
   let file' := repr file
   let head := s!"namespace {name}
 open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceMixedElf
@@ -159,11 +195,14 @@ noncomputable def elfBytes : ByteArray := treeBytes {d} elfSize elfTree
 /-- The file's SHA-256 when `def_binary` elaborated (provenance; no theorem depends on it). -/
 def elfSha256 : String := {repr sha}
 
-/-- The function's words at {hexN lo} (untrusted until `binding`). -/
-def code : Code := ⟨{hexN lo}#64, #[{ws}]⟩
+/-- The function's {if thumb then "halfwords" else "words"} at {hexN lo} (untrusted until `binding`). -/
+" ++ (if thumb then s!"def code : NoCompiler.Armv7em.Code := ⟨{hexN lo}#32, #[{ws}]⟩
+def entry : NoCompiler.Armv7em.Addr32 := {hexN lo}#32
+def dom : NoCompiler.Armv7em.Dom32 := [({hexN lo}#32, {len})]
+" else s!"def code : Code := ⟨{hexN lo}#64, #[{ws}]⟩
 def entry : Word := {hexN lo}#64
 def dom : Dom := [({hexN lo}#64, {len})]
-"
+")
   let rv := s!"
 /-- The executable segment (file offset {t0}, {ts} bytes at {base}) as a code image. -/
 noncomputable def img : RV64Mixed.Image := textImage elfBytes {base} {t0} {ts}
@@ -185,13 +224,22 @@ theorem parsed : Image.parse elfBytes = some image := Image.parse_getD (by decid
     (`Image.a64Bind_loaded` turns it into `Code.LoadedA`). -/
 theorem binding : Image.rvBind image {lo} code = true := by decide +kernel
 "
-  head ++ (if a64 then arm else rv) ++ s!"
+  let thumbB := s!"
+/-- The parsed ELF image (`Deployment.Image`). -/
+noncomputable def image : Image.Image := (Image.parse elfBytes).getD (Image.decode ByteArray.empty)
+theorem parsed : Image.parse elfBytes = some image := Image.parse_getD (by decide +kernel)
+
+/-- **The binding**: the parsed image's executable bytes at {hexN lo} are `code`'s halfwords
+    (`Image.thumbBind_loaded` turns it into `Code.Loaded`). -/
+theorem binding : Image.thumbBind image {lo} code = true := by decide +kernel
+"
+  head ++ (if thumb then thumbB else if isa == 183 then arm else rv) ++ s!"
 end {name}
 "
 
 /-- `def_binary NAME from "FILE.elf"` (the symbol NAME) or
     `def_binary NAME from "FILE.elf" at ADDR size BYTES`. -/
-syntax (name := defBinary) "def_binary " ident " from " str (" at " num " size " num)? : command
+syntax (name := defBinary) "def_binary " ident " from " str (" at " num &" size " num)? : command
 
 @[command_elab defBinary] def elabDefBinary : CommandElab := fun stx => do
   match stx with
@@ -201,24 +249,27 @@ syntax (name := defBinary) "def_binary " ident " from " str (" at " num " size "
     let here := System.FilePath.mk (← getFileName)
     let path := if given.isAbsolute then given else (here.parent.getD ".") / given
     let b ← IO.FS.readBinFile path
-    unless b.size ≥ 64 && le b 0 4 == 0x464c457f && b.get! 4 == 2 && b.get! 5 == 1 do
-      throwError "def_binary: {file} is not a little-endian ELF64 file"
+    let elf32 := b.size ≥ 52 && le b 0 4 == 0x464c457f && b.get! 4 == 1 && b.get! 5 == 1
+    unless elf32 || (b.size ≥ 64 && le b 0 4 == 0x464c457f && b.get! 4 == 2 && b.get! 5 == 1) do
+      throwError "def_binary: {file} is not a little-endian ELF file"
     let machine := le b 0x12 2
-    unless machine == 243 || machine == 183 do
-      throwError "def_binary: {file} is neither RV64 nor AArch64 (e_machine {machine})"
+    unless (elf32 && machine == 40) || (!elf32 && (machine == 243 || machine == 183)) do
+      throwError "def_binary: {file} is not RV64, AArch64 (ELF64) or ARMv7E-M (ELF32) (e_machine {machine})"
+    let unit := if machine == 40 then 2 else 4
     let name := n.getId.toString
     let (lo, len) ← match a, sz with
       | some a, some sz => pure (a.getNat, sz.getNat)
-      | _, _ => match lookup b n.getId.getString! with
+      | _, _ => match (if elf32 then lookup32 else lookup) b n.getId.getString! with
         | some r => pure r
         | none => throwError "def_binary: no symbol {n.getId.getString!} in {file} (give `at ADDR size BYTES`)"
-    unless len > 0 && len % 4 == 0 do
-      throwError "def_binary: size {len} is not a positive multiple of 4"
-    let some s := (loadSegs b).find? fun s => s.flags % 2 == 1 && s.vaddr ≤ lo && lo + len ≤ s.vaddr + s.filesz
+    unless len > 0 && len % unit == 0 do
+      throwError "def_binary: size {len} is not a positive multiple of {unit}"
+    let segs := if elf32 then loadSegs32 b else loadSegs b
+    let some s := segs.find? fun s => s.flags % 2 == 1 && s.vaddr ≤ lo && lo + len ≤ s.vaddr + s.filesz
       | throwError "def_binary: [{hexN lo}, {hexN (lo + len)}) is not inside an executable segment of {file}"
     let fo := s.off + (lo - s.vaddr)
-    let words := (List.range (len / 4)).map fun k => le b (fo + 4 * k) 4
-    let src := source (machine == 183) name file (sha256 b) b.size lo len s words
+    let words := (List.range (len / unit)).map fun k => le b (fo + unit * k) unit
+    let src := source machine name file (sha256 b) b.size lo len s words
     let env ← getEnv
     let mut pos := 0
     let ictx := Parser.mkInputContext src s!"<def_binary {name}>"

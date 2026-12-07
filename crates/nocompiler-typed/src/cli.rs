@@ -309,7 +309,7 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
     }
     if target == crate::target::Target::Thumb {
         return if file.ends_with(".lean") {
-            check_thumb_lean(file, &src, &args, false, None)
+            check_thumb_lean(file, &src, &args, false)
         } else {
             crate::thumb::cli::check_file(file, &src, &args)
         };
@@ -675,13 +675,12 @@ pub(crate) fn check_thumb_lean(
     src: &str,
     args: &CheckArgs,
     linked_program: bool,
-    point_counts: Option<&std::collections::BTreeMap<String, usize>>,
 ) -> ExitCode {
     use crate::lean_runtime::{self, Limits, Mode};
     use std::fmt::Write as _;
 
-    if args.certs && (!args.prove || point_counts.is_none()) {
-        return input_error("Thumb --certs requires --prove and generated assembly points");
+    if args.certs && !args.prove {
+        return input_error("Thumb --certs requires --prove");
     }
     if args.object.is_some() {
         return input_error("--object is not supported for Thumb-2");
@@ -764,7 +763,12 @@ pub(crate) fn check_thumb_lean(
         .join("\n");
 
     let mut base_module = String::new();
-    let _ = writeln!(base_module, "import NoCompiler.Armv7em.Sound.Main\n");
+    let _ = writeln!(base_module, "import NoCompiler.Armv7em.Sound.Main");
+    // the proofs use the library tactic `nocompiler_check` (one kernel check per point)
+    if args.prove {
+        let _ = writeln!(base_module, "import NoCompiler.Tactic");
+    }
+    base_module.push('\n');
     let _ = writeln!(base_module, "set_option maxRecDepth 200000");
     let _ = writeln!(base_module, "set_option maxHeartbeats 0\n");
     let _ = writeln!(base_module, "namespace {module}");
@@ -866,10 +870,7 @@ pub(crate) fn check_thumb_lean(
         let cert_module = (args.certs && blocked.is_none()).then(|| base_module.clone());
         let mut proof_module = base_module;
         if args.prove && !args.certs && blocked.is_none() && linked_program {
-            let _ = writeln!(
-                proof_module,
-                "theorem checked_program : Prog.check {prof} code [] program = true := by decide +kernel\n\n                 theorem program_ok (T : TokEnv32) : Lib.Ok {prof} code T (Prog.lib [] program) :=\n                   Prog.check_sound program (by intro _ _ _ h; cases h) checked_program"
-            );
+            crate::thumb::cli::write_link_certificates(&mut proof_module, &fn_defs, prof);
         } else if args.prove && !args.certs && blocked.is_none() {
             for (name, id) in &fn_defs {
                 let tid = crate::export::lean_ident(name)
@@ -877,7 +878,7 @@ pub(crate) fn check_thumb_lean(
                     .to_string();
                 let _ = writeln!(
                     proof_module,
-                    "theorem chk_{tid} : {id}.check {prof} code = true := by decide +kernel\n\n\
+                    "theorem chk_{tid} : {id}.check {prof} code = true := by nocompiler_check\n\n\
                      theorem meets_{tid} (T : TokEnv32) :\n    \
                        Meets {prof} code [({id}.entry, {id}.byteSize)] {id}.entry T {id}.sig :=\n  \
                        Fn.check_sound {id} code T chk_{tid}\n"
@@ -889,12 +890,7 @@ pub(crate) fn check_thumb_lean(
             return input_error(format!("{out}: {e}"));
         }
         let artifact = if let Some(mut cert_module) = cert_module {
-            crate::thumb::cli::write_link_certificates(
-                &mut cert_module,
-                &fn_defs,
-                point_counts.expect("checked Thumb point counts"),
-                prof,
-            );
+            crate::thumb::cli::write_link_certificates(&mut cert_module, &fn_defs, prof);
             let _ = writeln!(cert_module, "end {module}");
             let path = crate::certificate::artifact_path(out);
             if let Err(e) = std::fs::write(&path, &cert_module) {

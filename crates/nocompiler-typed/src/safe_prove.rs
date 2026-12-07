@@ -11,8 +11,10 @@
 //! of the record) prove
 //!
 //! ```text
-//! theorem chk_<f> : fn_<f>.check code = true := by decide +kernel
+//! theorem chk_<f> : fn_<f>.check code = true := by nocompiler_check
 //! ```
+//!
+//! (on ARMv7E-M `fn_<f>.check Profile.base code`, or `Profile.withDsp` when the record names it)
 //!
 //! in its own Lean process under a memory scope, followed by a scoped axiom audit. One process
 //! at a time; before each, it waits until `MemAvailable` covers the memory limit (another job's
@@ -148,22 +150,14 @@ fn rel(src: &str) -> String {
         .unwrap_or_else(|_| src.to_string())
 }
 
-/// The library tactic that proves `fn_<f>.check code = true` for a record of this ISA.
-/// RV64: `nocompiler_check` (`NoCompiler.Tactic`: one kernel check per point, joined by
-/// `Fn.check_of_parts_n`); AArch64: `decide +kernel` (no tactic yet).
-fn check_tactic(a64: bool) -> &'static str {
-    if a64 {
-        "decide +kernel"
-    } else {
-        "nocompiler_check"
-    }
-}
+/// The library tactic that proves `fn_<f>.check code = true`: `nocompiler_check`
+/// (`NoCompiler.Tactic`: one kernel check for the structure and one per point, joined by
+/// `Fn.check_of_parts_n`; the goal's head, `Typed.Fn.check`, `A64.Fn.check` or
+/// `Armv7em.Fn.check`, picks the ISA).
+const CHECK_TACTIC: &str = "nocompiler_check";
 
-/// The record's text with `import NoCompiler.Tactic` after its import line (RV64 only).
-fn with_tactic_import(body: &str, a64: bool) -> String {
-    if a64 {
-        return body.to_string();
-    }
+/// The record's text with `import NoCompiler.Tactic` after its first import line.
+fn with_tactic_import(body: &str) -> String {
     let mut out = String::with_capacity(body.len() + 32);
     let mut done = false;
     for line in body.lines() {
@@ -177,9 +171,10 @@ fn with_tactic_import(body: &str, a64: bool) -> String {
     out
 }
 
-/// The exported record on the linked image with `def code`, the functions in it, and the tactic
-/// that proves their checks.
-fn module(src: &str, tmp: &Path) -> Result<(String, Vec<String>, &'static str), String> {
+/// The exported record on the linked image with `def code`, the functions in it, and the
+/// arguments of their checks after the record (`fn_<f>.check <args> = true`): `code` on RV64 and
+/// AArch64, `<profile> code` on ARMv7E-M.
+fn module(src: &str, tmp: &Path) -> Result<(String, Vec<String>, String), String> {
     let text = std::fs::read_to_string(src).map_err(|e| format!("{src}: {e}"))?;
     let stem = ident(
         &Path::new(src)
@@ -188,7 +183,8 @@ fn module(src: &str, tmp: &Path) -> Result<(String, Vec<String>, &'static str), 
             .unwrap_or_default(),
     );
     let obj = tmp.join(format!("{stem}.o"));
-    let a64 = crate::target::Target::detect(&text) == Some(crate::target::Target::Aarch64);
+    let target = crate::target::Target::detect(&text);
+    let a64 = target == Some(crate::target::Target::Aarch64);
     if !run(Command::new(clang())
         .args(cflags_for(&text))
         .arg(src)
@@ -212,7 +208,17 @@ fn module(src: &str, tmp: &Path) -> Result<(String, Vec<String>, &'static str), 
         .arg(&elf)
         .output();
     let body = std::fs::read_to_string(&exp).map_err(|_| "no record".to_string())?;
-    let body = with_tactic_import(&body, a64);
+    let body = with_tactic_import(&body);
+    let ns = body
+        .lines()
+        .find_map(|l| {
+            l.strip_prefix("namespace ")
+                .map(|n| n.split_whitespace().next().unwrap_or("").to_string())
+        })
+        .ok_or("no namespace in the record")?;
+    if target == Some(crate::target::Target::Thumb) {
+        return Ok(thumb_module(&body, &ns));
+    }
     let bytes = std::fs::read(&elf).map_err(|e| e.to_string())?;
     let e = nocompiler_rv::elf::Elf::parse(&bytes).map_err(|_| "no linked .text".to_string())?;
     let sec = e
@@ -225,13 +231,6 @@ fn module(src: &str, tmp: &Path) -> Result<(String, Vec<String>, &'static str), 
         .chunks_exact(4)
         .map(|c| format!("0x{:08x}#32", u32::from_le_bytes([c[0], c[1], c[2], c[3]])))
         .collect();
-    let ns = body
-        .lines()
-        .find_map(|l| {
-            l.strip_prefix("namespace ")
-                .map(|n| n.split_whitespace().next().unwrap_or("").to_string())
-        })
-        .ok_or("no namespace in the record")?;
     // the AArch64 record already holds the linked code (it was exported with --image)
     let head = if a64 {
         format!("{body}\n\nopen {ns}\nopen NoCompiler NoCompiler.A64\n\n")
@@ -253,11 +252,32 @@ fn module(src: &str, tmp: &Path) -> Result<(String, Vec<String>, &'static str), 
             (kw == "offset" && off.starts_with("0x")).then(|| name.to_string())
         })
         .collect();
-    Ok((head, names, check_tactic(a64)))
+    Ok((head, names, "code".into()))
+}
+
+/// The ARMv7E-M record (`check --export-lean --image`: it holds the linked `def code` and one
+/// `def fn_<f> : Fn where` per function) and the profile its checks run under, as the Thumb
+/// export path picks it (`Profile.withDsp` when the record names it, else `Profile.base`).
+fn thumb_module(body: &str, ns: &str) -> (String, Vec<String>, String) {
+    let head = format!("{body}\n\nopen {ns}\nopen NoCompiler NoCompiler.Armv7em\n\n");
+    let names = body
+        .lines()
+        .filter_map(|l| {
+            let r = l.strip_prefix("def fn_")?;
+            let (name, ty) = r.split_once(':')?;
+            ty.trim().starts_with("Fn").then(|| name.trim().to_string())
+        })
+        .collect();
+    let profile = if body.contains("Profile.withDsp") {
+        "Profile.withDsp"
+    } else {
+        "Profile.base"
+    };
+    (head, names, format!("{profile} code"))
 }
 
 /// Prove one function's verdict in the kernel.
-fn prove(o: &Opts, head: &str, tactic: &str, name: &str, tmp: &Path) -> Map<String, Value> {
+fn prove(o: &Opts, head: &str, args: &str, name: &str, tmp: &Path) -> Map<String, Value> {
     let id = ident(name);
     let f = tmp.join(format!("chk_{id}.lean"));
     let theorem = format!("chk_{id}");
@@ -266,7 +286,7 @@ fn prove(o: &Opts, head: &str, tactic: &str, name: &str, tmp: &Path) -> Map<Stri
         policy: AxiomPolicy::Kernel,
     };
     let text = evidence.module(&format!(
-        "{head}set_option maxRecDepth 100000 in\ntheorem {theorem} : fn_{id}.check code = true := by {tactic}\n"
+        "{head}set_option maxRecDepth 100000 in\ntheorem {theorem} : fn_{id}.check {args} = true := by {CHECK_TACTIC}\n"
     ));
     let mut row = Map::new();
     row.insert("function".into(), json!(name));
@@ -332,7 +352,7 @@ fn prove(o: &Opts, head: &str, tactic: &str, name: &str, tmp: &Path) -> Map<Stri
     } else if err.is_none() && evidence.accepts(&job, ax.as_deref()) {
         "proved"
     } else if err.is_some_and(|e| e.contains("decide") || e.contains("the checker rejects")) {
-        // `decide +kernel` (AArch64) or `nocompiler_check` (RV64) refuted the check
+        // `nocompiler_check` refuted the check
         "not-proved"
     } else {
         "lean-error"
@@ -493,10 +513,10 @@ fn rows_for(o: &Opts, src: &str, only: &[String]) -> Vec<Map<String, Value>> {
                     ),
                 ])]
             }
-            Ok((head, names, tactic)) => names
+            Ok((head, names, args)) => names
                 .iter()
                 .filter(|n| only.is_empty() || only.contains(n))
-                .map(|n| prove(o, &head, tactic, n, tmp.path()))
+                .map(|n| prove(o, &head, &args, n, tmp.path()))
                 .collect(),
         },
     }
@@ -649,14 +669,36 @@ mod memory_tests {
     use super::{mem_bytes, waits_for};
 
     #[test]
-    fn the_rv64_record_imports_the_tactic_after_its_import() {
-        let body = "-- Generated\nimport NoCompiler.Typed.Prog\n\nnamespace R\nend R\n";
-        let out = super::with_tactic_import(body, false);
-        assert!(out.contains("import NoCompiler.Typed.Prog\nimport NoCompiler.Tactic\n"));
-        assert_eq!(out.matches("import NoCompiler.Tactic").count(), 1);
-        assert_eq!(super::with_tactic_import(body, true), body);
-        assert_eq!(super::check_tactic(false), "nocompiler_check");
-        assert_eq!(super::check_tactic(true), "decide +kernel");
+    fn the_record_imports_the_tactic_after_its_import() {
+        for import in [
+            "import NoCompiler.Typed.Prog",
+            "import NoCompiler.A64.Sound.Prog",
+        ] {
+            let body = format!("-- Generated\n{import}\n\nnamespace R\nend R\n");
+            let out = super::with_tactic_import(&body);
+            assert!(out.contains(&format!("{import}\nimport NoCompiler.Tactic\n")));
+            assert_eq!(out.matches("import NoCompiler.Tactic").count(), 1);
+        }
+        assert_eq!(super::CHECK_TACTIC, "nocompiler_check");
+    }
+
+    #[test]
+    fn the_thumb_record_names_its_functions_and_profile() {
+        let body = "import NoCompiler.Armv7em.Sound.Main\nimport NoCompiler.Tactic\n\n\
+                    namespace NoCompiler.Armv7em.Export.dc\n\
+                    def code : Code := ⟨0x200b4#32, #[0x4770#16]⟩\n\
+                    def sig_inc : NoCompiler.Typed.Sig := {}\n\
+                    def fn_inc : Fn where\n  sig := sig_inc\n\
+                    def fn_call_inc : Fn where\n  sig := sig_inc\n\
+                    end NoCompiler.Armv7em.Export.dc\n";
+        let (head, names, args) = super::thumb_module(body, "NoCompiler.Armv7em.Export.dc");
+        assert_eq!(names, ["inc", "call_inc"]);
+        assert_eq!(args, "Profile.base code");
+        assert!(head.ends_with(
+            "open NoCompiler.Armv7em.Export.dc\nopen NoCompiler NoCompiler.Armv7em\n\n"
+        ));
+        let dsp = format!("{body}-- Profile.withDsp\n");
+        assert_eq!(super::thumb_module(&dsp, "N").2, "Profile.withDsp code");
     }
 
     #[test]

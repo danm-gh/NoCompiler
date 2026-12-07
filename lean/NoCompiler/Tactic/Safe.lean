@@ -78,28 +78,46 @@ partial def joinPoints (p : Expr) (pt : Nat → TacticM Expr) (start len : Nat) 
     mkAppOptM ``rangeAll_join #[some p, some (mkNatLit start), some (mkNatLit m),
       some (mkNatLit (len - m)), some l, some r]
 
+/-- The checker a goal `… = true` runs, by its head: the parts theorem (`check_of_parts_n`), its
+    arguments before the size, the size, and the point check. RV64 (`Typed.Fn.check f c`),
+    AArch64 (`A64.Fn.check f c`) and ARMv7E-M (`Armv7em.Fn.check prof f c`); the ISA modules
+    (`NoCompiler.Tactic.AArch64`, `.Armv7EM`) need not be imported by this one. -/
+def checkShape (lhs : Expr) : MetaM (Name × Array Expr × Expr × Expr) := do
+  let args := lhs.getAppArgs
+  match lhs.getAppFn.constName?, args.size with
+  | some ``Fn.check, 2 =>
+    return (``Fn.check_of_parts_n, args, mkApp (mkConst ``Fn.size) args[0]!,
+      mkApp2 (mkConst ``Fn.instr) args[0]! args[1]!)
+  | some `NoCompiler.A64.Fn.check, 2 =>
+    return (`NoCompiler.A64.Fn.check_of_parts_n, args,
+      mkApp (mkConst `NoCompiler.A64.Fn.size) args[0]!,
+      mkApp2 (mkConst `NoCompiler.A64.Fn.instr) args[0]! args[1]!)
+  | some `NoCompiler.Armv7em.Fn.check, 3 =>
+    return (`NoCompiler.Armv7em.Fn.check_of_parts_n, args,
+      mkApp (mkConst `NoCompiler.Armv7em.Fn.size) args[1]!,
+      mkApp3 (mkConst `NoCompiler.Armv7em.Fn.instrOk) args[0]! args[1]! args[2]!)
+  | _, _ => throwError "nocompiler: expected `Fn.check … = true` (RV64, AArch64 or ARMv7E-M){indentExpr lhs}"
+
 /-- Prove `Fn.check f c = true` (`f`, `c` closed but for the proofs `xs`) part by part. -/
 def proveCheck (xs : Array Expr) (goalTy : Expr) : TacticM Expr := do
   let goalTy ← whnfR goalTy
   let some (_, lhs, _) := goalTy.eq? | throwError "nocompiler: expected `Fn.check f c = true`"
-  let_expr Fn.check f c := lhs | throwError "nocompiler: expected `Fn.check f c = true`{indentExpr lhs}"
-  let sizeE ← whnf (← reduce (mkApp (mkConst ``Fn.size) f))
+  let (thm, args, size, p) ← checkShape lhs
+  let sizeE ← whnf (← reduce size)
   let some n ← (match sizeE.rawNatLit? with | some n => pure (some n) | none => (evalNat sizeE).run : MetaM (Option Nat)) | throwError "nocompiler: size not a literal{indentExpr sizeE}"
   let nE := mkNatLit n
-  -- the hypotheses of `check_of_parts_n` at `f c n`
-  let thmTy ← instantiateForall (← inferType (mkConst ``Fn.check_of_parts_n)) #[f, c, nE]
-  let .forallE _ hnTy (.forallE _ hsTy (.forallE _ hiTy _ _) _) _ := thmTy
-    | throwError "nocompiler: unexpected type of Fn.check_of_parts_n"
+  -- the hypotheses of `check_of_parts_n` at its arguments and `n`
+  let thmTy ← instantiateForall (← inferType (mkConst thm)) (args.push nE)
+  let .forallE _ hnTy (.forallE _ hsTy _ _) _ := thmTy
+    | throwError "nocompiler: unexpected type of {thm}"
   let hn ← kernelRfl xs hnTy
   let hs ← part xs hsTy
-  let p := mkApp2 (mkConst ``Fn.instr) f c
   let hi ← if n == 0 then pure (mkApp (mkConst ``rangeAll_zero) p) else do
     let pt : Nat → TacticM Expr := fun k => do
       part xs (← mkEq (mkApp p (mkNatLit k)) (mkConst ``Bool.true))
     let all ← joinPoints p pt 0 n
     mkAppOptM ``rangeAll_of_range' #[some p, some nE, some all]
-  let _ := hiTy
-  return mkAppN (mkConst ``Fn.check_of_parts_n) #[f, c, nE, hn, hs, hi]
+  return mkAppN (mkConst thm) (args ++ #[nE, hn, hs, hi])
 
 /-- Close a goal `Fn.check f c = true`, possibly under `∀` over proofs (`Fn.check_sound_assuming`'s
     check), point by point. -/
@@ -188,29 +206,62 @@ elab "nocompiler_obligations" : tactic => do
         evalTactic (← `(tactic| try (intros; omega)))
   replaceMainGoal rest
 
+/-- `nocompiler_goal C`: fail unless the goal (up to reducible unfolding, so `MeetsTotal` is
+    `Meets`) is an application of the constant `C`. The `nocompiler_safe` macros dispatch on it
+    before any `refine`, so a soundness theorem is never unified with another ISA's (or another
+    meaning's) goal, which would unfold both definitions. -/
+syntax (name := nocompilerGoal) "nocompiler_goal " ident : tactic
+
+elab_rules : tactic
+  | `(tactic| nocompiler_goal $c:ident) => do
+    let t ← whnfR (← instantiateMVars (← getMainTarget))
+    unless t.getAppFn.constName? == some c.getId.eraseMacroScopes do
+      throwError "nocompiler: the goal is not `{c.getId.eraseMacroScopes} …`{indentExpr t}"
+
 /-- `nocompiler_safe f`: the goal `Meets …`/`MeetsP …` of the function record `f` by the checker
     (see the module doc). -/
-syntax (name := nocompilerSafe) "nocompiler_safe " term (" assuming " term)? : tactic
+syntax (name := nocompilerSafe) "nocompiler_safe " term (" assuming " term (" using " term)?)? : tactic
 
 macro_rules
   | `(tactic| nocompiler_safe $f) => do
     let dom := mkIdent `dom; let callees := mkIdent `callees
     `(tactic| (
       first
-        | refine NoCompiler.Typed.Fn.check_sound_leaf $f _ _ ?chk (by rfl) (by decide)
-        | refine NoCompiler.Typed.Fn.check_soundP_leaf $f _ _ ?chk (by rfl)
-        | refine NoCompiler.Typed.Fn.check_sound $f _ _ ?chk (by decide) ?$dom ?$callees
-        | refine NoCompiler.Typed.Fn.check_soundP $f _ _ ?chk ?$dom ?$callees
+        | nocompiler_goal NoCompiler.Typed.Meets
+          first
+            | refine NoCompiler.Typed.Fn.check_sound_leaf $f _ _ ?chk (by rfl) (by decide)
+            | refine NoCompiler.Typed.Fn.check_sound $f _ _ ?chk (by decide) ?$dom ?$callees
+        | nocompiler_goal NoCompiler.Typed.MeetsP
+          first
+            | refine NoCompiler.Typed.Fn.check_soundP_leaf $f _ _ ?chk (by rfl)
+            | refine NoCompiler.Typed.Fn.check_soundP $f _ _ ?chk ?$dom ?$callees
       nocompiler_check))
   | `(tactic| nocompiler_safe $f assuming $qs) => do
     let dom := mkIdent `dom; let callees := mkIdent `callees
     `(tactic| (
       first
-        | refine NoCompiler.Typed.Fn.check_sound_leaf_assuming $f _ _ $qs ?chk ?obl (by rfl) (by decide)
-        | refine NoCompiler.Typed.Fn.check_soundP_leaf_assuming $f _ _ $qs ?chk ?obl (by rfl)
-        | refine NoCompiler.Typed.Fn.check_sound_assuming $f _ _ $qs ?chk ?obl (by decide) ?$dom ?$callees
-        | refine NoCompiler.Typed.Fn.check_soundP_assuming $f _ _ $qs ?chk ?obl ?$dom ?$callees
+        | nocompiler_goal NoCompiler.Typed.Meets
+          first
+            | refine NoCompiler.Typed.Fn.check_sound_leaf_assuming $f _ _ $qs ?chk ?obl (by rfl) (by decide)
+            | refine NoCompiler.Typed.Fn.check_sound_assuming $f _ _ $qs ?chk ?obl (by decide) ?$dom ?$callees
+        | nocompiler_goal NoCompiler.Typed.MeetsP
+          first
+            | refine NoCompiler.Typed.Fn.check_soundP_leaf_assuming $f _ _ $qs ?chk ?obl (by rfl)
+            | refine NoCompiler.Typed.Fn.check_soundP_assuming $f _ _ $qs ?chk ?obl ?$dom ?$callees
       nocompiler_check
       nocompiler_obligations))
+  | `(tactic| nocompiler_safe $f assuming $qs using $h) => do
+    let dom := mkIdent `dom; let callees := mkIdent `callees
+    `(tactic| (
+      first
+        | nocompiler_goal NoCompiler.Typed.Meets
+          first
+            | refine NoCompiler.Typed.Fn.check_sound_leaf_assuming $f _ _ $qs (NoCompiler.Typed.Query.forall_of_valid $h ?chk) $h (by rfl) (by decide)
+            | refine NoCompiler.Typed.Fn.check_sound_assuming $f _ _ $qs (NoCompiler.Typed.Query.forall_of_valid $h ?chk) $h (by decide) ?$dom ?$callees
+        | nocompiler_goal NoCompiler.Typed.MeetsP
+          first
+            | refine NoCompiler.Typed.Fn.check_soundP_leaf_assuming $f _ _ $qs (NoCompiler.Typed.Query.forall_of_valid $h ?chk) $h (by rfl)
+            | refine NoCompiler.Typed.Fn.check_soundP_assuming $f _ _ $qs (NoCompiler.Typed.Query.forall_of_valid $h ?chk) $h ?$dom ?$callees
+      nocompiler_check))
 
 end NoCompiler.Tactic
