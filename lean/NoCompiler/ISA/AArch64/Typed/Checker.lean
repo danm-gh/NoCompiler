@@ -361,6 +361,28 @@ def valInfo (S : Ty) (x : Var) (pc : Word) : Arm64.Instr → Option (Arm64.Reg �
     else none
   | _ => none
 
+/-- `2^k ∣ x ⇔ 2^k ∣ a ∧ 2^k ∣ b` (the RV64 `orBitFact`). -/
+def orBit (k : Nat) (x : Var) (a b : IExpr) : Constr :=
+  .or (.and (.dvd (2 ^ k) (.var x)) (.and (.dvd (2 ^ k) a) (.dvd (2 ^ k) b)))
+    (.and (.not (.dvd (2 ^ k) (.var x))) (.not (.and (.dvd (2 ^ k) a) (.dvd (2 ^ k) b))))
+
+/-- `orr rd, rn, rm` of two registers (`rn` not `xzr`, which is `mov`): a fresh word `x` with
+    `2^k ∣ x ⇔ 2^k ∣ a ∧ 2^k ∣ b` for `k ≤ 4` (an alignment test of both operands at once). -/
+def orrInfo (S : Ty) (x : Var) : Arm64.Instr → Option (Arm64.Reg × List Constr × IExpr)
+  | .logicalShift w .ORR rd rn rm .LSL 0 =>
+    if rn = .xzr then none
+    else match readTy S rn, readTy S rm with
+      | some a, some b =>
+        some (rd, [.le (.lit 0) (.var x), .lt (.var x) (.lit (2 ^ wBits w))] ++
+          [1, 2, 3, 4].map (fun k => orBit k x a b), .var x)
+      | _, _ => none
+  | _ => none
+
+/-- `valInfo`, else `orrInfo`. -/
+def valInfo' (S : Ty) (x : Var) (pc : Word) (i : Arm64.Instr) :
+    Option (Arm64.Reg × List Constr × IExpr) :=
+  (valInfo S x pc i).orElse fun _ => orrInfo S x i
+
 /-- A load through x0 to x30 (not sp, so no alignment check): the base, the address, the base
     register's value after the write-back, and facts about `y`, the variable that stands for a
     32-bit extended index (`[xn, wm, uxtw #k]`, `sxtw`): its low word, zero- or sign-extended. -/
@@ -1045,7 +1067,7 @@ def succs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
   -- `adr`/`adrp`: the instruction's address is known, so the result is a constant
   -- a conditional compare: flags the rules do not follow
   | .condCompareReg .. | .condCompareImm .. => some [(k + 1, { S with flags := none })]
-  | i => match valInfo S (f.freshAt S) (f.pcOf k) i with
+  | i => match valInfo' S (f.freshAt S) (f.pcOf k) i with
     | some (rd, ds, e) => (write S rd e).map fun S' => [(k + 1, S'.addFacts ds)]
     | none => match f.selSuccs k S i with
       | some r => some r

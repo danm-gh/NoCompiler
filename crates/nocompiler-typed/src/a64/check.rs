@@ -1463,6 +1463,24 @@ impl Ck<'_> {
                 ]);
                 Some((ds, vy))
             }
+            // the Lean `orrInfo`: a word whose low k ≤ 4 bits are zero iff both operands' are
+            // (`orBit`), for an alignment test of both at once (`(n | p) & 7`)
+            ValOp::Or { rn, rm, w32 } => {
+                let (a, b) = (self.read(s, rn)?, self.read(s, rm)?);
+                let n: u32 = if w32 { 32 } else { 64 };
+                let mut ds = vec![
+                    Formula::Ge(vx.clone()),
+                    Formula::lt(&vx, &Lin::konst(1i128 << n))?,
+                ];
+                for k in 1..=4 {
+                    let m = 1i128 << k;
+                    ds.push(crate::transfer::iff(
+                        Formula::Dvd(m, vx.clone()),
+                        Formula::and(vec![Formula::Dvd(m, a.clone()), Formula::Dvd(m, b.clone())]),
+                    ));
+                }
+                Some((ds, vx))
+            }
             // the Lean `valInfo` `orn rd, xzr, rm`: −1 − e
             ValOp::Not { rm } => {
                 let e = self.read(s, rm)?;
@@ -2801,6 +2819,7 @@ fn needs(
                         | ValOp::AndImm { rn, .. }
                         | ValOp::Not { rm: rn } => bit(*rn),
                         ValOp::Madd { rn, rm, ra, .. } => bit(*rn) | bit(*rm) | bit(*ra),
+                        ValOp::Or { rn, rm, .. } => bit(*rn) | bit(*rm),
                     };
                 }
                 Ins::Adr { rd, .. } => effect.writes = bit(*rd),
