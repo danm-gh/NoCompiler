@@ -113,7 +113,7 @@ Main commands:
 - `nocompiler compile`: build C, C++ or Rust into typed assembly and check it
 - `nocompiler safe check`: check that typed assembly is memory safe
 - `nocompiler safe prove`: prove memory safety of typed assembly in Lean
-- `nocompiler equiv prove`: prove in Lean that two functions are equivalent, or that a binary with one function replaced still behaves the same
+- `nocompiler equiv prove`: prove equivalence of two functions or binaries in Lean
 - `nocompiler analyze`: disassemble, decompile and diff ELF, PE and Mach-O binaries
 
 ```sh
