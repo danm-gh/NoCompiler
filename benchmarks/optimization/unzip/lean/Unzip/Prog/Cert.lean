@@ -4,11 +4,11 @@ import Unzip.Prog.Table
 # The context certificate of unzip's `.text`
 
 `T` is the table (`gen/ctx.py`): rows (`tree`), the declared targets of the dynamic jumps
-(`jtTree`), the declared exits (`exits`: returns into libc), and the two region entries, crc32's
-first instruction (the `cbz` whose target differs), the pc after `bl get_crc_table`, and the bitfield
-moves whose destination may differ (`bfEntries`, one instruction each). At a pc
-without a row (an entry, or outside `.text`) x9 and x10 may differ. `cWL`/`cWR` are the two
-programs' instructions in `.text`, read from the segments.
+(`jtTree`), the declared exits (`exits`: returns into libc), and the region entries: crc32's
+first instruction (the `cbz` whose target differs), the pc after `bl get_crc_table`, and the
+bitfield moves whose destination may differ (`bfEntries`, one instruction each). At a pc
+without a row x9 and x10 may differ (at a bitfield entry: what `bfMask` says). `cWL`/`cWR` are
+the two programs' instructions in `.text`, read from the segments.
 -/
 namespace NoCompiler.Unzip.Prog
 open NoCompiler NoCompiler.Shared NoCompiler.Rel.Replace
@@ -17,7 +17,7 @@ def T : SegTable L Nat where
   t := tree
   g := 4
   dec := dec
-  dflt := fun _ => dec x9x10
+  dflt := fun q => dec ((bfMask.lookup q).getD x9x10)
   entry := fun q => q == 0x21cb0c#64 || q == 0x21cb30#64 || bfEntries.contains q
   domL := inText
   domR := inText

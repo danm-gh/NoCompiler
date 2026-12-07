@@ -40,8 +40,9 @@ abbrev Rel (l0 : Arm64.State) := Ctx.Inv T.cert live (Reached l0) Zc
 
 /-- What the context needs at a region entry `e`: the two regions' runs from related states. -/
 def RegionOk (l0 : Arm64.State) (e : Word) : Prop :=
-  ∀ l r, Rel l0 l r → l.pc = e → inL l → ∃ DL DR : Arm64.State → Prop, DL l ∧ (∀ u, DL u → inL u) ∧
-    (∀ u, DR u → inR u) ∧ ∀ l', Run SW DL l l' → ∃ r', Run SWR DR r r' ∧ Rel l0 l' r'
+  ∀ l r : Arm64.State, Rel l0 l r → l.pc = e → inL l → ∃ DL DR : Arm64.State → Prop, DL l ∧
+    (∀ u, DL u → inL u) ∧ (∀ u, DR u → inR u) ∧
+    ∀ l' : Arm64.State, Run SW DL l l' → ∃ r' : Arm64.State, Run SWR DR r r' ∧ Rel l0 l' r'
 
 /-- The obligations on the original, each over the states it reaches from `l0`. -/
 structure Hyps (l0 : Arm64.State) : Prop where

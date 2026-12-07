@@ -433,6 +433,8 @@ open(f"{OUT}/Table.lean", "w").write(
     + "def exits : List Word := [%s]\n\n" % ", ".join("0x%x#64" % p for p in sorted(exits))
     + "def returnSites : List Word := [%s]\n\n" % ", ".join("0x%x#64" % p for p in returnSites)
     + "def bfEntries : List Word := [%s]\n\n" % ", ".join("0x%x#64" % p for p in bfEntries)
+    + "/-- What may differ at each bitfield entry (the default row there). -/\n"
+    + "def bfMask : List (Word × Nat) := [%s]\n\n" % ", ".join("(0x%x#64, %d)" % (p, pend[p]) for p in bfEntries)
     + "end NoCompiler.Unzip.Prog\n")
 
 CHUNK = 10
