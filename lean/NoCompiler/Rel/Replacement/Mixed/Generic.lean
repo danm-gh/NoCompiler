@@ -226,6 +226,19 @@ theorem step_congr_of_lowering {w : Nat} (L : IsaLowering w) {codeL codeR : BitV
 
 /-! ## Lowered-instruction step relation -/
 
+/-- Decidable check that an instruction lowers to a `sys`-free micro-op list under `L`. -/
+def lowerOk {w : Nat} (L : IsaLowering w) (i : L.Instr) : Bool :=
+  (L.lower i).any sysFree
+
+theorem lowerOk_spec {w : Nat} {L : IsaLowering w} {i : L.Instr} (h : lowerOk L i = true) :
+    ∃ ops, L.lower i = some ops ∧ sysFree ops = true := by
+  unfold lowerOk at h
+  cases hl : L.lower i with
+  | none => simp [hl] at h
+  | some ops =>
+    simp only [hl, Option.any_some] at h
+    exact ⟨ops, rfl, h⟩
+
 /-- A step of `Ctx.step L code P` whose fetched instruction lowers to a `sys`-free micro-op list.
     Matches `Ctx.step` wherever every fetched instruction lowers (and `sysFree` holds). -/
 def LoweredStep {w : Nat} (L : IsaLowering w) (code : BitVec w → Option L.Instr) (P : Perm w)

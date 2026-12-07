@@ -506,7 +506,7 @@ theorem refineMM_one {cL cR : Code} {fL fR : Typed.Fn} {X : Cert} (T : Typed.Tok
       (InvMM E imgL imgR P s0 Z [typedSeg T hc ht ho hz hfp hbL hbR hdom hent]) s0 r0 := by
   have hU : unionD [typedSeg (E := E) (imgL := imgL) (imgR := imgR) (Z := Z)
       T hc ht ho hz hfp hbL hbR hdom hent] = regionDL fL [] := by
-    simp [unionD, ReplaceMixedGeneric.unionD]
+    simp [unionD]
   refine refineMM ?_ (hU ▸ hfetch) ?_ ag0 hsafe hterm ?_ ?_ (hU ▸ hmiss) hsys
   · intro g hg h hh
     simp only [List.mem_singleton] at hg hh
