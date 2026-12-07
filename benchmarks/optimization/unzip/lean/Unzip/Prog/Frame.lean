@@ -21,7 +21,7 @@ theorem KeepX.trans {m m' m'' : Memory} (h : KeepX m m') (h' : KeepX m' m'') : K
   ⟨fun x hx => by rw [h'.1 x (by rw [canExec_congr h.2]; exact hx), h.1 x hx],
    fun x => (h'.2 x).trans (h.2 x)⟩
 
-theorem allPerm_at {m : Memory} {p : Option Perm → Bool} :
+theorem allPerm_at {m : Memory} {p : Option Arm64.Perm → Bool} :
     ∀ {n : Nat} {a : Word}, m.allPerm p a n = true → ∀ j < n, p (m.perm (a + BitVec.ofNat 64 j)) = true
   | 0, _, _, j, hj => absurd hj (Nat.not_lt_zero _)
   | n + 1, a, h, j, hj => by
@@ -43,7 +43,7 @@ theorem ne_of_canWrite {m : Memory} {a : Word} {n : Nat} (h : m.canWrite a n = t
 
 theorem keepX_writeSized {m : Memory} {sz : MemWidth} {a v : Word} (hw : m.canWrite a sz.bytes = true) :
     KeepX m (m.writeSized sz a v) :=
-  ⟨fun x hx => read8_writeSized _ _ _ _ _ (ne_of_canWrite hw hx), fun x => perm_writeSized _ _ _ _ _⟩
+  ⟨fun x hx => Adequacy.read8_writeSized _ _ _ _ _ (ne_of_canWrite hw hx), fun x => perm_writeSized _ _ _ _ _⟩
 
 set_option maxHeartbeats 4000000 in
 /-- A store keeps the executable bytes: it writes only where `canWrite` allows. -/
@@ -139,16 +139,16 @@ theorem exec_keepX_wr {i : Arm64.Instr} {s : Arm64.State} {a : Word} {n : Nat}
                 KeepX s.mem m' from H _ (by split <;> rfl)
               rintro m' rfl
               exact ⟨fun x hx => by
-                rw [read8_writeSized _ _ _ _ _ (ne_of_canWrite hw.2 hx),
-                  read8_writeSized _ _ _ _ _ (ne_of_canWrite hw.1 hx)],
+                rw [Adequacy.read8_writeSized _ _ _ _ _ (ne_of_canWrite hw.2 hx),
+                  Adequacy.read8_writeSized _ _ _ _ _ (ne_of_canWrite hw.1 hx)],
                 fun x => by rw [perm_writeSized, perm_writeSized]⟩
             | suffices H : ∀ m', m' = (s.mem.writeSized .X64 (evalAddrMode s addr).1
                   (s.readReg64 rt1)).writeSized .X64 ((evalAddrMode s addr).1 + 8#64) (s.readReg64 rt2) →
                 KeepX s.mem m' from H _ (by split <;> rfl)
               rintro m' rfl
               exact ⟨fun x hx => by
-                rw [read8_writeSized _ _ _ _ _ (ne_of_canWrite hw.2 hx),
-                  read8_writeSized _ _ _ _ _ (ne_of_canWrite hw.1 hx)],
+                rw [Adequacy.read8_writeSized _ _ _ _ _ (ne_of_canWrite hw.2 hx),
+                  Adequacy.read8_writeSized _ _ _ _ _ (ne_of_canWrite hw.1 hx)],
                 fun x => by rw [perm_writeSized, perm_writeSized]⟩
 
 /-- **W^X**: an instruction of the profile keeps the executable bytes and the permissions. -/

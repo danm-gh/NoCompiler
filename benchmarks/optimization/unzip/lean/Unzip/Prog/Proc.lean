@@ -81,6 +81,7 @@ theorem CodeIn.keep {c : Word → Option Arm64.Instr} {m m' : Arm64.Memory} (hc 
   have k : ∀ k, k < 4 → m'.read8 (p + BitVec.ofNat 64 k) = m.read8 (p + BitVec.ofNat 64 k) :=
     fun k hk' => hk.1 _ (canExec_one hx hk')
   have e : m'.read32 p = m.read32 p := by
+    clear hd hx h
     unfold Arm64.Memory.read32
     have := k 0 (by decide); have := k 1 (by decide); have := k 2 (by decide); have := k 3 (by decide)
     simp_all
@@ -91,45 +92,47 @@ theorem CodeIn.keep {c : Word → Option Arm64.Instr} {m m' : Arm64.Memory} (hc 
 variable {svc : Arm64.State → Arm64.State}
 
 theorem fetchMem_of {c : Word → Option Arm64.Instr} {m : Arm64.Memory} (hc : CodeIn c m) {p : Word}
-    {i : Arm64.Instr} (h : c p = some i) : fetchMem m p = some i := by
+    {i : Arm64.Instr} (h : c p = some i) : A64.fetchMem m p = some i := by
   obtain ⟨ha, hx, hd⟩ := hc p i h
-  unfold fetchMem
+  unfold A64.fetchMem
   rw [if_neg (fun e => e ha), hx]
+  simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
   exact hd
 
 theorem fetchExt_of {c : Word → Option Arm64.Instr} {m : Arm64.Memory} (hc : CodeIn c m) {p : Word}
-    {i : Arm64.Instr} (h : c p = some i) : fetchExt m p = none := by
+    {i : Arm64.Instr} (h : c p = some i) : A64.fetchExt m p = none := by
   obtain ⟨ha, hx, hd⟩ := hc p i h
-  unfold fetchExt
+  unfold A64.fetchExt
   rw [if_neg (fun e => e ha), hx]
+  simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
   exact decodeAll_up hd
 
-theorem access_of_ok {P : Shared.Perm 64} {i : Arm64.Instr} {s : Arm64.State} (hok : InstrOk P i s) :
+theorem access_of_ok {P : Shared.Perm 64} {i : Arm64.Instr} {s : Arm64.State} (hok : A64.InstrOk P i s) :
     access i s ≠ .none := by
-  intro e; unfold InstrOk at hok; rw [e] at hok; exact hok
+  intro e; unfold A64.InstrOk at hok; rw [e] at hok; exact hok
 
 /-- A lowered step is a machine step, where memory holds the program. -/
 theorem hw_of_ctx {c : Word → Option Arm64.Instr} {P : Shared.Perm 64} {s t : Arm64.State}
-    (hc : CodeIn c s.mem) (h : Ctx.step L c P s t) : HwStep svc s t := by
+    (hc : CodeIn c s.mem) (h : Ctx.step L c P s t) : A64.HwStep svc s t := by
   obtain ⟨i, hi, hok, he⟩ := h
   change c s.pc = some i at hi
-  change InstrOk P i s at hok
+  change A64.InstrOk P i s at hok
   change A64.Lower.execute i s = some t at he
   unfold A64.Lower.execute at he
   split at he
   · rename_i ok
     cases he
-    have := HwStep.up (svc := svc) (.exec ok.1 (fetchMem_of hc hi)) (fetchExt_of hc hi)
+    have := A64.HwStep.up (svc := svc) (.exec ok.1 (fetchMem_of hc hi)) (fetchExt_of hc hi)
     rwa [exec_svc (access_of_ok hok)] at this
   · cases he
 
 /-- Where the lowered step can step, the machine's step is that step. -/
 theorem ctx_of_hw {c : Word → Option Arm64.Instr} {P : Shared.Perm 64} {s t₁ t : Arm64.State}
-    (hc : CodeIn c s.mem) (h₁ : Ctx.step L c P s t₁) (h : HwStep svc s t) : Ctx.step L c P s t := by
+    (hc : CodeIn c s.mem) (h₁ : Ctx.step L c P s t₁) (h : A64.HwStep svc s t) : Ctx.step L c P s t := by
   have : t = t₁ := by
     obtain ⟨i, hi, hok, he⟩ := h₁
     change c s.pc = some i at hi
-    change InstrOk P i s at hok
+    change A64.InstrOk P i s at hok
     change A64.Lower.execute i s = some t₁ at he
     unfold A64.Lower.execute at he
     split at he
@@ -147,7 +150,7 @@ theorem ctx_of_hw {c : Word → Option Arm64.Instr} {P : Shared.Perm 64} {s t₁
 theorem ctx_keepX {c : Word → Option Arm64.Instr} {P : Shared.Perm 64} {s t : Arm64.State}
     (h : Ctx.step L c P s t) : KeepX s.mem t.mem := by
   obtain ⟨i, _, hok, he⟩ := h
-  change InstrOk P i s at hok
+  change A64.InstrOk P i s at hok
   change A64.Lower.execute i s = some t at he
   unfold A64.Lower.execute at he
   split at he
@@ -159,17 +162,17 @@ theorem ctx_keepX {c : Word → Option Arm64.Instr} {P : Shared.Perm 64} {s t : 
 /-- The states the original process reaches from `l0`. -/
 inductive PReached (svc : Arm64.State → Arm64.State) (l0 : Arm64.State) : Arm64.State → Prop
   | start : PReached svc l0 l0
-  | step {l l' : Arm64.State} : PReached svc l0 l → HwStep svc l l' → PReached svc l0 l'
+  | step {l l' : Arm64.State} : PReached svc l0 l → A64.HwStep svc l l' → PReached svc l0 l'
 
 theorem PReached.run {l0 l l' : Arm64.State} {D : Arm64.State → Prop} (h : PReached svc l0 l)
-    (run : Run (HwStep svc) D l l') : PReached svc l0 l' := by
+    (run : Run (A64.HwStep svc) D l l') : PReached svc l0 l' := by
   induction run with
   | done => exact h
   | step _ hs _ ih => exact ih (h.step hs)
 
 /-- The original's states the context proof is over: reached by the process, with its `.text`
     in memory. -/
-def G (svc : Arm64.State → Arm64.State) (l0 : Arm64.State) (l : Arm64.State) : Prop :=
+abbrev G (svc : Arm64.State → Arm64.State) (l0 : Arm64.State) (l : Arm64.State) : Prop :=
   PReached svc l0 l ∧ CodeIn cWL l.mem
 
 theorem G.closed (l0 : Arm64.State) : Closed (G svc l0) := fun _ _ g hs =>
@@ -178,10 +181,10 @@ theorem G.closed (l0 : Arm64.State) : Closed (G svc l0) := fun _ _ g hs =>
 abbrev running (s : Arm64.State) : Prop := s.status = .Running
 
 /-- Outside `.text`, running: the environment (ld.so, libc, the start-up code, the PLT). -/
-def Env (s : Arm64.State) : Prop := running s ∧ inText s.pc = false
+abbrev Env (s : Arm64.State) : Prop := running s ∧ inText s.pc = false
 
 /-- The two processes outside `.text`: the same but x9, x10 and crc32's bytes. -/
-def Out (l r : Arm64.State) : Prop := MAgree (dec x9x10).1 allF Zc (view l) (view r)
+abbrev Out (l r : Arm64.State) : Prop := MAgree (dec x9x10).1 allF Zc (view l) (view r)
 
 /-- **The obligations**, with their classes. -/
 structure PHyps (svc : Arm64.State → Arm64.State) (l0 : Arm64.State) : Prop where
@@ -194,11 +197,11 @@ structure PHyps (svc : Arm64.State → Arm64.State) (l0 : Arm64.State) : Prop wh
   /-- H-libc (environment): an excursion outside `.text` from two states the same but x9, x10
       and crc32's bytes ends in two such states, with both `.text`s still in memory. -/
   env : ∀ l r, G svc l0 l → Env l → Out l r → CodeIn cWR r.mem →
-    ∀ l', Run (HwStep svc) Env l l' → ∃ r', Run (HwStep svc) Env r r' ∧ Out l' r' ∧
+    ∀ l', Run (A64.HwStep svc) Env l l' → ∃ r', Run (A64.HwStep svc) Env r r' ∧ Out l' r' ∧
       CodeIn cWL l'.mem ∧ CodeIn cWR r'.mem
   /-- H-reenter (CFI): the environment enters `.text` only at a declared point (`reentry`: a
       return site of a call into libc, a function libc calls back). -/
-  reenter : ∀ l l', PReached svc l0 l → inText l.pc = false → HwStep svc l l' →
+  reenter : ∀ l l', PReached svc l0 l → inText l.pc = false → A64.HwStep svc l l' →
     inText l'.pc = true → l'.pc ∈ reentry
 
 /-- The relation between the two processes: in `.text`, the context's (`Rel`); outside, `Out`;
@@ -212,8 +215,9 @@ theorem reentry_rows : reentry.all (fun q => decide (T.row q = some 1536) && Ctx
   decide +kernel
 
 theorem status_eq {l r : Arm64.State} {V : A64.Lower.Slot → Bool} {F : FlagBit → Bool}
-    {Z : Word → Prop} (ag : MAgree V F Z (view l) (view r)) : l.status = r.status :=
-  congrArg (fun s : Arm64.State => s.status) ag.aux
+    {Z : Word → Prop} (ag : MAgree V F Z (view l) (view r)) : l.status = r.status := by
+  have := congrArg (fun s : Arm64.State => s.status) ag.aux
+  simpa only [view] using this
 
 theorem inL_iff {l : Arm64.State} : inL l ↔ inText l.pc = true ∧ running l := by
   change (inText l.pc = true ∧ decide (l.status = .Running) = true) ↔ _
@@ -221,7 +225,7 @@ theorem inL_iff {l : Arm64.State} : inL l ↔ inText l.pc = true ∧ running l :
 
 /-- A machine run inside a context segment is a lowered run (H-step: the original can step). -/
 theorem runL {l0 : Arm64.State} (h : PHyps svc l0) {DL : Arm64.State → Prop}
-    (sub : ∀ u, DL u → inL u) {l l' : Arm64.State} (run : Run (HwStep svc) DL l l') :
+    (sub : ∀ u, DL u → inL u) {l l' : Arm64.State} (run : Run (A64.HwStep svc) DL l l') :
     G svc l0 l → Run SW DL l l' := by
   induction run with
   | done hn => intro _; exact .done hn
@@ -233,7 +237,7 @@ theorem runL {l0 : Arm64.State} (h : PHyps svc l0) {DL : Arm64.State → Prop}
 
 /-- A lowered run of the patched program is a machine run, `.text` staying in memory. -/
 theorem runR {DR : Arm64.State → Prop} {r r' : Arm64.State} (run : Run SWR DR r r') :
-    CodeIn cWR r.mem → Run (HwStep svc) DR r r' ∧ CodeIn cWR r'.mem := by
+    CodeIn cWR r.mem → Run (A64.HwStep svc) DR r r' ∧ CodeIn cWR r'.mem := by
   induction run with
   | done hn => intro hc; exact ⟨.done hn, hc⟩
   | step hin hs _ ih =>
@@ -243,12 +247,11 @@ theorem runR {DR : Arm64.State → Prop} {r r' : Arm64.State} (run : Run SWR DR 
 
 /-- Where an excursion enters `.text`, it is at a declared point. -/
 theorem env_entry {l0 : Arm64.State} (h : PHyps svc l0) {l l' : Arm64.State}
-    (run : Run (HwStep svc) Env l l') : PReached svc l0 l → Env l → inText l'.pc = true →
+    (run : Run (A64.HwStep svc) Env l l') : PReached svc l0 l → Env l → inText l'.pc = true →
     l'.pc ∈ reentry := by
   induction run with
   | done hn => intro _ he; exact absurd he hn
-  | step hin hs rest ih =>
-    rename_i u u1 _
+  | @step u u1 _ hin hs rest ih =>
     intro g _ ht
     by_cases he : Env u1
     · exact ih (g.step hs) he ht
@@ -264,11 +267,13 @@ theorem rel_entry {l0 l r : Arm64.State} (g : G svc l0 l) (hq : l.pc ∈ reentry
 
 /-- **The two processes simulate each other** (`Core.RelSim` on the machine). -/
 theorem proc_relSim (l0 : Arm64.State) (h : PHyps svc l0) :
-    RelSim (HwStep svc) (HwStep svc) running running (PRel svc l0) (PRel svc l0) where
+    RelSim (A64.HwStep svc) (A64.HwStep svc) running running (PRel svc l0) (PRel svc l0) where
   dom := fun l r ⟨_, hrel⟩ => by
     rcases hrel with ⟨_, inv⟩ | ⟨_, _, ag⟩
-    · rw [show l.status = r.status from status_eq inv.2.1]
-    · rw [show l.status = r.status from status_eq ag]
+    · show l.status = .Running ↔ r.status = .Running
+      rw [status_eq inv.2.1]
+    · show l.status = .Running ↔ r.status = .Running
+      rw [status_eq ag]
   final := fun _ _ h _ => h
   seg := fun l r ⟨hcR, hrel⟩ hrun => by
     rcases hrel with ⟨ht, inv⟩ | ⟨ht, g, ag⟩
@@ -300,8 +305,8 @@ theorem proc_relSim (l0 : Arm64.State) (h : PHyps svc l0) :
 theorem unzip_proc (l0 : Arm64.State) (m : Arm64.Memory) (h : PHyps svc l0)
     (hout : inText l0.pc = false) (hm : MemZ Zc l0.mem m) (hL : CodeIn cWL l0.mem)
     (hR : CodeIn cWR m) :
-    ∀ l', Run (HwStep svc) running l0 l' →
-      ∃ r', Run (HwStep svc) running { l0 with mem := m } r' ∧ PRel svc l0 l' r' := by
+    ∀ l', Run (A64.HwStep svc) running l0 l' →
+      ∃ r', Run (A64.HwStep svc) running { l0 with mem := m } r' ∧ PRel svc l0 l' r' := by
   intro l' run
   have start : PRel svc l0 l0 { l0 with mem := m } := by
     refine ⟨hR, .inr ⟨hout, ⟨.start, hL⟩, ?_⟩⟩
@@ -316,5 +321,26 @@ theorem prel_out {l0 l r : Arm64.State} (h : PRel svc l0 l r) (ho : inText l.pc 
   rcases h.2 with ⟨ht, _⟩ | ⟨_, _, ag⟩
   · rw [ho] at ht; cases ht
   · exact ag
+
+end NoCompiler.Unzip.Prog
+
+namespace NoCompiler.Unzip.Prog
+open NoCompiler NoCompiler.Core NoCompiler.Deployment NoCompiler.Unzip.Elf
+
+/-- **unzip, the whole process, from the files.** Both files parse and differ only in crc32's
+    bytes; two processes whose memories hold the two files' images (the loader's job) and are
+    otherwise the same, started outside `.text`, are related as `unzip_proc` says. -/
+theorem unzip_proc_elf :
+    Image.parse Orig.bytes = some Orig.image ∧ Image.parse Patched.bytes = some Patched.image ∧
+    (∀ i, (i < 0xcb0c ∨ 0xcc30 ≤ i) → Orig.bytes.data[i]? = Patched.bytes.data[i]?) ∧
+    ∀ (svc : Arm64.State → Arm64.State) (l0 : Arm64.State) (m : Arm64.Memory),
+      Image.Holds Orig.image 0 (A64.Rel.view l0.mem) → Image.HoldsExec Orig.image 0 l0.mem →
+      Image.Holds Patched.image 0 (A64.Rel.view m) → Image.HoldsExec Patched.image 0 m →
+      MemZ Zc l0.mem m → inText l0.pc = false → PHyps svc l0 →
+      ∀ l', Core.Run (A64.HwStep svc) running l0 l' →
+        ∃ r', Core.Run (A64.HwStep svc) running { l0 with mem := m } r' ∧ PRel svc l0 l' r' :=
+  ⟨Orig.parsed, Patched.parsed, same_outside,
+   fun _ l0 m hL hLx hR hRx hm hout h =>
+     unzip_proc l0 m h hout hm (cWL_codeIn hL hLx) (cWR_codeIn hR hRx)⟩
 
 end NoCompiler.Unzip.Prog
