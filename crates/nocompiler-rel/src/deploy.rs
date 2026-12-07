@@ -746,7 +746,12 @@ pub(crate) fn verify_thumb_l4(
     result.insert("axioms".into(), json!(used));
     if !kernel_axioms(Some(&used)) {
         result.insert("reason".into(), json!("audit-failed"));
-        return fail(result, "not-established", "axioms not accepted by the proof mode".into(), 1);
+        return fail(
+            result,
+            "not-established",
+            "axioms not accepted by the proof mode".into(),
+            1,
+        );
     }
     for (path, bytes) in [(left, &left_bytes), (right, &right_bytes)] {
         if !fs::read(path).is_ok_and(|current| &current == bytes) {
@@ -1183,7 +1188,12 @@ end RelCheck
         );
     };
     if !kernel_axioms(Some(&used)) || !kernel_axioms(Some(&hardware_used)) {
-        return fail(result, "not-established", "axioms not accepted by the proof mode".into(), 1);
+        return fail(
+            result,
+            "not-established",
+            "axioms not accepted by the proof mode".into(),
+            1,
+        );
     }
     for (path, expected) in [(left, &left_bytes), (right, &right_bytes)] {
         if !fs::read(path).is_ok_and(|now| &now == expected) {

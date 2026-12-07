@@ -8,8 +8,9 @@ use std::path::Path;
 // Moved to `nocompiler-proof` (the old paths stay).
 pub use nocompiler_proof::axioms::{
     AXIOM_REPORT, AxiomPolicy, Evidence, KERNEL_ONLY_ENV, KERNEL_ONLY_FLAG, NATIVE_KINDS,
-    STANDARD_AXIOMS, accepted, axiom_command, decide_tactic, extra_axioms, kernel_only, parse_axiom_report,
-    native_option_in, reported_axioms, run_lean, run_module, set_kernel_only, standard, take_kernel_only_flag,
+    STANDARD_AXIOMS, accepted, axiom_command, decide_tactic, extra_axioms, kernel_only,
+    native_option_in, parse_axiom_report, reported_axioms, run_lean, run_module, set_kernel_only,
+    standard, take_kernel_only_flag,
 };
 pub use nocompiler_proof::lean_dir::default_lean_dir;
 

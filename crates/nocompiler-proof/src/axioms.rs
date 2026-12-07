@@ -258,7 +258,12 @@ mod tests {
         assert!(native.accepts(&ok));
         assert_eq!(AxiomPolicy::Kernel.unexpected(&ok), ok[1..].to_vec());
         assert_eq!(extra_axioms(&ok), ok[1..].to_vec());
-        for bad in ["sorryAx", "My.axiom", "M._native.other.ax_1_1", "._native.bv_decide.ax_1_1"] {
+        for bad in [
+            "sorryAx",
+            "My.axiom",
+            "M._native.other.ax_1_1",
+            "._native.bv_decide.ax_1_1",
+        ] {
             assert!(!native.accepts(&v(&[bad])), "{bad}");
             assert!(!AxiomPolicy::Kernel.accepts(&v(&[bad])), "{bad}");
         }
