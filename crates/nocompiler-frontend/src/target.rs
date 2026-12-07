@@ -114,7 +114,7 @@ impl Target {
         let mut flags = Vec::new();
         match self {
             Self::Riscv64 => flags.extend(["-C", "target-feature=-c,-zca"]),
-            Self::Aarch64 => flags.extend(["-C", "target-feature=-neon,-fp-armv8"]),
+            Self::Aarch64 => flags.extend(["-C", "target-feature=-neon"]),
             Self::Thumb => flags.extend([
                 "-C",
                 "force-frame-pointers=no",
@@ -166,9 +166,14 @@ impl Target {
         matches!(self, Self::Thumb)
     }
 
-    /// Whether the target's checker and Lean proof support borrow field clauses (`{...} -> {...}`).
-    pub fn supports_borrow_fields(self) -> bool {
-        !matches!(self, Self::Thumb)
+    /// Whether the target's checker and Lean proof support borrow entry field clauses (`{...}`).
+    pub fn supports_borrow_entry_fields(self) -> bool {
+        matches!(self, Self::Riscv64 | Self::Aarch64)
+    }
+
+    /// Whether the target's checker and Lean proof support borrow exit field clauses (`-> {...}`).
+    pub fn supports_borrow_exit_fields(self) -> bool {
+        matches!(self, Self::Riscv64)
     }
 
     /// Minimum instruction address step for DWARF line/inline symbolization.

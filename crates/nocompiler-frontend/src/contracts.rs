@@ -735,7 +735,7 @@ pub fn build(
             region = format!("{size}*{length}");
         }
         let mut cap = format!("{base} |-> bytes[{region}] {permission}");
-        if let Some(aggregate) = aggregate.filter(|_| target.supports_borrow_fields()) {
+        if let Some(aggregate) = aggregate.filter(|_| target.supports_borrow_entry_fields()) {
             let mut entry_fields = vec![];
             let mut exit_fields = vec![];
             if let Some(aggregate) = aggregate
@@ -764,7 +764,7 @@ pub fn build(
                         .insert((var, i128::from(offset)), Lin::var(param(name.clone())));
                     entry_fields.push(format!("{offset}: int({name})"));
                     pre.push(format!("0 <= {name} <= {capacity}"));
-                    if permission == "rw" {
+                    if permission == "rw" && target.supports_borrow_exit_fields() {
                         exit_fields.push(format!("{offset}: int({name}_after)"));
                         post.push(format!("0 <= {name}_after <= {capacity}"));
                     }
@@ -777,7 +777,9 @@ pub fn build(
                         .checked_add(word_bytes)
                         .is_some_and(|end| end <= size)
             };
-            if let Some(source) = source {
+            if target.supports_borrow_exit_fields()
+                && let Some(source) = source
+            {
                 for (&(argument, offset), value) in &source.fields {
                     if argument != index
                         || exit_fields

@@ -335,7 +335,100 @@ fn checker_attempt(
     Ok((output, attempt))
 }
 
-fn retain_checker_artifacts(attempt: &Path, dir: &Path, report: &mut Value) -> Result<()> {
+fn checker_lean_id(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+fn sanitize_rust_path_id(path: &str) -> String {
+    let mut out = String::new();
+    let mut prev_underscore = false;
+    for ch in path.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch);
+            prev_underscore = false;
+        } else if !prev_underscore && !out.is_empty() {
+            out.push('_');
+            prev_underscore = true;
+        }
+    }
+    while out.ends_with('_') {
+        out.pop();
+    }
+    if out.is_empty() { "fn".to_owned() } else { out }
+}
+
+/// Map checker-generated mangled theorem identifiers (`meets_<mangled>`) to readable theorem
+/// identifiers derived from the requested Rust paths (`meets_<path>`), ensuring uniqueness.
+fn theorem_renames(targets: &TextMap) -> BTreeMap<String, String> {
+    let mut used: BTreeSet<String> = targets
+        .iter()
+        .filter(|(path, symbol)| path == symbol)
+        .map(|(_, symbol)| checker_lean_id(symbol))
+        .collect();
+    let mut renames = BTreeMap::new();
+    for (path, symbol) in targets {
+        if path == symbol {
+            continue;
+        }
+        let mangled = checker_lean_id(symbol);
+        let base = sanitize_rust_path_id(path);
+        let mut readable = base.clone();
+        let mut suffix = 2usize;
+        while !used.insert(readable.clone()) {
+            readable = format!("{base}_{suffix}");
+            suffix += 1;
+        }
+        if mangled != readable {
+            renames.insert(format!("meets_{mangled}"), format!("meets_{readable}"));
+        }
+    }
+    renames
+}
+
+/// Replace exact Lean identifiers (bounded by non-identifier characters) in `text`.
+fn replace_lean_idents(text: &str, renames: &BTreeMap<String, String>) -> String {
+    if renames.is_empty() {
+        return text.to_owned();
+    }
+    let is_ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let mut result = text.to_owned();
+    for (old, new) in renames {
+        let mut out = String::with_capacity(result.len());
+        let bytes = result.as_bytes();
+        let mut pos = 0;
+        while let Some(rel) = result[pos..].find(old.as_str()) {
+            let start = pos + rel;
+            let end = start + old.len();
+            let before_ok = start == 0 || !is_ident(bytes[start - 1]);
+            let after_ok = end == bytes.len() || !is_ident(bytes[end]);
+            out.push_str(&result[pos..start]);
+            if before_ok && after_ok {
+                out.push_str(new);
+            } else {
+                out.push_str(old);
+            }
+            pos = end;
+        }
+        out.push_str(&result[pos..]);
+        result = out;
+    }
+    result
+}
+
+fn retain_checker_artifacts(
+    attempt: &Path,
+    dir: &Path,
+    report: &mut Value,
+    renames: &BTreeMap<String, String>,
+) -> Result<()> {
     for function in report["functions"].as_array_mut().into_iter().flatten() {
         if let Some(module) = function.pointer_mut("/evidence/lean_module")
             && let Some(path) = module.as_str().map(Path::new)
@@ -344,11 +437,24 @@ fn retain_checker_artifacts(attempt: &Path, dir: &Path, report: &mut Value) -> R
         {
             *module = json!(dir.join(name));
         }
+        if !renames.is_empty()
+            && let Some(theorem) = function.pointer_mut("/evidence/theorem")
+            && let Some(text) = theorem.as_str()
+        {
+            *theorem = json!(replace_lean_idents(text, renames));
+        }
     }
     for filename in ["Proof.lean", "Proof.lean.certs.lean"] {
         let path = attempt.join(filename);
         if path.is_file() {
-            fs::rename(path, dir.join(filename))?;
+            let dest = dir.join(filename);
+            if renames.is_empty() {
+                fs::rename(path, dest)?;
+            } else {
+                let contents = fs::read_to_string(&path)?;
+                fs::write(dest, replace_lean_idents(&contents, renames))?;
+                fs::remove_file(path)?;
+            }
         }
     }
     write_json(&dir.join("ledger.json"), report)
@@ -1229,6 +1335,7 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
     let mut checker_attempts_ms = Vec::new();
     // The checker's stdout of the last attempt: the per-function verdicts.
     let mut checker_stdout = String::new();
+    let theorem_map = theorem_renames(&targets);
     if should_check {
         let annotated = dir.join("annotated.s");
         let checker = args.checker();
@@ -1284,7 +1391,7 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
                     .as_array()
                     .is_none_or(|errors| !errors.is_empty())
             {
-                retain_checker_artifacts(attempt.path(), dir, &mut report)?;
+                retain_checker_artifacts(attempt.path(), dir, &mut report, &theorem_map)?;
                 break;
             }
             let functions = report["functions"]
@@ -1312,7 +1419,7 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
                 }
             }
             if !retry {
-                retain_checker_artifacts(attempt.path(), dir, &mut report)?;
+                retain_checker_artifacts(attempt.path(), dir, &mut report, &theorem_map)?;
                 break;
             }
         }
@@ -1414,13 +1521,19 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
         results.insert(name, entry);
     }
     {
-        // `safe check`'s lines, with the requested Rust paths for their linker symbols.
+        // `safe check`'s lines, with the requested Rust paths for their linker symbols and
+        // readable theorem names for mangled per-function theorems.
         let paths: BTreeMap<_, _> = targets
             .iter()
             .filter(|(path, symbol)| path != symbol)
             .map(|(path, symbol)| (format!("{symbol}: "), format!("{path}: ")))
             .collect();
         for line in checker_stdout.lines() {
+            let line = if line.starts_with("prove: ") {
+                replace_lean_idents(line, &theorem_map)
+            } else {
+                line.to_owned()
+            };
             match paths
                 .iter()
                 .find(|(symbol, _)| line.starts_with(symbol.as_str()))
@@ -1593,5 +1706,38 @@ mod tests {
         assert_eq!(ledger["functions"][0]["error"]["rule"], "mem-bounds");
         assert_eq!(ledger["functions"][0]["error"]["line"], 12);
         assert!(line.contains("too_small: REJECTED /tmp/out/annotated.s:12: [mem-bounds]"));
+    }
+
+    #[test]
+    fn readable_theorem_names_rewrite_mangled_rust_theorems() {
+        let targets = BTreeMap::from([
+            (
+                "thumb_ops::write_first".to_owned(),
+                "_RNvCs53jZNGLlFHK_9thumb_ops11write_first".to_owned(),
+            ),
+            ("a::b_c".to_owned(), "_RNvCs0_1a3b_c".to_owned()),
+            ("a_b::c".to_owned(), "_RNvCs0_3a_b1c".to_owned()),
+            ("plain_c".to_owned(), "plain_c".to_owned()),
+        ]);
+        let renames = theorem_renames(&targets);
+        assert_eq!(
+            renames["meets__RNvCs53jZNGLlFHK_9thumb_ops11write_first"],
+            "meets_thumb_ops_write_first"
+        );
+        assert_eq!(renames["meets__RNvCs0_1a3b_c"], "meets_a_b_c");
+        assert_eq!(renames["meets__RNvCs0_3a_b1c"], "meets_a_b_c_2");
+        assert!(!renames.contains_key("meets_plain_c"));
+
+        let lean = "theorem meets__RNvCs53jZNGLlFHK_9thumb_ops11write_first (T : TokEnv32) : True := trivial\n\
+                    #print axioms meets__RNvCs53jZNGLlFHK_9thumb_ops11write_first\n";
+        let rewritten = replace_lean_idents(lean, &renames);
+        assert!(rewritten.contains("theorem meets_thumb_ops_write_first (T : TokEnv32)"));
+        assert!(rewritten.contains("#print axioms meets_thumb_ops_write_first"));
+
+        let line = "prove: NoCompiler.Armv7em.Export.annotated.meets__RNvCs53jZNGLlFHK_9thumb_ops11write_first (axioms: propext)";
+        assert_eq!(
+            replace_lean_idents(line, &renames),
+            "prove: NoCompiler.Armv7em.Export.annotated.meets_thumb_ops_write_first (axioms: propext)"
+        );
     }
 }

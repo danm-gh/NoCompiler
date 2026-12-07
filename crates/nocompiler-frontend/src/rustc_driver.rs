@@ -553,7 +553,7 @@ fn main() -> ExitCode {
                 args.extend(["-C", "target-feature=-c,-zca"].map(String::from));
             }
             abi::Target::Aarch64 => {
-                args.extend(["-C", "target-feature=-neon,-fp-armv8"].map(String::from));
+                args.extend(["-C", "target-feature=-neon"].map(String::from));
             }
             abi::Target::Thumb => {
                 args.extend(
