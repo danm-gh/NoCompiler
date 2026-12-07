@@ -35,6 +35,12 @@ def CapRefines (T : TokEnv) (F : TokFp) (ι ι' : Val) (c c' : HCap) : Prop :=
     (∀ x, c'.cap.fp ι' F x → c.cap.fp ι F x) ∧
     (∀ m, c.cap.valid T ι F m → c'.cap.valid T ι' F m)
 
+/-- Every capability of `caps'` comes from one of `caps` with the same id and exclusivity and a
+    smaller footprint (validity aside). -/
+abbrev FpRefines (F : TokFp) (ι ι' : Val) (caps caps' : List HCap) : Prop :=
+  ∀ c' ∈ caps', ∃ c ∈ caps, c.id = c'.id ∧ c'.cap.exclusive = c.cap.exclusive ∧
+    (∀ x, c'.cap.fp ι' F x → c.cap.fp ι F x)
+
 /-- Every capability of `caps'` refines one of `caps`. -/
 abbrev Refines (T : TokEnv) (F : TokFp) (ι ι' : Val) (caps caps' : List HCap) : Prop :=
   ∀ c' ∈ caps', ∃ c ∈ caps, CapRefines T F ι ι' c c'
@@ -42,30 +48,33 @@ abbrev Refines (T : TokEnv) (F : TokFp) (ι ι' : Val) (caps caps' : List HCap) 
 section
 variable {T : TokEnv} {F : TokFp} {ι ι' : Val} {caps caps' : List HCap}
 
+theorem Refines.fp (hr : Refines T F ι ι' caps caps') : FpRefines F ι ι' caps caps' :=
+  fun c' hc' => let ⟨c, hc, h1, h2, h3, _⟩ := hr c' hc'; ⟨c, hc, h1, h2, h3⟩
+
 theorem CapsValid.refine {m : Word → Byte} (h : CapsValid T caps ι F m)
     (hr : Refines T F ι ι' caps caps') : CapsValid T caps' ι' F m := by
   intro c' hc'
   obtain ⟨c, hc, -, -, -, hv⟩ := hr c' hc'
   exact hv _ (h c hc)
 
-theorem CapsSep.refine (h : CapsSep caps ι F) (hr : Refines T F ι ι' caps caps') :
+theorem CapsSep.refine (h : CapsSep caps ι F) (hr : FpRefines F ι ι' caps caps') :
     CapsSep caps' ι' F := by
   intro c' hc' d' hd' hne hex x hx hy
-  obtain ⟨c, hc, hic, hec, hfc, -⟩ := hr c' hc'
-  obtain ⟨d, hd, hid, -, hfd, -⟩ := hr d' hd'
+  obtain ⟨c, hc, hic, hec, hfc⟩ := hr c' hc'
+  obtain ⟨d, hd, hid, -, hfd⟩ := hr d' hd'
   exact h c hc d hd (by rw [hic, hid]; exact hne) (hec ▸ hex) x (hfc x hx) (hfd x hy)
 
 theorem CapsPerm.refine {rd wr : Word → Prop} (h : CapsPerm caps ι F rd wr)
-    (hr : Refines T F ι ι' caps caps') : CapsPerm caps' ι' F rd wr := by
+    (hr : FpRefines F ι ι' caps caps') : CapsPerm caps' ι' F rd wr := by
   intro c' hc' x hx
-  obtain ⟨c, hc, -, hec, hfc, -⟩ := hr c' hc'
+  obtain ⟨c, hc, -, hec, hfc⟩ := hr c' hc'
   obtain ⟨h1, h2⟩ := h c hc x (hfc x hx)
   exact ⟨h1, fun he => h2 (hec ▸ he)⟩
 
 theorem CapsIn.refine {Q : Word → Prop} (h : CapsIn caps ι F Q)
-    (hr : Refines T F ι ι' caps caps') : CapsIn caps' ι' F Q := by
+    (hr : FpRefines F ι ι' caps caps') : CapsIn caps' ι' F Q := by
   intro c' hc' x hx
-  obtain ⟨c, hc, -, -, hfc, -⟩ := hr c' hc'
+  obtain ⟨c, hc, -, -, hfc⟩ := hr c' hc'
   exact h c hc x (hfc x hx)
 
 /-- Each capability refines itself. -/
@@ -84,15 +93,14 @@ theorem Refines.congr (hc : ∀ c ∈ caps, (∀ x, c.cap.fp ι' F x → c.cap.f
 end
 
 /-- A capability rewritten in place (`upd`) with the same id, exclusivity and footprint. -/
-theorem Refines.map {T : TokEnv} {F : TokFp} {ι : Val} {caps : List HCap} {upd : HCap → HCap}
+theorem FpRefines.map {F : TokFp} {ι : Val} {caps : List HCap} {upd : HCap → HCap}
     (hu : ∀ d ∈ caps, (upd d).id = d.id ∧ (upd d).cap.exclusive = d.cap.exclusive ∧
-      (∀ x, (upd d).cap.fp ι F x → d.cap.fp ι F x))
-    (hv : ∀ d ∈ caps, ∀ m, d.cap.valid T ι F m → (upd d).cap.valid T ι F m) :
-    Refines T F ι ι caps (caps.map upd) := by
+      (∀ x, (upd d).cap.fp ι F x → d.cap.fp ι F x)) :
+    FpRefines F ι ι caps (caps.map upd) := by
   intro c' hc'
   obtain ⟨d, hd, rfl⟩ := List.mem_map.1 hc'
   obtain ⟨h1, h2, h3⟩ := hu d hd
-  exact ⟨d, hd, h1.symm, h2, h3, hv d hd⟩
+  exact ⟨d, hd, h1.symm, h2, h3⟩
 
 /-- The ids of a list rewritten in place stay distinct. -/
 theorem nodup_map_ids {caps : List HCap} {upd : HCap → HCap}

@@ -440,17 +440,17 @@ theorem OwnOk.congr {f : Fn} {E : Env} {own : List HCap} {m : Arm64.Memory} {ι 
   have hr : Generic.Typed.Refines E.T F ι ι' own own := Generic.Typed.Refines.congr fun c hc =>
     have fo := cap_congr (T := E.T) (F := F) (ho c hc)
     ⟨fun x hx => ((fo.1 x).2 hx), fun m hv => (fo.2 m).1 hv⟩
-  exact ⟨h.valid.refine hr, h.sep.refine hr, fun c hc d hd hex x hx => h.apart c hc d hd hex x
-    (((cap_congr (T := E.T) (F := F) (ho c hc)).1 x).2 hx), h.ids, h.perm.refine hr,
-    h.stack.refine hr, h.pool.refine hr, h.units, h.nofields, h.excl⟩
+  exact ⟨h.valid.refine hr, h.sep.refine hr.fp, fun c hc d hd hex x hx => h.apart c hc d hd hex x
+    (((cap_congr (T := E.T) (F := F) (ho c hc)).1 x).2 hx), h.ids, h.perm.refine hr.fp,
+    h.stack.refine hr.fp, h.pool.refine hr.fp, h.units, h.nofields, h.excl⟩
 
 /-- Fewer own capabilities (without repeated ids). -/
 theorem OwnOk.mono {f : Fn} {E : Env} {own own' : List HCap} {m : Arm64.Memory} {ι : Val} {F : TokFp}
     (h : OwnOk f E own m ι F) (hs : ∀ c ∈ own', c ∈ own) (hn : (own'.map (·.id)).Nodup) :
     OwnOk f E own' m ι F :=
   have hr : Generic.Typed.Refines E.T F ι ι own own' := Generic.Typed.Refines.sub hs
-  ⟨h.valid.refine hr, h.sep.refine hr, fun c hc => h.apart c (hs c hc),
-    ⟨hn, fun c hc => h.ids.2 c (hs c hc)⟩, h.perm.refine hr, h.stack.refine hr, h.pool.refine hr,
+  ⟨h.valid.refine hr, h.sep.refine hr.fp, fun c hc => h.apart c (hs c hc),
+    ⟨hn, fun c hc => h.ids.2 c (hs c hc)⟩, h.perm.refine hr.fp, h.stack.refine hr.fp, h.pool.refine hr.fp,
     h.units, fun c hc => h.nofields c (hs c hc), fun c hc => h.excl c (hs c hc)⟩
 
 theorem Ty.le_maxVar_flags {S : Ty} {fl : Flags} (h : S.flags = some fl) :
@@ -534,9 +534,9 @@ theorem OwnOk.sub {f : Fn} {E : Env} {own own' : List HCap} {m : Arm64.Memory} {
     exact ⟨c, hcm, STy.capSub_sound (T := E.T) (F := F) hcs hh, hcs⟩
   have hr : Generic.Typed.Refines E.T F ι (IExpr.upd ι θ) own own' := fun c' hc' =>
     let ⟨c, hcm, hrc, _⟩ := hc c' hc'; ⟨c, hcm, hrc⟩
-  refine ⟨h.valid.refine hr, h.sep.refine hr,
-    fun c' hc' d hd _ x hx => ?_, ⟨hn, fun c' hc' d hd => ?_⟩, h.perm.refine hr,
-    h.stack.refine hr, h.pool.refine hr, h.units, fun c' hc' b' hb' => ?_,
+  refine ⟨h.valid.refine hr, h.sep.refine hr.fp,
+    fun c' hc' d hd _ x hx => ?_, ⟨hn, fun c' hc' d hd => ?_⟩, h.perm.refine hr.fp,
+    h.stack.refine hr.fp, h.pool.refine hr.fp, h.units, fun c' hc' b' hb' => ?_,
     fun c' hc' => ?_⟩
   · obtain ⟨c, hcm, ⟨-, -, hfp, -⟩, -⟩ := hc c' hc'
     exact h.apart c hcm d hd (.inl (h.excl c hcm)) x (hfp x hx)
