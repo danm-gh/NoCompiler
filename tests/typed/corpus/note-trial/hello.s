@@ -11,6 +11,7 @@
 #: fn hello []
 #:   frame  16 slots 8
 #:   stack  16
+#:   exits
 	.text
 	.attribute	4, 16
 	.file	"hello.c"
