@@ -54,9 +54,7 @@ sum:
 	ret
 ```
 
-## 1. `nocompiler` CLI
-
-### 1.1 Installation
+## 1. Install
 
 Quick install (CLI and prebuilt Lean project):
 
@@ -79,7 +77,36 @@ export PATH="$PWD/target/release:$PATH"
 (cd lean && lake build NoCompiler)
 ```
 
-### 1.2. CLI Examples
+## 2. Lean 4 Library
+
+```lean
+import NoCompiler.Tactic
+
+-- Memory safety: `sum` (examples/typed/sum.s) meets its signature. Every run from an
+-- admitted entry is memory safe, terminates and returns with the callee-saved registers.
+theorem sum_meets (T : TokEnv) : Meets code [(0x1000#64, 36)] 0x1000#64 T sig := by
+  nocompiler_safe fn        -- fn: the checker's per-point types (untrusted certificate)
+
+-- Equivalence of two RV64 functions, given as machine words at 0x11120:
+def codeL : Code := ⟨0x11120#64, #[0x02a50533#32,   -- mul  a0, a0, a0
+                                   0x00157513#32,   -- andi a0, a0, 1
+                                   0x00008067#32]⟩  -- ret
+def codeR : Code := ⟨0x11120#64, #[0x00157513#32,   -- andi a0, a0, 1
+                                   0x00008067#32]⟩  -- ret
+-- Both return the same a0 and memory. The checker cannot decide "low bit of x·x =
+-- low bit of x", so it is left as `residual_0` and proved by hand.
+theorem parity_equiv : PartialEquiv codeL DL eL codeR DR eR
+    (fun s => cert.Pre s ∧ cert.Uni codeL DL codeR DR eR s) cert.obs := by
+  nocompiler_equiv cert assuming [hg_low_bit]
+  case residual_0 =>
+    goal_unfold
+    rw [← low_bit_sq] at h
+    ...
+```
+
+### 3. CLI
+
+The CLI is a thin wrapper over a Lean library to automate the verification, along with rich development infrastructure.
 
 ```sh
 ########## From Source Code (RV64) ######################
@@ -113,39 +140,7 @@ nocompiler analyze decompile <binary> <symbol|address|all>
 nocompiler analyze diff /bin/true /bin/false
 ```
 
-### 1.3. Lean 4 Library Example
-
-The CLI is a thin wrapper over a Lean library. You can also state and prove the theorems in
-Lean yourself. The tactics check a certificate from the Rust checker in the kernel, one
-program point at a time, and leave any goal they cannot decide for you to prove
-(full files in [examples/lean](examples/lean)).
-
-```lean
-import NoCompiler.Tactic
-
--- Memory safety: `sum` (examples/typed/sum.s) meets its signature. Every run from an
--- admitted entry is memory safe, terminates and returns with the callee-saved registers.
-theorem sum_meets (T : TokEnv) : Meets code [(0x1000#64, 36)] 0x1000#64 T sig := by
-  nocompiler_safe fn        -- fn: the checker's per-point types (untrusted certificate)
-
--- Equivalence of two RV64 functions, given as machine words at 0x11120:
-def codeL : Code := ⟨0x11120#64, #[0x02a50533#32,   -- mul  a0, a0, a0
-                                   0x00157513#32,   -- andi a0, a0, 1
-                                   0x00008067#32]⟩  -- ret
-def codeR : Code := ⟨0x11120#64, #[0x00157513#32,   -- andi a0, a0, 1
-                                   0x00008067#32]⟩  -- ret
--- Both return the same a0 and memory. The checker cannot decide "low bit of x·x =
--- low bit of x", so it is left as `residual_0` and proved by hand.
-theorem parity_equiv : PartialEquiv codeL DL eL codeR DR eR
-    (fun s => cert.Pre s ∧ cert.Uni codeL DL codeR DR eR s) cert.obs := by
-  nocompiler_equiv cert assuming [hg_low_bit]
-  case residual_0 =>
-    goal_unfold
-    rw [← low_bit_sq] at h
-    ...
-```
-
-## 2. Benchmarks
+## 4. Benchmarks
 
 **Memory Safety Verification:** We evaluate NoCompiler on compiler-generated machine code from `musl` libc, verifying memory safety without modifying the original machine instructions.
 
@@ -155,7 +150,7 @@ theorem parity_equiv : PartialEquiv codeL DL eL codeR DR eR
 
 <p align="center"><img src="media/bench-equivalence.gif" alt="Estimated cycles relative to Clang 15 -O3 for six functions; AI-generated rewrites are up to 62% faster and proved equivalent in Lean 4" width="800"></p>
 
-## 3. Trust
+## 5. Trust
 
 NoCompiler minimizes the trusted computing base (TCB) by proving the soundness of its checkers in Lean 4.
 
@@ -164,7 +159,7 @@ NoCompiler minimizes the trusted computing base (TCB) by proving the soundness o
 - **RISC-V semantics:** Tested against LLVM, QEMU, and Sail, but not formally proved equivalent to Sail.
 - **AArch64 semantics:** Based on [Google DeepMind's formal AArch64 model](https://github.com/google-deepmind/code-verification).
 
-## 4. Citation
+## 6. Citation
 
 Our work-in-progress papers cover [memory safety](https://nocompiler.dev/paper/nocompiler-memory-paper.pdf) and [functional equivalence & AI-driven binary optimization](https://nocompiler.dev/paper/nocompiler-equivalence-paper.pdf). If you find NoCompiler interesting or useful in your research, please consider citing our work.
 
@@ -191,6 +186,6 @@ Our work-in-progress papers cover [memory safety](https://nocompiler.dev/paper/n
 
 </details>
 
-## 5. License
+## 7. License
 
 NoCompiler is licensed under the Apache License 2.0. See [LICENSE](LICENSE).
