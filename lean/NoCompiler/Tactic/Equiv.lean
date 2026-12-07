@@ -68,12 +68,12 @@ syntax (name := nocompilerEquiv) "nocompiler_equiv " term (" assuming " term)? :
 macro_rules
   | `(tactic| nocompiler_equiv $X) => `(tactic| (
       refine NoCompiler.Rel.checkV_soundU (X := $X) ?chk ?tab
-      case chk => nocompiler_kernel
-      case tab => nocompiler_table))
+      nocompiler_kernel
+      nocompiler_table))
   | `(tactic| nocompiler_equiv $X assuming $hs) => `(tactic| (
       refine NoCompiler.Rel.checkVH_soundU (X := $X) (hs := $hs) ?chk ?tab ?hand
-      case chk => nocompiler_kernel
-      case tab => nocompiler_table
-      case' hand => nocompiler_hand_goals))
+      nocompiler_kernel
+      nocompiler_table
+      nocompiler_hand_goals))
 
 end NoCompiler.Tactic

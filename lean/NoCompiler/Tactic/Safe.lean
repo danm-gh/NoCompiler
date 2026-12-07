@@ -138,7 +138,7 @@ macro "nocompiler_residual_norm" : tactic => `(tactic| (
     Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq,
     decide_eq_false_iff_not, IExpr.eval_var, IExpr.eval_lit, IExpr.eval_add, IExpr.eval_sub,
     IExpr.eval_smul, IExpr.eval_mk, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil,
-    Int.one_mul, Int.add_zero, Int.zero_add, Int.neg_one_mul, Int.reducePow, Nat.reducePow, Int.natCast_ofNat]))
+    Int.one_mul, Int.add_zero, Int.zero_add, Int.neg_one_mul, Int.reducePow, Nat.reducePow]))
 
 /-- The elements of a list literal (or a definition unfolding to one). -/
 partial def listItems (e : Expr) : MetaM (Array Expr) := do
@@ -200,7 +200,7 @@ macro_rules
         | refine NoCompiler.Typed.Fn.check_soundP_leaf $f _ _ ?chk (by rfl)
         | refine NoCompiler.Typed.Fn.check_sound $f _ _ ?chk (by decide) ?$dom ?$callees
         | refine NoCompiler.Typed.Fn.check_soundP $f _ _ ?chk ?$dom ?$callees
-      case chk => nocompiler_check))
+      nocompiler_check))
   | `(tactic| nocompiler_safe $f assuming $qs) => do
     let dom := mkIdent `dom; let callees := mkIdent `callees
     `(tactic| (
@@ -209,7 +209,7 @@ macro_rules
         | refine NoCompiler.Typed.Fn.check_soundP_leaf_assuming $f _ _ $qs ?chk ?obl (by rfl)
         | refine NoCompiler.Typed.Fn.check_sound_assuming $f _ _ $qs ?chk ?obl (by decide) ?$dom ?$callees
         | refine NoCompiler.Typed.Fn.check_soundP_assuming $f _ _ $qs ?chk ?obl ?$dom ?$callees
-      case chk => nocompiler_check
-      case' obl => nocompiler_obligations))
+      nocompiler_check
+      nocompiler_obligations))
 
 end NoCompiler.Tactic
