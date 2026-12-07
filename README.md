@@ -108,11 +108,12 @@ theorem parity_equiv : PartialEquiv codeL DL eL codeR DR eR
 
 ## 3. CLI
 
-The `nocompiler` CLI:
+Main commands:
 
-- proves memory safety and equivalence of machine code in Lean, automatically
-- compiles C, C++ and Rust to our typed assembly
-- includes a binary analysis toolkit
+- `nocompiler compile`: build C, C++ or Rust into typed assembly and check it
+- `nocompiler safe check` / `safe prove`: check that typed assembly is memory safe; `prove` also produces the Lean theorem
+- `nocompiler equiv prove`: prove in Lean that two functions are equivalent, or that a binary with one function replaced still behaves the same
+- `nocompiler analyze`: disassemble, decompile and diff ELF, PE and Mach-O binaries
 
 ```sh
 ########## From Source Code (RV64) ######################
