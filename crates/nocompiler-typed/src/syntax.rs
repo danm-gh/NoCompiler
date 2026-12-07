@@ -220,6 +220,9 @@ pub struct SRegTy {
     pub expr: Option<SLin>,
     /// The range `u64`/`i64` adds.
     pub range: Option<RangeKind>,
+    /// Thumb `rL:rH`: a 64-bit value in a register pair, `reg` the low word and `hi` the high
+    /// word (AAPCS). Only in a signature's `in`/`out`; `sig::resolve_for` checks the pair.
+    pub hi: Option<Reg>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -591,6 +594,38 @@ impl<'a> P<'a> {
         self.ty_after(reg)
     }
 
+    /// A signature's `in`/`out` item: `r: τ`, or on Thumb a register pair `rL:rH: τ` (a
+    /// 64-bit value, low word in `rL`).
+    fn sig_regty(&mut self) -> R<SRegTy> {
+        let name = match self.peek() {
+            Some(Tok::Ident(s)) => s.clone(),
+            _ => return Err(format!("expected a register, found {}", self.here())),
+        };
+        let reg = self
+            .target
+            .parse_reg(&name)
+            .ok_or_else(|| format!("'{name}' is not a register"))?;
+        self.i += 1;
+        let hi = match (self.peek(), self.t.get(self.i + 1)) {
+            (Some(Tok::P(":")), Some(Tok::Ident(h))) => match self.target.parse_reg(h) {
+                Some(hi) => {
+                    if self.target != crate::target::Target::Thumb {
+                        return Err(format!(
+                            "register pair '{name}:{h}' is only allowed on Thumb"
+                        ));
+                    }
+                    self.i += 2;
+                    Some(hi)
+                }
+                None => None,
+            },
+            _ => None,
+        };
+        let mut ty = self.ty_after(reg)?;
+        ty.hi = hi;
+        Ok(ty)
+    }
+
     /// `: τ` after a register or a stack slot.
     fn ty_after(&mut self, reg: Reg) -> R<SRegTy> {
         self.expect_p(":")?;
@@ -620,7 +655,12 @@ impl<'a> P<'a> {
             }
             _ => return Err(format!("unknown type '{ty}' (int, u64, i64)")),
         };
-        Ok(SRegTy { reg, expr, range })
+        Ok(SRegTy {
+            reg,
+            expr,
+            range,
+            hi: None,
+        })
     }
 
     fn fields(&mut self) -> R<Vec<SField>> {
@@ -779,10 +819,10 @@ impl<'a> P<'a> {
         let mut exit_side = false;
         while self.peek().is_some() {
             if self.eat_kw("in") {
-                s.ins.extend(self.list(|p| p.regty())?);
+                s.ins.extend(self.list(|p| p.sig_regty())?);
             } else if self.eat_kw("out") {
                 exit_side = true;
-                s.outs.extend(self.list(|p| p.regty())?);
+                s.outs.extend(self.list(|p| p.sig_regty())?);
             } else if self.eat_kw("borrow") {
                 s.borrow
                     .extend(self.list(|p| p.cap(p.target == crate::target::Target::Thumb))?);
