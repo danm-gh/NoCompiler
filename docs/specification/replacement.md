@@ -171,7 +171,11 @@ Without the CLI, the Lean command `def_binary NAME from "F.elf"` (or `… at ADD
 function: `NAME.code`, `NAME.entry`, `NAME.dom`, the image `NAME.img`, and `theorem NAME.binding :
 bindB NAME.img NAME.code = true`. For AArch64 the binding is the deployment one:
 `NAME.parsed : Image.parse NAME.elfBytes = some NAME.image` and `NAME.binding : Image.rvBind
-NAME.image ADDR NAME.code = true`. The file is read when the command elaborates. The ELF reader,
+NAME.image ADDR NAME.code = true`. For ARMv7E-M (Thumb-2, ELF32) it is the same with
+halfwords: `NAME.code : Armv7em.Code` and `NAME.binding : Image.thumbBind NAME.image ADDR
+NAME.code = true` (a symbol's Thumb bit is dropped from the address). The kernel parses the whole
+file, so keep the ELF small (a 130 KB firmware image exceeds 7 GB; the test files are under 1 KB).
+The file is read when the command elaborates. The ELF reader,
 the symbol lookup and `NAME.elfSha256` are untrusted; `binding` is the kernel check.
 
 The JSON report has `status` (`proved`, `generated`, `not-established`, …), `scope`

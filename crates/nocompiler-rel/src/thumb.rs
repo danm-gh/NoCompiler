@@ -8,8 +8,10 @@
 //! * Stage 1 (compiled Lean): the certificate (given with `--cert`, or proposed by
 //!   `Armv7em.Rel.infer`), its check, and rejection explanations (`Armv7em.Rel.explain`).
 //! * Stage 2: the theorem `Armv7em.Rel.PartialEquiv prof codeL DL eL codeR DR eR
-//!   (Armv7em.Rel.Pre prof cert) (Armv7em.Rel.obsOf cert)`, by `decide +kernel` (`--kernel`, with
-//!   a per-entry refutation table) or `native_decide`.
+//!   (Armv7em.Rel.Pre prof cert) (Armv7em.Rel.obsOf cert)`, by the library tactics
+//!   (`NoCompiler.Tactic`: `nocompiler_table`, one kernel check per entry of the refutation table,
+//!   and `nocompiler_kernel`), each part in the kernel (`--kernel`) or by `native_decide`
+//!   (`set_option nocompiler.native true`).
 //!
 //! Nothing here is trusted: the verdict is a Lean theorem whose axioms are checked.
 
@@ -112,6 +114,7 @@ fn code_def(name: &str, s: &Side) -> String {
 fn header(l: &Side, r: &Side) -> String {
     format!(
         "import NoCompiler.Armv7em.Rel.Infer\n\
+         import NoCompiler.Tactic\n\
          set_option maxRecDepth 200000\n\
          set_option maxHeartbeats 0\n\
          namespace RelCheck\n\
@@ -124,7 +127,8 @@ fn header(l: &Side, r: &Side) -> String {
     )
 }
 
-/// Stage 2: prove `RelCheck.partial_equiv` via `decide +kernel` (`--kernel`) or `native_decide`.
+/// Stage 2: prove `RelCheck.partial_equiv` by the library tactics, in the kernel (`--kernel`) or
+/// by `native_decide`.
 fn prove_cert(
     o: &Opts,
     l: &Side,
@@ -133,35 +137,25 @@ fn prove_cert(
     tmp: &Path,
     res: &mut Map<String, Value>,
 ) -> Result<u8, String> {
-    let mut thms = String::new();
+    let mut thms = if o.kernel {
+        String::new()
+    } else {
+        "set_option nocompiler.native true\n".to_string()
+    };
     if o.kernel {
         let (main, ents) = crate::prove::split_table(cert)?;
         for (k, e) in ents.iter().enumerate() {
             thms += &format!("def ref_{k} : List (Tm × Bool) × List Typed.Cert := {e}\n");
         }
         thms += &format!("\ndef cert : Cert := {main}\n\n");
-        for k in 0..ents.len() {
-            thms += &format!(
-                "theorem tab_{k} : refCheck ref_{k}.1 ref_{k}.2 = true := by decide +kernel\n"
-            );
-        }
-        let tab = if ents.is_empty() {
-            "trivial".to_string()
-        } else {
-            let mut v: Vec<String> = (0..ents.len()).map(|k| format!("tab_{k}")).collect();
-            v.push("trivial".into());
-            format!("⟨{}⟩", v.join(", "))
-        };
-        thms += &format!(
-            "theorem tab_ok : TableOk cert.table := {tab}\n\
-             theorem rel_ok : Armv7em.Rel.checkV prof codeL DL eL codeR DR eR cert = true := by decide +kernel\n\
+        thms += "theorem tab_ok : TableOk cert.table := by nocompiler_table\n\
+             theorem rel_ok : Armv7em.Rel.checkV prof codeL DL eL codeR DR eR cert = true := by nocompiler_kernel\n\
              theorem partial_equiv : Armv7em.Rel.PartialEquiv prof codeL DL eL codeR DR eR (Armv7em.Rel.Pre prof cert)\n    \
-             (Armv7em.Rel.obsOf cert) := Armv7em.Rel.checkV_sound rel_ok tab_ok\n"
-        );
+             (Armv7em.Rel.obsOf cert) := Armv7em.Rel.checkV_sound rel_ok tab_ok\n";
     } else {
         thms += &format!(
             "@[irreducible] def cert : Cert := {cert}\n\n\
-             theorem rel_ok : Armv7em.Rel.check prof codeL DL eL codeR DR eR cert = true := by native_decide\n\
+             theorem rel_ok : Armv7em.Rel.check prof codeL DL eL codeR DR eR cert = true := by nocompiler_kernel\n\
              theorem partial_equiv : Armv7em.Rel.PartialEquiv prof codeL DL eL codeR DR eR (Armv7em.Rel.Pre prof cert)\n    \
              (Armv7em.Rel.obsOf cert) := Armv7em.Rel.check_sound rel_ok\n"
         );
