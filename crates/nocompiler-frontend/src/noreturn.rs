@@ -5,7 +5,7 @@
 //! extern contract `where false` on exit lets a call end its path. It is
 //! an assumption, reported with the proof: under the total meaning, the callee
 //! ends the run (by `exit`) and uses at most the given stack.
-use crate::{build::Symbols, flow::calls};
+use crate::{build::Symbols, flow::calls, target::Target};
 use nocompiler_typed::asm::Func;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,7 +16,9 @@ pub fn contracts(
     selected: &BTreeSet<String>,
     declared: &BTreeMap<String, String>,
     stack: u64,
+    target: Target,
 ) -> BTreeMap<String, String> {
+    let ret0 = target.ret_reg_name(0);
     funcs
         .iter()
         .flat_map(calls)
@@ -33,7 +35,7 @@ pub fn contracts(
         .map(|callee| {
             (
                 callee.to_owned(),
-                format!("#: extern fn {callee} [] out a0: int where false stack {stack}\n"),
+                format!("#: extern fn {callee} [] out {ret0}: int where false stack {stack}\n"),
             )
         })
         .collect()
@@ -56,7 +58,15 @@ f:
         let noreturn = BTreeSet::from(["panic".to_owned(), "helper".to_owned()]);
         let linked = Symbols::from([("panic".to_owned(), (0, 4)), ("helper".to_owned(), (4, 4))]);
         let selected = BTreeSet::from(["helper".to_owned()]);
-        let assumed = contracts(&funcs, &noreturn, &linked, &selected, &BTreeMap::new(), 64);
+        let assumed = contracts(
+            &funcs,
+            &noreturn,
+            &linked,
+            &selected,
+            &BTreeMap::new(),
+            64,
+            Target::Riscv64,
+        );
         assert_eq!(
             assumed,
             BTreeMap::from([(

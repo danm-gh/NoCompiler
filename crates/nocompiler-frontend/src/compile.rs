@@ -2,7 +2,7 @@
 //!
 //! The command line is defined here, next to the implementation (docs/guides/compile.md,
 //! "One command for source code"); `nocompiler compile ARGS` calls `main` with ARGS.
-use crate::{Args, Frontend, Mode, RustArgs, clang::ClangArgs};
+use crate::{Args, Frontend, Mode, RustArgs, clang::ClangArgs, target::Target};
 use clap::{CommandFactory, FromArgMatches, parser::ValueSource};
 use std::{
     ffi::OsString,
@@ -310,8 +310,10 @@ fn execute(args: Vec<OsString>) -> Result<u8, (u8, String)> {
         cli.clang.source = sources;
         Frontend::Clang(cli.clang)
     };
+    let target = Target::parse(&cli.target)
+        .ok_or_else(|| usage(format!("unsupported target {}", cli.target)))?;
     let mode = Mode { prove: cli.prove };
-    match crate::run(&frontend, &cli.common, stage.path(), mode) {
+    match crate::run(&frontend, &cli.common, stage.path(), mode, target) {
         Ok(code @ (exit::OK | exit::FAILED)) => {
             let generation = publish(stage, &dir).map_err(bad)?;
             eprintln!("Artifacts: {}", generation.display());

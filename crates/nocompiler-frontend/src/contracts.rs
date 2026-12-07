@@ -5,6 +5,7 @@ use crate::{
     flow::{State, address, analyze_detailed, entry},
     loops::Slice,
     memory::Regions,
+    target::Target,
 };
 use nocompiler_typed::{
     asm::Func,
@@ -16,9 +17,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub type Rules = BTreeMap<String, BTreeMap<String, String>>;
 
-pub fn pointers(layout: &Layout) -> BTreeMap<Reg, Var> {
+pub fn pointers(layout: &Layout, target: Target) -> BTreeMap<Reg, Var> {
     layout
-        .registers()
+        .registers_for(target)
         .filter(|(_, arg, _)| **arg == Arg::Ptr)
         .map(|(_, _, register)| (Reg(register), Var(register.into())))
         .collect()
@@ -83,7 +84,11 @@ pub fn discover(funcs: &[Func], layouts: &BTreeMap<String, Layout>) -> Value {
 /// selected functions: every word field against the type's only fixed-capacity array.
 /// The checker refutes candidates a mutable borrow does not preserve (Houdini); the
 /// survivors are entry requirements that callers outside the selection must meet.
-pub fn invariant_candidates<'a>(layouts: impl Iterator<Item = &'a Layout>) -> Rules {
+pub fn invariant_candidates<'a>(
+    layouts: impl Iterator<Item = &'a Layout>,
+    target: Target,
+) -> Rules {
+    let word_bytes = target.word_bytes();
     let mut candidates = Rules::new();
     for arg in layouts.flat_map(|layout| &layout.args) {
         let Arg::Ref {
@@ -102,7 +107,7 @@ pub fn invariant_candidates<'a>(layouts: impl Iterator<Item = &'a Layout>) -> Ru
         let [array] = arrays.as_slice() else {
             continue;
         };
-        if *align < 8 {
+        if *align < word_bytes {
             continue;
         }
         let rules: BTreeMap<_, _> = aggregate
@@ -246,12 +251,14 @@ impl SourceContract {
         layout: &Layout,
         machine: Option<&Regions>,
         types: &'static str,
+        target: Target,
     ) -> Value {
+        let word_bits = target.word_bits();
         layout
-            .registers()
+            .registers_for(target)
             .map(|(index, arg, register)| {
                 let origin = match arg {
-                    Arg::Int(int) if int.bits < 64 => "abi-extension",
+                    Arg::Int(int) if int.bits < word_bits => "abi-extension",
                     Arg::Int(_) => "none",
                     Arg::Slice { .. } | Arg::Ref { .. } | Arg::Box { .. } => types,
                     Arg::Ptr => self.origins.get(&index).copied().unwrap_or_else(|| {
@@ -316,9 +323,12 @@ pub(crate) fn input_name(input: Input) -> String {
     }
 }
 
-fn supported_expression(layout: &Layout, expression: &Expr) -> bool {
+fn supported_expression(layout: &Layout, expression: &Expr, target: Target) -> bool {
     expression.terms.keys().all(|input| match *input {
-        Input::Value(i) => layout.args.get(i).is_some_and(Arg::is_exact_int),
+        Input::Value(i) => layout
+            .args
+            .get(i)
+            .is_some_and(|a| a.is_exact_int_for(target)),
         Input::Length(i) => layout
             .args
             .get(i)
@@ -333,21 +343,23 @@ fn tracked_borrow(layout: &Layout, argument: usize) -> bool {
         .is_some_and(Arg::is_tracked_borrow)
 }
 
-fn extent_covers(layout: &Layout, extent: &Expr, end: &Expr) -> bool {
+fn extent_covers(layout: &Layout, extent: &Expr, end: &Expr, target: Target) -> bool {
     extent.add(end, -1).is_some_and(|difference| {
         difference.constant >= 0
             && difference.terms.iter().all(|(&input, &coefficient)| {
                 coefficient >= 0
                     && match input {
                         Input::Length(_) => true,
-                        Input::Value(index) => layout.args[index].is_nonnegative_int(),
+                        Input::Value(index) => layout.args[index].is_nonnegative_int_for(target),
                     }
             })
     })
 }
 
-pub fn infer_source(layout: &Layout, summary: &Summary) -> SourceContract {
+pub fn infer_source(layout: &Layout, summary: &Summary, target: Target) -> SourceContract {
     let mut contract = SourceContract::default();
+    let word_bits = target.word_bits();
+    let word_bytes = target.word_bytes();
     for (i, arg) in layout.args.iter().enumerate() {
         if *arg != Arg::Ptr {
             continue;
@@ -361,7 +373,7 @@ pub fn infer_source(layout: &Layout, summary: &Summary) -> SourceContract {
                 compatible = false;
                 break;
             };
-            if !supported_expression(layout, &end)
+            if !supported_expression(layout, &end, target)
                 || access.alignment == 0
                 || access.offset.constant % i128::from(access.alignment) != 0
                 || access
@@ -381,7 +393,9 @@ pub fn infer_source(layout: &Layout, summary: &Summary) -> SourceContract {
             && let Some(end) = ends.iter().find(|extent| {
                 (extent.constant > 0 || (extent.constant == 0 && !extent.terms.is_empty()))
                     && extent.terms.values().all(|&c| c > 0)
-                    && ends.iter().all(|end| extent_covers(layout, extent, end))
+                    && ends
+                        .iter()
+                        .all(|end| extent_covers(layout, extent, end, target))
             })
         {
             contract.raw.insert(i, (end.clone(), align, write));
@@ -393,11 +407,11 @@ pub fn infer_source(layout: &Layout, summary: &Summary) -> SourceContract {
             .args
             .get(view.argument)
             .is_some_and(Arg::is_borrowed_region)
-        && supported_expression(layout, &view.offset)
+        && supported_expression(layout, &view.offset, target)
         && view
             .length
             .as_ref()
-            .is_some_and(|n| supported_expression(layout, n))
+            .is_some_and(|n| supported_expression(layout, n, target))
     {
         contract.view = Some(view.clone());
     }
@@ -408,23 +422,26 @@ pub fn infer_source(layout: &Layout, summary: &Summary) -> SourceContract {
             .args
             .get(view.argument)
             .is_some_and(Arg::is_borrowed_region)
-        && supported_expression(layout, &view.end)
+        && supported_expression(layout, &view.end, target)
     {
         contract.view_end = Some(view.clone());
     }
-    if matches!(layout.output, Ret::Int(int) if int.bits == 64)
+    if matches!(layout.output, Ret::Int(int) if int.bits == word_bits)
         && let Some(value) = &summary.returned_scalar
-        && supported_expression(layout, value)
+        && supported_expression(layout, value, target)
     {
         contract.result = Some(value.clone());
     }
     for &(i, offset) in &summary.initialized_words {
-        if tracked_borrow(layout, i) && offset % 8 == 0 {
+        if tracked_borrow(layout, i) && offset % word_bytes == 0 {
             contract.initialized.insert((i, offset));
         }
     }
     for (&(i, offset), value) in &summary.field_writes {
-        if tracked_borrow(layout, i) && offset % 8 == 0 && supported_expression(layout, value) {
+        if tracked_borrow(layout, i)
+            && offset % word_bytes == 0
+            && supported_expression(layout, value, target)
+        {
             contract.fields.insert((i, offset), value.clone());
         }
     }
@@ -435,6 +452,7 @@ pub fn source_report(
     layout: &Layout,
     summary: Option<&Summary>,
     contract: &SourceContract,
+    target: Target,
 ) -> Value {
     let arguments: Vec<_> = layout
         .args
@@ -445,7 +463,7 @@ pub fn source_report(
                 element,
                 align,
                 permission,
-            } => json!({"argument": index, "kind": arg.kind(),
+            } => json!({"argument": index, "kind": arg.kind_for(target),
                         "capacity_bytes": format!("{element}*n{index}"),
                         "alignment": align.to_string(), "permission": permission.keyword()}),
             Arg::Ref {
@@ -453,13 +471,13 @@ pub fn source_report(
                 align,
                 permission,
                 ..
-            } => json!({"argument": index, "kind": arg.kind(), "capacity_bytes": size.to_string(),
+            } => json!({"argument": index, "kind": arg.kind_for(target), "capacity_bytes": size.to_string(),
                         "alignment": align.to_string(), "permission": permission.keyword()}),
             Arg::Box { size, align } => json!({"argument": index, "kind": "box",
                                                "bytes": size.to_string(),
                                                "alignment": align.to_string(), "ownership": "take"}),
-            Arg::Int(int) => json!({"argument": index, "kind": arg.kind(), "int": int.to_string()}),
-            Arg::Ptr => json!({"argument": index, "kind": arg.kind()}),
+            Arg::Int(int) => json!({"argument": index, "kind": arg.kind_for(target), "int": int.to_string()}),
+            Arg::Ptr => json!({"argument": index, "kind": arg.kind_for(target)}),
         })
         .collect();
     let requirements: Vec<_> = contract
@@ -518,6 +536,7 @@ pub struct Contract {
     pub ensures: Option<String>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn build(
     symbol: &str,
     layout: &Layout,
@@ -526,6 +545,7 @@ pub fn build(
     (llvm_range, llvm_result): (Option<crate::llvm::WordRange>, Option<&Expr>),
     declared: &Rules,
     heap: bool,
+    target: Target,
 ) -> Result<Contract, String> {
     let mut names = Names::default();
     let mut state = entry();
@@ -536,7 +556,12 @@ pub fn build(
     let mut take = vec![];
     let mut pre = vec![];
     let mut post = vec![];
-    let mut register = 10;
+    let mut register = target.first_arg_reg();
+    let uword = target.unsigned_word_type();
+    let word_bytes = target.word_bytes();
+    let addr_limit = target.addr_limit_expr();
+    let ret0 = target.ret_reg_name(0);
+    let ret1 = target.ret_reg_name(1);
     let mut dynamic_slices = vec![];
     let mut words = BTreeMap::new();
     let mut inband_lengths = BTreeMap::<String, String>::new();
@@ -551,16 +576,17 @@ pub fn build(
     }
     for (index, arg) in layout.args.iter().enumerate() {
         let reg = Reg(register);
+        let reg_name = target.reg_name(reg);
         register += 1;
         if let Arg::Int(int) = arg {
             let name = format!("x{index}");
             let var = param(name.clone());
-            if int.is_register_value() {
+            if int.is_register_value_for(target) {
                 words.insert(Input::Value(index), var);
             }
             state.regs.insert(reg, Lin::var(var));
-            let (kind, range) = int.register();
-            inputs.push(format!("{reg}: {kind}({name})"));
+            let (kind, range) = int.register_for(target);
+            inputs.push(format!("{reg_name}: {kind}({name})"));
             if let Some((lower, upper)) = range {
                 pre.push(format!("{lower} <= {name} < {upper}"));
             }
@@ -569,7 +595,7 @@ pub fn build(
         let base = format!("p{index}");
         if *arg == Arg::Ptr {
             if !layout.is_unsafe {
-                inputs.push(format!("{reg}: int"));
+                inputs.push(format!("{reg_name}: int"));
                 continue;
             }
             let machine_region = requirements.and_then(|r| r.get(&reg));
@@ -578,7 +604,7 @@ pub fn build(
                 // read-only body: the field's bytes are byte fields, so the length is
                 // fixed at entry; the header and the body are separate capabilities.
                 let var = param(base.clone());
-                inputs.push(format!("{reg}: int({base})"));
+                inputs.push(format!("{reg_name}: int({base})"));
                 state.regs.insert(reg, Lin::var(var));
                 let bytes: Vec<String> = (0..4).map(|j| format!("{base}_b{j}")).collect();
                 for b in &bytes {
@@ -605,7 +631,7 @@ pub fn build(
             }
             if let Some((bytes, alignment, write)) = source.and_then(|s| s.raw.get(&index)) {
                 let var = param(base.clone());
-                inputs.push(format!("{reg}: int({base})"));
+                inputs.push(format!("{reg_name}: int({base})"));
                 state.regs.insert(reg, Lin::var(var));
                 let mut alignment = i128::from(*alignment);
                 let mut write = *write;
@@ -631,7 +657,7 @@ pub fn build(
                 }
                 // A declared buffer is an object and does not wrap around the address space.
                 if !bytes.terms.is_empty() || declared {
-                    pre.push(format!("{base} + ({size}) < 2^64"));
+                    pre.push(format!("{base} + ({size}) < {addr_limit}"));
                 }
                 if bytes.constant == 0
                     && bytes.terms.len() == 1
@@ -641,7 +667,7 @@ pub fn build(
                 }
             } else if let Some(region) = machine_region {
                 param(base.clone());
-                inputs.push(format!("{reg}: int({base})"));
+                inputs.push(format!("{reg_name}: int({base})"));
                 borrow.push(format!(
                     "{base} |-> bytes[{}] {}",
                     region.bytes,
@@ -651,7 +677,7 @@ pub fn build(
                     pre.push(format!("{} | {base}", region.alignment));
                 }
             } else {
-                inputs.push(format!("{reg}: int"));
+                inputs.push(format!("{reg_name}: int"));
             }
             continue;
         }
@@ -659,7 +685,10 @@ pub fn build(
         state.regs.insert(reg, Lin::var(var));
         let (size, align, permission, aggregate) = match arg {
             Arg::Box { size, align } => {
-                inputs.push(format!("{reg}: u64({base})"));
+                inputs.push(format!("{reg_name}: {uword}({base})"));
+                if let Some(bound) = target.unsigned_word_bound(&base) {
+                    pre.push(bound);
+                }
                 take.push(format!("{base} |-> bytes[{size}] rw heap"));
                 pre.extend([format!("{base} != 0"), format!("{align} | {base}")]);
                 continue;
@@ -678,15 +707,19 @@ pub fn build(
             Arg::Int(_) | Arg::Ptr => unreachable!("scalar arguments are handled above"),
         };
         let permission = permission.keyword();
-        inputs.push(format!("{reg}: int({base})"));
+        inputs.push(format!("{reg_name}: int({base})"));
         let mut region = size.to_string();
         if let Arg::Slice { .. } = arg {
             let length = format!("n{index}");
             let length_var = param(length.clone());
             words.insert(Input::Length(index), length_var);
             let len_reg = Reg(register);
+            let len_reg_name = target.reg_name(len_reg);
             register += 1;
-            inputs.push(format!("{len_reg}: u64({length})"));
+            inputs.push(format!("{len_reg_name}: {uword}({length})"));
+            if let Some(bound) = target.unsigned_word_bound(&length) {
+                pre.push(bound);
+            }
             state.regs.insert(len_reg, Lin::var(length_var));
             if size > 0 {
                 slices.push(Slice {
@@ -708,7 +741,9 @@ pub fn build(
                 for (field, array) in rules {
                     let info = aggregate.field(field).zip(aggregate.field(array)).and_then(
                         |(word, array)| match (word.kind, array.kind) {
-                            (FieldKind::Word, FieldKind::Array(capacity)) if align >= 8 => {
+                            (FieldKind::Word, FieldKind::Array(capacity))
+                                if align >= word_bytes =>
+                            {
                                 Some((word.offset, capacity))
                             }
                             _ => None,
@@ -732,8 +767,12 @@ pub fn build(
                 }
             }
             // A field assertion is only emitted for a complete word in the declared region.
-            let whole_word =
-                |offset: u64| align >= 8 && offset.checked_add(8).is_some_and(|end| end <= size);
+            let whole_word = |offset: u64| {
+                align >= word_bytes
+                    && offset
+                        .checked_add(word_bytes)
+                        .is_some_and(|end| end <= size)
+            };
             if let Some(source) = source {
                 for (&(argument, offset), value) in &source.fields {
                     if argument != index
@@ -770,7 +809,7 @@ pub fn build(
             pre.push(format!("{align} | {base}"));
         }
         if let Arg::Slice { .. } = arg {
-            pre.push(format!("{base} + {region} < 2^64"));
+            pre.push(format!("{base} + {region} < {addr_limit}"));
         }
     }
     for (base, input, stride) in dynamic_slices {
@@ -796,8 +835,11 @@ pub fn build(
     match &layout.output {
         Ret::Box { size, align } => {
             text.push_str(&format!(
-                " out a0: u64(boxout) give boxout |-> bytes[{size}] rw heap"
+                " out {ret0}: {uword}(boxout) give boxout |-> bytes[{size}] rw heap"
             ));
+            if let Some(bound) = target.unsigned_word_bound("boxout") {
+                post.push(bound);
+            }
             post.extend(["boxout != 0".to_string(), format!("{align} | boxout")]);
         }
         Ret::Pair => {
@@ -805,11 +847,19 @@ pub fn build(
                 let offset = view.offset.render(input_name);
                 let length = view.length.as_ref().unwrap().render(input_name);
                 text.push_str(&format!(
-                    " out a0: int(p{} + ({offset})), a1: int({length})",
+                    " out {ret0}: int(p{} + ({offset})), {ret1}: int({length})",
                     view.argument
                 ));
             } else if let Some(view) = source.and_then(|s| s.view_end.as_ref()) {
-                text.push_str(" out a0: u64(view_ptr), a1: u64(view_len)");
+                text.push_str(&format!(
+                    " out {ret0}: {uword}(view_ptr), {ret1}: {uword}(view_len)"
+                ));
+                if let Some(bound) = target.unsigned_word_bound("view_ptr") {
+                    post.push(bound);
+                }
+                if let Some(bound) = target.unsigned_word_bound("view_len") {
+                    post.push(bound);
+                }
                 post.push(format!(
                     "view_ptr + {}*view_len = p{} + ({})",
                     view.stride,
@@ -817,7 +867,7 @@ pub fn build(
                     view.end.render(input_name)
                 ));
             } else {
-                text.push_str(" out a0: int, a1: int");
+                text.push_str(&format!(" out {ret0}: int, {ret1}: int"));
             }
         }
         Ret::Int(_) if source.is_some_and(|s| s.ensures.is_some()) => {
@@ -831,26 +881,26 @@ pub fn build(
                 }
             }
             map.insert("result".into(), "result".into());
-            text.push_str(" out a0: int(result)");
+            text.push_str(&format!(" out {ret0}: int(result)"));
             let exit = rename_words(formula, &map)?;
             ensures = Some(exit.clone());
             post.push(exit);
         }
         Ret::Int(_) => {
             if let Some(value) = source.and_then(|s| s.result.as_ref()) {
-                text.push_str(&format!(" out a0: int({})", value.render(input_name)));
+                text.push_str(&format!(" out {ret0}: int({})", value.render(input_name)));
             } else if let Some(value) =
-                llvm_result.filter(|value| supported_expression(layout, value))
+                llvm_result.filter(|value| supported_expression(layout, value, target))
             {
-                text.push_str(&format!(" out a0: int({})", value.render(input_name)));
+                text.push_str(&format!(" out {ret0}: int({})", value.render(input_name)));
             } else if let Some(range) = llvm_range {
-                text.push_str(" out a0: u64(llvm_result)");
+                text.push_str(&format!(" out {ret0}: {uword}(llvm_result)"));
                 post.push(format!("{} <= llvm_result < {}", range.lower, range.upper));
             } else {
-                text.push_str(" out a0: int");
+                text.push_str(&format!(" out {ret0}: int"));
             }
         }
-        Ret::Void if !post.is_empty() => text.push_str(" out a0: int"),
+        Ret::Void if !post.is_empty() => text.push_str(&format!(" out {ret0}: int")),
         Ret::Void => {}
     }
     if !post.is_empty() {
@@ -916,10 +966,25 @@ mod tests {
             .unwrap()
             .add(&Expr::constant(8), 1)
             .unwrap();
-        assert!(extent_covers(&layout, &last, &Expr::constant(8)));
-        assert!(!extent_covers(&layout, &Expr::constant(8), &last));
+        assert!(extent_covers(
+            &layout,
+            &last,
+            &Expr::constant(8),
+            Target::Riscv64
+        ));
+        assert!(!extent_covers(
+            &layout,
+            &Expr::constant(8),
+            &last,
+            Target::Riscv64
+        ));
         layout.args[1] = Arg::Int(crate::abi::Int::I64);
-        assert!(!extent_covers(&layout, &last, &Expr::constant(8)));
+        assert!(!extent_covers(
+            &layout,
+            &last,
+            &Expr::constant(8),
+            Target::Riscv64
+        ));
     }
 
     #[test]
