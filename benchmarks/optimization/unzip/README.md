@@ -71,7 +71,7 @@ Files in `lean/` (library `UnzipProof`, not a default target):
 | `Unzip/Glue.lean` | `TableOk`, `byte_step`, a doubleword load as eight bytes |
 | `Unzip/Equiv.lean` | the relation, the five segments, `RelSim`, determinism of the rewrite, the theorems |
 
-Build: `cd lean && lake build Unzip.Equiv` (about a minute after `NoCompiler`).
+Build: `cd lean && lake build Unzip.Equiv` (a few seconds once `NoCompiler` is built; under 1 GB).
 
 ## Performance is modeled, not measured
 
