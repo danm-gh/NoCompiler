@@ -1300,6 +1300,28 @@ fn lower_thumb(
     use thumb::{AddrMode, Instr as T, ShiftKind};
     match instr {
         T::Nop | T::It { .. } => (MachineOp::Nop, None),
+        T::MulLong { lo, hi } => (
+            MachineOp::Clobber {
+                clobbers: vec![Reg(*lo), Reg(*hi)],
+                writeback: None,
+            },
+            None,
+        ),
+        // A conditional move may or may not write its register; the flags are unchanged.
+        // The parser predicates only `mov` (register or immediate).
+        T::Predicated { instr, .. } => {
+            let clobbers = match **instr {
+                T::MovImm { rd, .. } | T::MovReg { rd, .. } => vec![Reg(rd)],
+                _ => vec![],
+            };
+            (
+                MachineOp::Clobber {
+                    clobbers,
+                    writeback: None,
+                },
+                None,
+            )
+        }
         T::MovImm { rd, imm, set_flags } => (
             MachineOp::Const {
                 rd: Reg(*rd),
@@ -1453,11 +1475,11 @@ fn lower_thumb(
         T::PureOp {
             rd,
             set_flags,
-            lsl_imm,
+            shift_imm,
             zero_mask,
             ..
         } => {
-            let mop = if let Some((rn, sh)) = *lsl_imm {
+            let mop = if let Some((ShiftKind::Lsl, rn, sh)) = *shift_imm {
                 MachineOp::ShlImm {
                     rd: Reg(*rd),
                     rs1: Reg(rn),
