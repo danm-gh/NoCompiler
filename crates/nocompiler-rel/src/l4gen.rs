@@ -45,10 +45,12 @@ fn sig_outs(src: &str, fname: &str) -> Option<Vec<u8>> {
         .collect()
 }
 const ALL_OUTS: &str = "a0,a1,a2,a3,a4,a5,a6,a7,ra,sp,gp,tp,t0,t1,t2,s0,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,t3,t4,t5,t6";
-/// Text bytes per kernel walk (`walkT`) of the control-flow and immediate-pair scans.
-const TEXT_CHUNK: u64 = 0xc000;
-/// File bytes per kernel walk of the data scan.
-const DATA_CHUNK: u64 = 0x20000;
+/// Text bytes per kernel walk (`walkT`) of the control-flow and immediate-pair scans. A walk's
+/// memory grows with its chunk: 0xc000 bytes peaked at 8.8 GB (RelTests/PersonAddr), 0x3000
+/// stays under 3 GB.
+const TEXT_CHUNK: u64 = 0x3000;
+/// File bytes per kernel walk of the data scan (0x20000 bytes: 4.5 GB; 0x10000 about half).
+const DATA_CHUNK: u64 = 0x10000;
 
 #[derive(clap::Args, Default)]
 pub struct L4Args {
@@ -96,6 +98,12 @@ pub struct L4Args {
     /// `L4Gen.<NAME>.Region`). Wired to a CLI flag by the caller.
     #[arg(skip)]
     pub region_proof: Option<(String, String)>,
+    /// A hand-written region proof `MODULE:THEOREM` in place of the checker's certificate (sets
+    /// `region_proof`): the module imports `L4Gen.<NAME>.Region` (written first by `proof export
+    /// ORIG.elf:FUNC CAND.s --name NAME`) and the theorem states `proof export`'s
+    /// `Obligation.region_obligation`.
+    #[arg(long = "region-proof", value_name = "MODULE:THEOREM")]
+    pub(crate) region_proof_arg: Option<String>,
     /// Export only (`proof export ORIG.elf:FUNC CAND.s`): write the region's definitions
     /// (`Region`) and the region equivalence a hand-written proof must give (`Obligation`),
     /// whatever the checkers say; no other module, no build.
@@ -588,7 +596,18 @@ impl L4Args {
         }
     }
 
-    pub fn run(self) -> ExitCode {
+    pub fn run(mut self) -> ExitCode {
+        if let Some(a) = self.region_proof_arg.take() {
+            match a.split_once(':') {
+                Some((m, t)) if !m.is_empty() && !t.is_empty() => {
+                    self.region_proof = Some((m.to_owned(), t.to_owned()));
+                }
+                _ => {
+                    eprintln!("nocompiler-rel l4: --region-proof takes MODULE:THEOREM, got `{a}`");
+                    return ExitCode::from(2);
+                }
+            }
+        }
         match self.generate() {
             Ok(report) => {
                 println!("{report}");

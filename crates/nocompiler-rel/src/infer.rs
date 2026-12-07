@@ -862,7 +862,7 @@ pub fn invariant(ss: &[Sample], pl: u64, pr: u64, kl: usize, kr: usize, prefix: 
 
 /// The number of features before the variables: the constant and the entry registers.
 fn abi_feats(abi: Registers) -> usize {
-    1 + (32 - abi.first)
+    1 + (abi.end - abi.first)
 }
 
 fn fit(

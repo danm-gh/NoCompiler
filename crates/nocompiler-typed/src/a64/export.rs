@@ -352,7 +352,7 @@ pub fn to_lean(
                 .collect();
             let _ = writeln!(
                 s,
-                "set_option maxRecDepth 100000 in\ntheorem prog_checked : Prog.check code ext prog = true := by\n  simp only [prog, Prog.check, {}, Bool.true_and]\n  decide +kernel\n",
+                "set_option maxRecDepth 100000 in\ntheorem prog_checked : Prog.check code ext prog = true := by\n  simp only [prog, Prog.check, NoCompiler.Generic.Typed.checkProgram, {}, Bool.true_and]\n  decide +kernel\n",
                 chks.join(", ")
             );
             let hyp = if ext.is_empty() {
