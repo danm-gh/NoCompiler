@@ -211,7 +211,7 @@ syntax "rq_disch_body" : tactic
 macro_rules
   | `(tactic| rq_disch_body) => `(tactic| (
       (try simp (config := { maxDischargeDepth := 12 }) (disch := rq_disch) only [RqK.ti_add, RqK.ti_add32, RqK.ti_srl31_neg, RqK.ti_srl31_nonneg, RqK.and_mask_1, RqK.and_mask_2, RqK.and_mask_3, RqK.and_mask_4, RqK.and_mask_5, RqK.and_mask_6, RqK.and_mask_7, RqK.and_mask_8, RqK.and_mask_9, RqK.and_mask_10, RqK.and_mask_11, RqK.and_mask_12, RqK.and_mask_13, RqK.and_mask_14, RqK.and_mask_15, RqK.and_mask_16, RqK.and_mask_17, RqK.and_mask_18, RqK.and_mask_19, RqK.and_mask_20, RqK.and_mask_21, RqK.and_mask_22, RqK.and_mask_23, RqK.and_mask_24, RqK.and_mask_25, RqK.and_mask_26, RqK.and_mask_27, RqK.and_mask_28, RqK.and_mask_29, RqK.and_mask_30, RqK.and_mask_31, RqK.ti_srl_neg, RqK.ti_srl_nonneg, RqK.ti_mul, RqK.ti_sra, RqK.ti_sext,
-        RqK.ti_setw, BitVec.ofNat_eq_ofNat, BitVec.toInt_ofNat, BitVec.reduceToInt, BitVec.sshiftRight', BitVec.reduceSetWidth, BitVec.reduceAnd, BitVec.reduceToNat, BitVec.add_zero, BitVec.setWidth_setWidth_of_le, Int.reducePow, Nat.reducePow, Int.reduceBmod,
+        RqK.ti_setw, BitVec.ofNat_eq_ofNat, BitVec.and_zero, BitVec.reduceMul, BitVec.toInt_ofNat, BitVec.reduceToInt, BitVec.sshiftRight', BitVec.reduceSetWidth, BitVec.reduceAnd, BitVec.reduceToNat, BitVec.add_zero, BitVec.setWidth_setWidth_of_le, Int.reducePow, Nat.reducePow, Int.reduceBmod,
         Int.reduceNeg, Int.reduceDiv]) <;> omega))
 
 open Lean Elab Tactic in
@@ -224,7 +224,7 @@ elab_rules : tactic
 macro "rq_int" h:ident : tactic => `(tactic| (
   try simp only [RqK.beq_false, RqK.beq_true, RqK.slt_true, RqK.slt_false, BitVec.ofNat_eq_ofNat] at $h:ident
   simp (config := { maxDischargeDepth := 12 }) (disch := rq_disch) only [RqK.ti_add, RqK.ti_add32, RqK.ti_srl31_neg, RqK.ti_srl31_nonneg, RqK.and_mask_1, RqK.and_mask_2, RqK.and_mask_3, RqK.and_mask_4, RqK.and_mask_5, RqK.and_mask_6, RqK.and_mask_7, RqK.and_mask_8, RqK.and_mask_9, RqK.and_mask_10, RqK.and_mask_11, RqK.and_mask_12, RqK.and_mask_13, RqK.and_mask_14, RqK.and_mask_15, RqK.and_mask_16, RqK.and_mask_17, RqK.and_mask_18, RqK.and_mask_19, RqK.and_mask_20, RqK.and_mask_21, RqK.and_mask_22, RqK.and_mask_23, RqK.and_mask_24, RqK.and_mask_25, RqK.and_mask_26, RqK.and_mask_27, RqK.and_mask_28, RqK.and_mask_29, RqK.and_mask_30, RqK.and_mask_31, RqK.ti_srl_neg, RqK.ti_srl_nonneg, RqK.ti_mul, RqK.ti_sra, RqK.ti_sext, RqK.ti_setw,
-    BitVec.ofNat_eq_ofNat, BitVec.toInt_ofNat, BitVec.reduceToInt, BitVec.sshiftRight', BitVec.reduceSetWidth, BitVec.reduceAnd, BitVec.reduceToNat, BitVec.add_zero, BitVec.setWidth_setWidth_of_le, Int.reducePow, Nat.reducePow, Int.reduceBmod, Int.reduceNeg,
+    BitVec.ofNat_eq_ofNat, BitVec.and_zero, BitVec.reduceMul, BitVec.toInt_ofNat, BitVec.reduceToInt, BitVec.sshiftRight', BitVec.reduceSetWidth, BitVec.reduceAnd, BitVec.reduceToNat, BitVec.add_zero, BitVec.setWidth_setWidth_of_le, Int.reducePow, Nat.reducePow, Int.reduceBmod, Int.reduceNeg,
     Int.reduceDiv] at $h:ident))
 
 
