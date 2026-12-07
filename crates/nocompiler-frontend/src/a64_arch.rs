@@ -1055,6 +1055,9 @@ pub fn annotate_loops(
         let mut bindings = Vec::new();
         let mut has_progress = false;
         for (&reg, start) in &entry_at_head.regs {
+            if start.vars().any(|v| v == crate::flow::ENTRY_SP) {
+                continue;
+            }
             let Some(post_val) = latch_post.regs.get(&reg) else {
                 continue;
             };
