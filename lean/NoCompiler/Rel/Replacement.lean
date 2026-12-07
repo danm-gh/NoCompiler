@@ -21,6 +21,7 @@ import NoCompiler.Rel.Replacement.Mixed.Instance
 import NoCompiler.Rel.Replacement.Mixed.DefBinary
 import NoCompiler.Rel.Replacement.Mixed.Elf
 import NoCompiler.Rel.Replacement.Mixed.Entry
+import NoCompiler.Rel.Replacement.Mixed.Generic
 import NoCompiler.Rel.Replacement.Mixed.L4
 import NoCompiler.Rel.Replacement.Mixed.Miss
 import NoCompiler.Rel.Replacement.Mixed.Multi

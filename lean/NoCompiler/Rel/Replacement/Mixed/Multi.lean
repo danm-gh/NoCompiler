@@ -36,23 +36,14 @@ variable (E : SysEnv) (imgL imgR : Image) (Z : Word → Prop)
 
 /-- **A segment certificate** for one replaced region: domain `D` (the same on both sides), entry
     `e`, entry condition `Pre`, and the segment property from an entry state satisfying `Pre`.
-    The original's run in the region need not exist: the total refinement gets it from H-safe and
-    H-term. Only the prefix refinement, which has no H-term, needs it (`Seg.Total`). A hand-proved
-    region therefore only has to show the candidate's match. -/
-structure Seg where
-  D : Dom
-  e : Word
-  Pre : RV64Mixed.State → Prop
-  /-- Each finished run of the original is matched by the candidate's, modulo `Z`. -/
-  matchR : ∀ l r, live l → l.integer.pc = e → Pre l → AgM Z l r →
-    ∀ l', Core.Run (stepM E imgL) (fun u => inDom D u.integer) l l' →
-      ∃ r', Core.Run (stepM E imgR) (fun u => inDom D u.integer) r r' ∧ AgM Z l' r'
+    Instantiates `ReplaceMixedGeneric.Seg rv64Mach`. -/
+abbrev Seg (E : SysEnv) (imgL imgR : Image) (Z : Word → Prop) :=
+  ReplaceMixedGeneric.Seg rv64Mach E imgL imgR Z
 
 /-- The original's run in the region exists from every entry state satisfying `Pre` (what the
     prefix refinement needs in place of H-term). -/
-def Seg.Total (g : Seg E imgL imgR Z) : Prop :=
-  ∀ l, live l → l.integer.pc = g.e → g.Pre l →
-    ∃ l', Core.Run (stepM E imgL) (fun u => inDom g.D u.integer) l l'
+abbrev Seg.Total {E : SysEnv} {imgL imgR : Image} {Z : Word → Prop} (g : Seg E imgL imgR Z) : Prop :=
+  ReplaceMixedGeneric.Seg.Total rv64Mach g
 
 /-- The entry condition of a typed region: `sp` 16-aligned, `ra` 4-aligned and outside the region,
     and the original's precondition (the conclusion of `EntryHypM`). -/
@@ -360,8 +351,8 @@ def unionD {E : SysEnv} {imgL imgR : Image} {Z : Word → Prop} (gs : List (Seg 
 
 theorem mem_unionD {E : SysEnv} {imgL imgR : Image} {Z : Word → Prop}
     {gs : List (Seg E imgL imgR Z)} {pc : Word} :
-    (unionD gs).mem pc ↔ ∃ g ∈ gs, g.D.mem pc := by
-  simp [unionD, Shared.Dom.mem, List.any_flatMap]
+    (unionD gs).mem pc ↔ ∃ g ∈ gs, g.D.mem pc :=
+  ReplaceMixedGeneric.mem_unionD rv64Mach
 
 /-! ## Hypotheses and the relation -/
 
@@ -370,12 +361,12 @@ variable (E : SysEnv) (imgL imgR : Image) (P : Dom) (s0 : RV64Mixed.State) (Z : 
   (gs : List (Seg E imgL imgR Z))
 
 /-- Pairwise the regions' domains are disjoint (or the same region listed twice). -/
-def Disjoint : Prop :=
-  ∀ g ∈ gs, ∀ h ∈ gs, h.D = g.D ∨ ∀ pc, g.D.mem pc → ¬ h.D.mem pc
+abbrev Disjoint : Prop :=
+  ReplaceMixedGeneric.Disjoint rv64Mach gs
 
 /-- **H-entry** for every region: at a reached entry, the region's entry condition holds. -/
-def EntryHyps : Prop :=
-  ∀ g ∈ gs, ∀ l, ReachedM E imgL P s0 l → inP P l → l.integer.pc = g.e → g.Pre l
+abbrev EntryHyps : Prop :=
+  ReplaceMixedGeneric.EntryHyps rv64Mach E imgL imgR P s0 Z gs
 
 /-- **H-cfi** for every region (A's `CfiHyp`, per region): from a reached running state outside a
     region, including one inside another region, a step enters that region only at its entry. -/
@@ -391,77 +382,51 @@ end
 variable {E : SysEnv} {imgL imgR : Image} {P : Dom} {s0 : RV64Mixed.State} {Z : Word → Prop}
   {gs : List (Seg E imgL imgR Z)}
 
-/-- **The end of a region's run is at every other region's entry**: along the run of region `g`
-    every step starts inside `g`; for a region `h` with a disjoint domain such a step starts
-    outside `h`, so H-cfi of `h` puts the next state at `h`'s entry if it is in `h`. For `h` with
-    the same domain, the end state is outside it. -/
+private theorem missHyp_of_rv64 {D : Dom} (h : MissHypM E imgL P s0 D Z) :
+    ReplaceMixedGeneric.MissHyp rv64Mach E imgL P s0 D Z := by
+  intro (l : RV64Mixed.State) reach hl hD (i : RV64Mixed.Width × RV64Mixed.Operation) ops hfi hlops e he
+  change rv64Fetch imgL l.integer.pc = some i at hfi
+  unfold rv64Fetch at hfi
+  cases hf : imgL.fetch l.integer.pc with
+  | none => rw [hf] at hfi; cases hfi
+  | some raw =>
+    rw [hf, Option.bind_some] at hfi
+    cases hd : RV64Mixed.decodeFetched raw with
+    | none => rw [hd] at hfi; cases hfi
+    | some op =>
+      rw [hd] at hfi
+      simp only [Option.map_some, Option.some.injEq] at hfi
+      subst hfi
+      have hrun := RV64MixedLower.lower_run (raw.1, op) ops l hlops
+      have he' : e ∈ RV64MixedLower.evs (raw.1, op) l := by
+        have : (MOp.run RV64MixedLower.sem ops (RV64MixedLower.view l)).2 =
+            RV64MixedLower.evs (raw.1, op) l := congrArg Prod.snd hrun
+        rwa [← this]
+      exact h l reach hl hD raw op hf hd e he'
+
+/-- **The end of a region's run is at every other region's entry**: delegates to
+    `ReplaceMixedGeneric.atEntry_end rv64Mach`. -/
 theorem atEntry_end (g h : Seg E imgL imgR Z) (hgh : h.D = g.D ∨ ∀ pc, g.D.mem pc → ¬ h.D.mem pc)
     (hcfi : CfiHyp E imgL P s0 h.D h.e) (hsub : ∀ pc, g.D.mem pc → P.mem pc) {u v : RV64Mixed.State}
     (run : Core.Run (stepM E imgL) (fun w => inDom g.D w.integer) u v) :
-    ReachedM E imgL P s0 u → (inDom g.D u.integer ∨ AtEntry h.D h.e u) → AtEntry h.D h.e v := by
-  induction run with
-  | done hn =>
-    intro _ h0
-    rcases h0 with h0 | h0
-    · exact absurd h0 hn
-    · exact h0
-  | @step u u1 _ hin st _ ih =>
-    intro reach _
-    have hu : inP P u := ⟨hsub _ hin.1, hin.2⟩
-    refine ih (reach.trans (.step hu st (.refl _))) ?_
-    by_cases h1 : inDom g.D u1.integer
-    · exact .inl h1
-    · refine .inr ?_
-      rcases hgh with he | hd
-      · intro hl hD
-        exact absurd ⟨he ▸ hD, hl⟩ h1
-      · exact hcfi.2 u u1 reach hu (hd _ hin.1) st
+    ReachedM E imgL P s0 u → (inDom g.D u.integer ∨ AtEntry h.D h.e u) → AtEntry h.D h.e v :=
+  ReplaceMixedGeneric.atEntry_end rv64Mach g h hgh hcfi hsub run
 
-/-- **The relational simulation with several regions**: outside every region one step at a time
-    (step congruence modulo `Z`, or the environment at an `ecall`), each region as one segment
-    (`Seg.matchR`). -/
+/-- **The relational simulation with several regions**: delegates to
+    `ReplaceMixedGeneric.simMM rv64Mach`. -/
 theorem simMM (hdisj : Disjoint E imgL imgR Z gs)
     (hfetch : ∀ pc, ¬ (unionD gs).mem pc → imgL.fetch pc = imgR.fetch pc)
     (hsub : ∀ g ∈ gs, ∀ pc, g.D.mem pc → P.mem pc)
     (hcfi : CfiHyps E imgL imgR P s0 Z gs) (hentry : EntryHyps E imgL imgR P s0 Z gs)
     (hmiss : MissHypM E imgL P s0 (unionD gs) Z) (hsys : SysHypM E imgL imgR P s0 Z) :
     Core.RelSim (stepM E imgL) (stepM E imgR) (inP P) (inP P)
-      (InvMM E imgL imgR P s0 Z gs) (InvMM E imgL imgR P s0 Z gs) where
-  dom l r h := by unfold inP inDom; rw [agm_exit h.2.1, agm_pc h.2.1]
-  final _ _ h _ := h
-  seg l r h hl := by
-    obtain ⟨reach, ag, hat⟩ := h
-    by_cases hU : (unionD gs).mem l.integer.pc
-    · obtain ⟨g, hg, hD⟩ := mem_unionD.mp hU
-      have hpc := hat g hg hl.2 hD
-      have hpre := hentry g hg l reach hl hpc
-      have hsubL : ∀ u, inDom g.D u.integer → inP P u := fun _ h => ⟨hsub g hg _ h.1, h.2⟩
-      refine ⟨fun u => inDom g.D u.integer, fun u => inDom g.D u.integer, ⟨hD, hl.2⟩, hsubL,
-        hsubL, fun l' run => ?_⟩
-      obtain ⟨r', hr', ag'⟩ := g.matchR l r hl.2 hpc hpre ag l' run
-      exact ⟨r', hr', reach.trans (run_steps hsubL run), ag',
-        fun h hh => atEntry_end g h (hdisj g hg h hh) (hcfi h hh) (hsub g hg) run reach
-          (.inl ⟨hD, hl.2⟩)⟩
-    · have hD : ∀ h ∈ gs, ¬ h.D.mem l.integer.pc := fun h hh hm =>
-        hU (mem_unionD.mpr ⟨h, hh, hm⟩)
-      refine ⟨(· = l), fun u => u = r ∧ ¬ stepM E imgR r r, rfl, fun _ h => h ▸ hl,
-        fun _ h => ?_, fun l' run => ?_⟩
-      · rw [h.1]; unfold inP inDom; rw [← agm_exit ag, ← agm_pc ag]; exact hl
-      obtain ⟨st, _⟩ := ReplaceUntypedRV64.run_eq_single run rfl
-      have reach' : ReachedM E imgL P s0 l' := reach.trans (.step hl st (.refl _))
-      have hr : ∃ r', stepM E imgR r r' ∧ AgM Z l' r' := by
-        by_cases hs : imgL.fetch l.integer.pc = some (.ordinary, 0x00000073)
-        · exact hsys l r l' reach hs ag st
-        · rcases st with sm | ⟨f, _, _⟩
-          · obtain ⟨r', sr, ag'⟩ := step_congrM sm (hfetch _ hU) (hmiss l reach hl hU) ag
-            exact ⟨r', stepM_of_step sr, ag'⟩
-          · exact absurd f hs
-      obtain ⟨r', sr, ag'⟩ := hr
-      exact ⟨r', single_right (stepM_det E imgR _) sr, reach', ag',
-        fun h hh => (hcfi h hh).2 l l' reach hl (hD h hh) st⟩
+      (InvMM E imgL imgR P s0 Z gs) (InvMM E imgL imgR P s0 Z gs) :=
+  ReplaceMixedGeneric.simMM rv64Mach hdisj
+    (fun pc h => by dsimp only [rv64Mach, rv64Fetch]; rw [hfetch pc h]) hsub hcfi hentry
+    (missHyp_of_rv64 hmiss) hsys
 
 /-- From a related pair whose candidate state runs, a non-empty candidate segment to a related
-    pair (as `segM`, with several regions). -/
+    pair: delegates to `ReplaceMixedGeneric.segMM rv64Mach`. -/
 theorem segMM (hdisj : Disjoint E imgL imgR Z gs)
     (hfetch : ∀ pc, ¬ (unionD gs).mem pc → imgL.fetch pc = imgR.fetch pc)
     (hsub : ∀ g ∈ gs, ∀ pc, g.D.mem pc → P.mem pc)
@@ -470,47 +435,18 @@ theorem segMM (hdisj : Disjoint E imgL imgR Z gs)
     (hmiss : MissHypM E imgL P s0 (unionD gs) Z) (hsys : SysHypM E imgL imgR P s0 Z)
     (l r : RV64Mixed.State) (inv : InvMM E imgL imgR P s0 Z gs l r) (hr : inP P r) :
     ∃ l' r' r1, stepM E imgR r r1 ∧ Core.Steps (stepM E imgR) (inP P) r1 r' ∧
-      InvMM E imgL imgR P s0 Z gs l' r' := by
-  obtain ⟨reach, ag, hat⟩ := inv
-  have hl : inP P l := by unfold inP inDom; rw [agm_exit ag, agm_pc ag]; exact hr
-  by_cases hU : (unionD gs).mem l.integer.pc
-  · obtain ⟨g, hg, hD⟩ := mem_unionD.mp hU
-    have hpc := hat g hg hl.2 hD
-    have hpre := hentry g hg l reach hl hpc
-    have hsubL : ∀ u, inDom g.D u.integer → inP P u := fun _ h => ⟨hsub g hg _ h.1, h.2⟩
-    obtain ⟨l', run⟩ := htot g hg l hl.2 hpc hpre
-    obtain ⟨r', hr', ag'⟩ := g.matchR l r hl.2 hpc hpre ag l' run
-    have inv' : InvMM E imgL imgR P s0 Z gs l' r' :=
-      ⟨reach.trans (run_steps hsubL run), ag',
-        fun h hh => atEntry_end g h (hdisj g hg h hh) (hcfi h hh) (hsub g hg) run reach
-          (.inl ⟨hD, hl.2⟩)⟩
-    have hrD : inDom g.D r.integer := by
-      unfold inDom; rw [← agm_exit ag, ← agm_pc ag]; exact ⟨hD, hl.2⟩
-    cases hr' with
-    | done h => exact absurd hrD h
-    | step _ st rest => exact ⟨_, r', _, st, run_steps hsubL rest, inv'⟩
-  · have hD : ∀ h ∈ gs, ¬ h.D.mem l.integer.pc := fun h hh hm =>
-      hU (mem_unionD.mpr ⟨h, hh, hm⟩)
-    obtain ⟨l1, st⟩ := hsafe l reach hl
-    have reach' : ReachedM E imgL P s0 l1 := reach.trans (.step hl st (.refl _))
-    have hr1 : ∃ r1, stepM E imgR r r1 ∧ AgM Z l1 r1 := by
-      by_cases hs : imgL.fetch l.integer.pc = some (.ordinary, 0x00000073)
-      · exact hsys l r l1 reach hs ag st
-      · rcases st with sm | ⟨f, _, _⟩
-        · obtain ⟨r1, sr, ag'⟩ := step_congrM sm (hfetch _ hU) (hmiss l reach hl hU) ag
-          exact ⟨r1, stepM_of_step sr, ag'⟩
-        · exact absurd f hs
-    obtain ⟨r1, sr, ag1⟩ := hr1
-    exact ⟨l1, r1, r1, sr, .refl _, reach', ag1,
-      fun h hh => (hcfi h hh).2 l l1 reach hl (hD h hh) st⟩
+      InvMM E imgL imgR P s0 Z gs l' r' :=
+  ReplaceMixedGeneric.segMM rv64Mach hdisj
+    (fun pc h => by dsimp only [rv64Mach, rv64Fetch]; rw [hfetch pc h]) hsub hsafe htot hcfi hentry
+    (missHyp_of_rv64 hmiss) hsys l r inv hr
 
 /-- The start relation: `s0` in no region strictly inside (H-cfi's start clause). -/
 theorem inv_start (hcfi : CfiHyps E imgL imgR P s0 Z gs) {r0 : RV64Mixed.State} (ag0 : AgM Z s0 r0) :
     InvMM E imgL imgR P s0 Z gs s0 r0 :=
-  ⟨.refl _, ag0, fun g hg => (hcfi g hg).1⟩
+  ReplaceMixedGeneric.inv_start rv64Mach hcfi ag0
 
-/-- **Prefix refinement in place with several regions, no termination needed** (as `prefixM`):
-    in place of H-term, each region's original run exists (`Seg.Total`). -/
+/-- **Prefix refinement in place with several regions, no termination needed**: delegates to
+    `ReplaceMixedGeneric.prefixMM rv64Mach`. -/
 theorem prefixMM (hdisj : Disjoint E imgL imgR Z gs)
     (hfetch : ∀ pc, ¬ (unionD gs).mem pc → imgL.fetch pc = imgR.fetch pc)
     (hsub : ∀ g ∈ gs, ∀ pc, g.D.mem pc → P.mem pc)
@@ -519,17 +455,13 @@ theorem prefixMM (hdisj : Disjoint E imgL imgR Z gs)
     (hcfi : CfiHyps E imgL imgR P s0 Z gs) (hentry : EntryHyps E imgL imgR P s0 Z gs)
     (hmiss : MissHypM E imgL P s0 (unionD gs) Z) (hsys : SysHypM E imgL imgR P s0 Z)
     {x : RV64Mixed.State} (hx : Core.Steps (stepM E imgR) (inP P) r0 x) :
-    ∃ l r, ReachedM E imgL P s0 l ∧ Core.Steps (stepM E imgR) (inP P) x r ∧ AgM Z l r := by
-  obtain ⟨l, r, ⟨reach, ag, _⟩, hxr⟩ := Core.prefix_of_segs' (stepM_det E imgR _)
-    (segMM hdisj hfetch hsub hsafe htot hcfi hentry hmiss hsys) (inv_start hcfi ag0) hx
-  exact ⟨l, r, reach, hxr, ag⟩
+    ∃ l r, ReachedM E imgL P s0 l ∧ Core.Steps (stepM E imgR) (inP P) x r ∧ AgM Z l r :=
+  ReplaceMixedGeneric.prefixMM rv64Mach hdisj
+    (fun pc h => by dsimp only [rv64Mach, rv64Fetch]; rw [hfetch pc h]) hsub ag0 hsafe htot hcfi hentry
+    (missHyp_of_rv64 hmiss) hsys hx
 
-/-- **Whole-program refinement in place with several regions** (as `refineM`): two mixed images
-    fetching the same outside every replaced region, a segment certificate per region (`typedSeg`
-    for a typed region), the domains disjoint, from start states equal but for memory in `Z`:
-    every run of the original from `s0` is matched by the candidate's from `r0`, the results
-    equal but for memory in `Z`, under H-safe, H-term, H-cfi and H-entry per region, H-miss
-    outside every region, and H-sys. -/
+/-- **Whole-program refinement in place with several regions**: delegates to
+    `ReplaceMixedGeneric.refineMM rv64Mach`. -/
 theorem refineMM (hdisj : Disjoint E imgL imgR Z gs)
     (hfetch : ∀ pc, ¬ (unionD gs).mem pc → imgL.fetch pc = imgR.fetch pc)
     (hsub : ∀ g ∈ gs, ∀ pc, g.D.mem pc → P.mem pc)
@@ -539,8 +471,9 @@ theorem refineMM (hdisj : Disjoint E imgL imgR Z gs)
     (hmiss : MissHypM E imgL P s0 (unionD gs) Z) (hsys : SysHypM E imgL imgR P s0 Z) :
     Core.TotalRefine (stepM E imgL) (stepM E imgR) (inP P) (inP P)
       (InvMM E imgL imgR P s0 Z gs) s0 r0 :=
-  (simMM hdisj hfetch hsub hcfi hentry hmiss hsys).totalRefine
-    (stepM_det E imgR _) (inv_start hcfi ag0) (exec_iff_safe_term.mpr ⟨hsafe, hterm⟩)
+  ReplaceMixedGeneric.refineMM rv64Mach hdisj
+    (fun pc h => by dsimp only [rv64Mach, rv64Fetch]; rw [hfetch pc h]) hsub ag0 hsafe hterm hcfi hentry
+    (missHyp_of_rv64 hmiss) hsys
 
 /-! ## Typed regions -/
 
@@ -573,7 +506,7 @@ theorem refineMM_one {cL cR : Code} {fL fR : Typed.Fn} {X : Cert} (T : Typed.Tok
       (InvMM E imgL imgR P s0 Z [typedSeg T hc ht ho hz hfp hbL hbR hdom hent]) s0 r0 := by
   have hU : unionD [typedSeg (E := E) (imgL := imgL) (imgR := imgR) (Z := Z)
       T hc ht ho hz hfp hbL hbR hdom hent] = regionDL fL [] := by
-    simp [unionD]
+    simp [unionD, ReplaceMixedGeneric.unionD]
   refine refineMM ?_ (hU ▸ hfetch) ?_ ag0 hsafe hterm ?_ ?_ (hU ▸ hmiss) hsys
   · intro g hg h hh
     simp only [List.mem_singleton] at hg hh
