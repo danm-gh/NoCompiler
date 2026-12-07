@@ -22,3 +22,4 @@ theorem goal_8 : type_of% @RelTests.PersonRqGoals.goal_8 := @RelTests.PersonRqGo
 theorem goal_9 : type_of% @RelTests.PersonRqGoals.goal_9 := @RelTests.PersonRqGoals.goal_9
 theorem goal_10 : type_of% @RelTests.PersonRqGoals.goal_10 := @RelTests.PersonRqGoals.goal_10
 theorem goal_11 : type_of% @RelTests.PersonRqGoals.goal_11 := @RelTests.PersonRqGoals.goal_11
+theorem goal_12 : type_of% @RelTests.PersonRqGoals.goal_12 := @RelTests.PersonRqGoals.goal_12
