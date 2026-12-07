@@ -519,7 +519,8 @@ bx lr
     let stdout = String::from_utf8(report.stdout).unwrap();
     assert!(stdout.contains(".program_ok (axioms:"));
     let certificate = std::fs::read_to_string(format!("{export}.certs.lean")).unwrap();
-    assert!(certificate.contains("cert_fn_call_inc_point_1"));
+    assert!(certificate.contains("cert_fn_call_inc : fn_call_inc.check"));
+    assert!(certificate.contains("by nocompiler_check"));
     assert!(certificate.contains("cert_call_1"));
     assert!(certificate.contains("Prog.check_sound program"));
     assert!(
