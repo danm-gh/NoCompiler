@@ -90,6 +90,17 @@ inductive Res where
   | unknown
   | fuel
 
+/-- Continue with `f` after an `ok`. -/
+def Res.bind : Res → (Arm64.State → Res) → Res
+  | .ok s, f => f s
+  | r, _ => r
+
+@[simp] theorem Res.ok_bind (s : Arm64.State) (f : Arm64.State → Res) : (Res.ok s).bind f = f s := rfl
+@[simp] theorem Res.stuck_bind (f : Arm64.State → Res) : Res.stuck.bind f = .stuck := rfl
+theorem Res.ite_bind (c : Prop) [Decidable c] (a b : Res) (f : Arm64.State → Res) :
+    (if c then a else b).bind f = if c then a.bind f else b.bind f := by
+  split <;> rfl
+
 def accessNone : A64.Access → Bool
   | .none => true
   | _ => false
@@ -108,17 +119,11 @@ def stepF (c : Code) (s : Arm64.State) : Res :=
 def go (c : Code) (I : Word → Prop) [DecidablePred I] : Nat → Arm64.State → Res
   | 0, _ => .fuel
   | n + 1, s =>
-    if I s.pc then
-      match stepF c s with
-      | .ok t => go c I n t
-      | r => r
-    else .ok s
+    if I s.pc then (stepF c s).bind (go c I n) else .ok s
 
 /-- The segment from `l`: one step, then `go`. -/
 def runSeg (c : Code) (I : Word → Prop) [DecidablePred I] (n : Nat) (l : Arm64.State) : Res :=
-  match stepF c l with
-  | .ok t => go c I n t
-  | r => r
+  (stepF c l).bind (go c I n)
 
 /-- What `stepF` says, by cases. -/
 theorem stepF_cases (c : Code) (s : Arm64.State) :
@@ -176,12 +181,12 @@ theorem go_right : ∀ n s f, go c I n s = .ok f → f ≠ l → s.status = .Run
     unfold go at h
     split at h
     · rename_i hI
-      split at h
-      · rename_i t ht
+      cases ht : stepF c s with
+      | ok t =>
+        rw [ht] at h
         obtain ⟨st, hst⟩ := stepF_ok ht
         exact .step (Seg.inner hI hs) st (ih t f h hne hst)
-      · rename_i r hr
-        exact absurd h (hr f)
+      | _ => rw [ht] at h; cases h
     · rename_i hI
       simp at h
       subst h
@@ -199,13 +204,12 @@ theorem go_left : ∀ n s g, Core.Run (A64.Step c (Shared.Perm.top 64)) (Seg l I
     split
     · rename_i hI
       obtain ⟨t', st, rest⟩ := Run.first run (Seg.inner hI hs)
-      split
-      · rename_i t ht
+      cases ht : stepF c s with
+      | ok t =>
         rw [stepF_det ht st] at rest
         exact ih t g rest (stepF_ok ht).2
-      · rename_i r hr
-        refine ⟨fun h => stepF_stuck (h ▸ rfl : stepF c s = .stuck) st, fun f h => ?_⟩
-        exact absurd (h ▸ rfl : stepF c s = .ok f) (hr f)
+      | stuck => exact absurd st (stepF_stuck ht)
+      | _ => exact ⟨fun h => (by cases h), fun f h => (by cases h)⟩
     · rename_i hI
       refine ⟨fun h => by simp at h, fun f h hne => ?_⟩
       simp at h
@@ -219,25 +223,24 @@ theorem runSeg_left {n : Nat} {g : Arm64.State}
     (runSeg c I n l = .stuck → False) ∧ (∀ f, runSeg c I n l = .ok f → f ≠ l → f = g) := by
   obtain ⟨t', st, rest⟩ := Run.first run Seg.start
   unfold runSeg
-  split
-  · rename_i t ht
+  cases ht : stepF c l with
+  | ok t =>
     rw [stepF_det ht st] at rest
     exact go_left n t g rest (stepF_ok ht).2
-  · rename_i r hr
-    refine ⟨fun h => stepF_stuck (h ▸ rfl : stepF c l = .stuck) st, fun f h => ?_⟩
-    exact absurd (h ▸ rfl : stepF c l = .ok f) (hr f)
+  | stuck => exact absurd st (stepF_stuck ht)
+  | _ => exact ⟨fun h => (by cases h), fun f h => (by cases h)⟩
 
 /-- **The right side of a segment**: where `runSeg` computes `ok f` (`f ≠ l`), a finished run of
     the segment from `l` ends at `f`. -/
 theorem runSeg_right {n : Nat} {f : Arm64.State} (h : runSeg c I n l = .ok f) (hne : f ≠ l) :
     Core.Run (A64.Step c (Shared.Perm.top 64)) (Seg l I) l f := by
   unfold runSeg at h
-  split at h
-  · rename_i t ht
+  cases ht : stepF c l with
+  | ok t =>
+    rw [ht] at h
     obtain ⟨st, hst⟩ := stepF_ok ht
     exact .step Seg.start st (go_right n t f h hne hst)
-  · rename_i r hr
-    exact absurd h (hr f)
+  | _ => rw [ht] at h; cases h
 end
 
 end NoCompiler.Unzip
