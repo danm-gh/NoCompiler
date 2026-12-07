@@ -23,7 +23,61 @@ checker_internal_heads = [
 [[theorem]]
 name = "Person.L4FastFull.person_l4_fast_full"
 module = "Person.L4FastFull"
-about = "L4 person (TFLM person detection, static RV64GC, real 1 MB ELF): requant replaced in place by the fast 76-byte candidate padded to 140 bytes; both images loaded and the candidate process refines the original"
+about = "L4 person (TFLM person detection, static RV64GC, real 1 MB ELF): requant replaced in place by the fast 76-byte candidate padded to 140 bytes; both images loaded and the candidate process refines the original; the image scans are tool-checked (PersonScan.Final.person_l4_fast_full_kernel discharges them by the kernel)"
+
+[[theorem.hypothesis]]
+name = "hscan"
+category = "certificate-check"
+source = "checked by the tool (nocompiler equiv l4 precheck; by the kernel in PersonScan.Final): the CFI scan of the text (no static successor of a 2-aligned pc lands in requant's region)"
+type = "NoCompiler.Rel.ReplaceMixed.scan2 (NoCompiler.Rel.ReplaceMixed.cfiOk Person.Orig.imgL.fetch (NoCompiler.Rel.ReplaceCtxRV64.regionDL Person.RqFastL4.fnL []) 0) 537628 183206 = Bool.true"
+
+[[theorem.hypothesis]]
+name = "hreg"
+category = "certificate-check"
+source = "checked by the tool (nocompiler equiv l4 precheck; by the kernel in PersonScan.Final): requant's 35 words (regionOk)"
+type = "NoCompiler.Rel.ReplaceMixed.scan4 (NoCompiler.Rel.ReplaceMixed.regionOk Person.Orig.imgL.fetch (NoCompiler.Rel.ReplaceCtxRV64.regionDL Person.RqFastL4.fnL []) Person.RqFastL4.fnL.entry) Person.RqFastL4.fnL.entry 35 = Bool.true"
+
+[[theorem.hypothesis]]
+name = "hcalls"
+category = "certificate-check"
+source = "checked by the tool (nocompiler equiv l4 precheck; by the kernel in PersonScan.Final): the call sites C are auipc ra + jalr ra calls of requant's entry"
+type = "C.all (NoCompiler.Rel.ReplaceMixed.callOk Person.Orig.imgL.fetch (NoCompiler.Rel.ReplaceCtxRV64.regionDL Person.RqFastL4.fnL [])) = Bool.true"
+
+[[theorem.hypothesis]]
+name = "hnoEcall"
+category = "certificate-check"
+source = "checked by the tool (nocompiler equiv l4 precheck; by the kernel in PersonScan.Final): no ecall in requant's region"
+type = "NoCompiler.Rel.ReplaceMixed.scan2 (NoCompiler.Rel.ReplaceMixed.noEcall Person.Orig.imgL.fetch) Person.RqFastL4.fnL.entry 70 = Bool.true"
+
+[[theorem.hypothesis]]
+name = "hexits"
+category = "certificate-check"
+source = "checked by the tool (nocompiler equiv l4 precheck; by the kernel in PersonScan.Final): the region's static exits keep the registers the certificate observes (exitOk)"
+type = "NoCompiler.Rel.ReplaceMixed.scan4 (NoCompiler.Rel.ReplaceMixed.exitOk Person.Orig.imgL.fetch (NoCompiler.Rel.ReplaceCtxRV64.regionDL Person.RqFastL4.fnL []) K Person.RqFastL4.obsV) Person.RqFastL4.fnL.entry 35 = Bool.true"
+
+[[theorem.hypothesis]]
+name = "hret"
+category = "certificate-check"
+source = "checked by the tool (nocompiler equiv l4 precheck; by the kernel in PersonScan.Final): the return sites of C keep them (retOk)"
+type = "NoCompiler.Rel.ReplaceMixed.retOk K Person.RqFastL4.obsV C = Bool.true"
+
+[[theorem.hypothesis]]
+name = "hdeadEc"
+category = "certificate-check"
+source = "checked by the tool (nocompiler equiv l4 precheck; by the kernel in PersonScan.Final): no pc of the dead map K is an ecall"
+type = "(List.all K fun p => NoCompiler.Rel.ReplaceMixed.noEcall Person.Orig.imgL.fetch p.fst) = Bool.true"
+
+[[theorem.hypothesis]]
+name = "hdead"
+category = "certificate-check"
+source = "checked by the tool (nocompiler equiv l4 precheck; by the kernel in PersonScan.Final): the dead map K's scan of the original outside the region (deadOkXE, H-deadjump at J)"
+type = "NoCompiler.Rel.ReplaceMixed.deadOkXE Person.Orig.imgL.fetch (NoCompiler.Rel.ReplaceCtxRV64.regionDL Person.RqFastL4.fnL []) K J = Bool.true"
+
+[[theorem.hypothesis]]
+name = "hin"
+category = "certificate-check"
+source = "checked by the tool (nocompiler equiv l4 precheck; by the kernel in PersonScan.Final): the dead map K's scan of the candidate's region from its entry (regionInOk)"
+type = "NoCompiler.Rel.ReplaceMixed.regionInOk Person.L4Fast.imgR.fetch (NoCompiler.Rel.ReplaceCtxRV64.regionDL Person.RqFastL4.fnL []) K Person.RqFastL4.obsV = Bool.true"
 
 [[theorem.hypothesis]]
 name = "h"
@@ -64,14 +118,14 @@ type = "NoCompiler.Rel.ReplaceMixed.DynHyp E Person.Orig.imgL NoCompiler.Rel.Rep
 [[theorem.hypothesis]]
 name = "hcall"
 category = "input-contract"
-source = "H-call: the original enters requant dynamically only from its 18 call sites (user decision 2026-12-06, replacement-notes.md §16); supported by the address-taken scan Person.Addr"
-type = "NoCompiler.Rel.ReplaceMixed.CallHyp E Person.Orig.imgL NoCompiler.Rel.ReplaceMixed.fullDom (NoCompiler.Rel.ReplaceMixedElf.initM Person.Orig.elfL inL chL fp) (NoCompiler.Rel.ReplaceCtxRV64.regionDL Person.RqFastL4.fnL []) Person.RqFastL4.fnL.entry Person.Hyps.callSites"
+source = "H-call: the original enters requant dynamically only from its call sites C (18 for person) (user decision 2026-12-06, replacement-notes.md §16); supported by the address-taken scan Person.Addr"
+type = "NoCompiler.Rel.ReplaceMixed.CallHyp E Person.Orig.imgL NoCompiler.Rel.ReplaceMixed.fullDom (NoCompiler.Rel.ReplaceMixedElf.initM Person.Orig.elfL inL chL fp) (NoCompiler.Rel.ReplaceCtxRV64.regionDL Person.RqFastL4.fnL []) Person.RqFastL4.fnL.entry C"
 
 [[theorem.hypothesis]]
 name = "hcallsp"
 category = "input-contract"
 source = "H-callsp: sp is 16-aligned at requant's call sites (user decision 2026-12-06, replacement-notes.md §16)"
-type = "NoCompiler.Rel.ReplaceMixed.CallSpHyp E Person.Orig.imgL NoCompiler.Rel.ReplaceMixed.fullDom (NoCompiler.Rel.ReplaceMixedElf.initM Person.Orig.elfL inL chL fp) Person.Hyps.callSites"
+type = "NoCompiler.Rel.ReplaceMixed.CallSpHyp E Person.Orig.imgL NoCompiler.Rel.ReplaceMixed.fullDom (NoCompiler.Rel.ReplaceMixedElf.initM Person.Orig.elfL inL chL fp) C"
 
 [[theorem.hypothesis]]
 name = "hpre"
@@ -100,5 +154,5 @@ type = "NoCompiler.Rel.ReplaceMixed.SysMissHyp E Person.Orig.imgL NoCompiler.Rel
 [[theorem.hypothesis]]
 name = "hjump"
 category = "input-contract"
-source = "H-deadjump: at the 22 pcs of jumpsX (indirect jumps and returns the dead scan does not follow) the jump's target keeps the registers dead"
-type = "NoCompiler.Rel.ReplaceMixed.DeadJumpHyp E Person.Orig.imgL NoCompiler.Rel.ReplaceMixed.fullDom (NoCompiler.Rel.ReplaceMixedElf.initM Person.Orig.elfL inL chL fp) Person.L4Fast.deadK Person.L4Fast.jumpsX"
+source = "H-deadjump: at the pcs of J (indirect jumps and returns the dead scan does not follow) the jump's target keeps the registers dead"
+type = "NoCompiler.Rel.ReplaceMixed.DeadJumpHyp E Person.Orig.imgL NoCompiler.Rel.ReplaceMixed.fullDom (NoCompiler.Rel.ReplaceMixedElf.initM Person.Orig.elfL inL chL fp) K J"
