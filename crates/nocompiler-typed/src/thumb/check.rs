@@ -1355,6 +1355,53 @@ pub(super) fn function(
             },
             transfer: &mut |(names, _), index, mut state| {
                 let p = &func.instrs[index];
+                let store = |state: &mut Ty,
+                             names: &mut Names,
+                             address: &Lin,
+                             rt: u8,
+                             width: u8,
+                             align: u8,
+                             line: usize|
+                 -> Result<(), CheckError> {
+                    let address = address.clone();
+                    let access = Access {
+                        address: &address,
+                        width: width as i128,
+                    };
+                    let region =
+                        memory_region(&*state, &base, sig, &stack_start, access, align, true)
+                            .ok_or_else(|| {
+                                error(
+                                    Rule::MemWrite,
+                                    line,
+                                    "store is not covered by an aligned writable range",
+                                )
+                            })?;
+                    if !address.add_const(width as i128).is_some_and(|end| {
+                        preserves_readonly_fields(sig, &address, &end, |goal| {
+                            entails(&*state, &base, &goal)
+                        })
+                    }) {
+                        return Err(error(
+                            Rule::MemWrite,
+                            line,
+                            "store may overwrite a read-only field",
+                        ));
+                    }
+                    let stored = state.regs.get(&rt).cloned();
+                    write_fields(&mut *state, &base, names, &address, width, stored.as_ref())
+                        .ok_or_else(|| error(Rule::MemWrite, line, "overflow in field update"))?;
+                    if matches!(region, Memory::Stack) {
+                        let offset = slot(&address);
+                        let value = offset
+                            .filter(|off| off % 4 == 0)
+                            .and_then(|_| state.regs.get(&rt))
+                            .cloned();
+                        state.slots.wide =
+                            slots_after_write(&state.slots.wide, offset, width as i128, 4, value);
+                    }
+                    Ok(())
+                };
                 match &p.instr {
                     Instr::Bx { rm: LR, cond: None } => {
                         if !state
@@ -1609,47 +1656,28 @@ pub(super) fn function(
                                     "unsupported or unknown Thumb store address",
                                 )
                             })?;
-                        let access = Access {
-                            address: &address,
-                            width: *width as i128,
-                        };
-                        let region =
-                            memory_region(&state, &base, sig, &stack_start, access, *align, true)
-                                .ok_or_else(|| {
+                        store(&mut state, names, &address, *rt, *width, *align, p.line)?;
+                        if let Some((reg, value)) = writeback {
+                            state.regs.insert(reg, value);
+                        }
+                    }
+                    Instr::Strd { rt, rt2, mode } if *rt < SP && *rt2 < SP => {
+                        // As the Lean `storeDual`: a word store at the address (4-aligned), one
+                        // at address + 4, then the writeback (the base must be neither source).
+                        let (address, writeback) = memory_address(&state, &base, mode, *rt)
+                            .filter(|(_, wb)| wb.as_ref().is_none_or(|(reg, _)| reg != rt2))
+                            .ok_or_else(|| {
                                 error(
-                                    Rule::MemWrite,
+                                    Rule::Profile,
                                     p.line,
-                                    "store is not covered by an aligned writable range",
+                                    "unsupported or unknown Thumb store address",
                                 )
                             })?;
-                        if !address.add_const(*width as i128).is_some_and(|end| {
-                            preserves_readonly_fields(sig, &address, &end, |goal| {
-                                entails(&state, &base, &goal)
-                            })
-                        }) {
-                            return Err(error(
-                                Rule::MemWrite,
-                                p.line,
-                                "store may overwrite a read-only field",
-                            ));
-                        }
-                        let stored = state.regs.get(rt).cloned();
-                        write_fields(&mut state, &base, names, &address, *width, stored.as_ref())
-                        .ok_or_else(|| error(Rule::MemWrite, p.line, "overflow in field update"))?;
-                        if matches!(region, Memory::Stack) {
-                            let offset = slot(&address);
-                            let value = offset
-                                .filter(|off| off % 4 == 0)
-                                .and_then(|_| state.regs.get(rt))
-                                .cloned();
-                            state.slots.wide = slots_after_write(
-                                &state.slots.wide,
-                                offset,
-                                *width as i128,
-                                4,
-                                value,
-                            );
-                        }
+                        let second = address.add_const(4).ok_or_else(|| {
+                            error(Rule::Syntax, p.line, "overflow in an index expression")
+                        })?;
+                        store(&mut state, names, &address, *rt, 4, 4, p.line)?;
+                        store(&mut state, names, &second, *rt2, 4, 1, p.line)?;
                         if let Some((reg, value)) = writeback {
                             state.regs.insert(reg, value);
                         }
