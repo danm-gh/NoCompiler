@@ -14,9 +14,11 @@ edited certificate the checker accepts only with one entailment assumed, proved 
 3. In `fn5` point 5 (`b.ne loop`, the back edge) is told to do no search (`.table [] [] oks5`
    decides only the listed goals; the list is what `.log` mode printed for the point, minus one
    goal), so the loop guard `1 ≤ k − 1` on the edge back to the head is no longer entailed.
-4. That entailment is the residual `Query`; `nocompiler_safe fn5 assuming residuals` leaves it as
-   goal `residual_0` (`∀ ι, 1 ≤ ι 2 ∧ ¬ 2^64 ∣ ι 2 − 1 → 1 ≤ ι 2 − 1`), closed here by hand
-   (`nocompiler.autoResidual` off; with it on, `omega` closes it).
+4. That entailment is the residual `Query`, proved in Lean beforehand (`residuals_valid`, from the
+   goals `nocompiler_obligations` leaves), and `nocompiler_safe fn5 assuming residuals using
+   residuals_valid` checks the certificate with it as a lemma. (The `using` form checks with the
+   closed proof; without it the proof is a variable in every per-point kernel check, which the
+   kernel reduces far more slowly — too slowly for this record.)
 
 Standard axioms only.
 -/
@@ -90,12 +92,19 @@ def residuals : List Query :=
   [⟨[.le (.lit 1) k, .not (.dvd (2 ^ 64) (k.sub (.lit 1)))], .le (.lit 1) (k.sub (.lit 1))⟩]
 
 set_option nocompiler.autoResidual false in
-theorem sum_meets' (T : TokEnv) : Meets code [(0x1000#64, 32)] 0x1000#64 T sig := by
-  nocompiler_safe fn5 assuming residuals
+/-- The residual, proved in Lean: `nocompiler_obligations` leaves it as goal `residual_0` in
+    integer arithmetic (`∀ ι, 1 ≤ ι 2 ∧ ¬ (ι 2 − 1) % 2^64 = 0 → 1 ≤ ι 2 − 1`), closed here by
+    hand (`nocompiler.autoResidual` off; with it on, `omega` closes it). -/
+theorem residuals_valid : Query.AllValid residuals := by
+  nocompiler_obligations
   case residual_0 =>
     intro ι ⟨h1, h2⟩
     have : ι 2 - 1 ≠ 0 := fun h => h2 (by rw [h]; rfl)
     omega
+
+/-- `sum` meets its signature from the edited certificate and the proved residual. -/
+theorem sum_meets' (T : TokEnv) : Meets code [(0x1000#64, 32)] 0x1000#64 T sig := by
+  nocompiler_safe fn5 assuming residuals using residuals_valid
 
 /-- The total meaning with the memory frame (`ISA.AArch64.Typed.MeetsTotal`), and the partial
     one, by the same tactic. -/
@@ -103,6 +112,6 @@ theorem sum_meetsF (T : TokEnv) : MeetsF code [(0x1000#64, 32)] 0x1000#64 T sig 
   nocompiler_safe fn
 
 theorem sum_meetsFP (T : TokEnv) : MeetsFP code [(0x1000#64, 32)] 0x1000#64 T sig := by
-  nocompiler_safe fn5 assuming residuals
+  nocompiler_safe fn5 assuming residuals using residuals_valid
 
 end LeanExamples.A64Safe

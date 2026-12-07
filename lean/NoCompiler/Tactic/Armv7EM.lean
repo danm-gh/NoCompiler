@@ -45,5 +45,16 @@ macro_rules
             | refine NoCompiler.Armv7em.Fn.check_soundIn_assuming $f _ _ $qs ?chk ?obl ?$dom ?$callees
       nocompiler_check
       nocompiler_obligations))
+  | `(tactic| nocompiler_safe $f assuming $qs using $h) => do
+    let dom := mkIdent `dom; let callees := mkIdent `callees
+    `(tactic| (
+      first
+        | nocompiler_goal NoCompiler.Armv7em.Meets
+          refine NoCompiler.Armv7em.Fn.check_sound_assuming $f _ _ $qs (NoCompiler.Typed.Query.forall_of_valid $h ?chk) $h (by rfl)
+        | nocompiler_goal NoCompiler.Armv7em.MeetsF
+          first
+            | refine NoCompiler.Armv7em.Fn.check_soundF_assuming $f _ _ $qs (NoCompiler.Typed.Query.forall_of_valid $h ?chk) $h (by rfl)
+            | refine NoCompiler.Armv7em.Fn.check_soundIn_assuming $f _ _ $qs (NoCompiler.Typed.Query.forall_of_valid $h ?chk) $h ?$dom ?$callees
+      nocompiler_check))
 
 end NoCompiler.Tactic

@@ -220,7 +220,7 @@ elab_rules : tactic
 
 /-- `nocompiler_safe f`: the goal `Meets …`/`MeetsP …` of the function record `f` by the checker
     (see the module doc). -/
-syntax (name := nocompilerSafe) "nocompiler_safe " term (" assuming " term)? : tactic
+syntax (name := nocompilerSafe) "nocompiler_safe " term (" assuming " term (" using " term)?)? : tactic
 
 macro_rules
   | `(tactic| nocompiler_safe $f) => do
@@ -250,5 +250,18 @@ macro_rules
             | refine NoCompiler.Typed.Fn.check_soundP_assuming $f _ _ $qs ?chk ?obl ?$dom ?$callees
       nocompiler_check
       nocompiler_obligations))
+  | `(tactic| nocompiler_safe $f assuming $qs using $h) => do
+    let dom := mkIdent `dom; let callees := mkIdent `callees
+    `(tactic| (
+      first
+        | nocompiler_goal NoCompiler.Typed.Meets
+          first
+            | refine NoCompiler.Typed.Fn.check_sound_leaf_assuming $f _ _ $qs (NoCompiler.Typed.Query.forall_of_valid $h ?chk) $h (by rfl) (by decide)
+            | refine NoCompiler.Typed.Fn.check_sound_assuming $f _ _ $qs (NoCompiler.Typed.Query.forall_of_valid $h ?chk) $h (by decide) ?$dom ?$callees
+        | nocompiler_goal NoCompiler.Typed.MeetsP
+          first
+            | refine NoCompiler.Typed.Fn.check_soundP_leaf_assuming $f _ _ $qs (NoCompiler.Typed.Query.forall_of_valid $h ?chk) $h (by rfl)
+            | refine NoCompiler.Typed.Fn.check_soundP_assuming $f _ _ $qs (NoCompiler.Typed.Query.forall_of_valid $h ?chk) $h ?$dom ?$callees
+      nocompiler_check))
 
 end NoCompiler.Tactic
