@@ -1,8 +1,8 @@
 # Statement audit
 
 Every public end-to-end theorem is listed in [`statements.toml`](statements.toml) with each of
-its hypotheses: name, Lean type, category, and where it comes from. CI (`core` job, step
-"Statement audit") reads the statements Lean actually elaborated and fails when they and the
+its hypotheses: name, Lean type, category, and where it comes from. CI (`rel-tests` job, part of
+`core`; step "Statement audit") reads the statements Lean actually elaborated and fails when they and the
 file disagree, or when a hypothesis is not allowed.
 
 ## Categories (plan v4 §1 rule 6)

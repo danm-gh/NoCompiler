@@ -3,7 +3,8 @@
 # before that, a change is checked here.
 #
 #   scripts/ci/local.sh check   fmt + clippy (CI job `check`)
-#   scripts/ci/local.sh core    Lean build, core and proof regression tests (CI job `core`)
+#   scripts/ci/local.sh core    Lean build, core and proof regression tests (CI jobs `lean`, `lean-tests`, `rel-tests`,
+#                               `rv-oracles`, `rel-regressions`; together the check `core`)
 #   scripts/ci/local.sh test    the whole cargo suite with the fixture corpus built, in a
 #                               ubuntu:24.04 container like CI's runner (CI job `test`)
 #   scripts/ci/local.sh all     the three above
@@ -70,6 +71,6 @@ case "${1:-}" in
   core) job_core ;;
   test) job_test ;;
   all) job_check && job_core && job_test ;;
-  *) sed -n '2,13p' "$0"; exit 2 ;;
+  *) sed -n '2,14p' "$0"; exit 2 ;;
 esac
 echo "local CI: ${1} ok"
