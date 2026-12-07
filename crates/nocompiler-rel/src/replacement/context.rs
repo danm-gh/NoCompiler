@@ -522,7 +522,10 @@ impl VerifyArgs {
             || (certificate.is_some() && machine == Some(EM_AARCH64))
         {
             Route::Certificate
-        } else if machine == Some(EM_RISCV) && right_elf.is_none() && !self.in_place {
+        } else if matches!(machine, Some(EM_RISCV | EM_AARCH64))
+            && right_elf.is_none()
+            && !self.in_place
+        {
             Route::RegionReplacement
         } else if crate::deploy::is_elf_pair(&self.left, &self.right) {
             if self.in_place {

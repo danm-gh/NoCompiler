@@ -9,12 +9,43 @@ use std::fmt::Write as _;
 
 use nocompiler_rv::isa::{IOp, Instr, Reg, decode};
 
-use super::isa::L4Isa;
-use super::{Text, deadstack, deadx, hex, table_thms};
+use super::isa::{IsaLean, L4Isa};
+use super::{Text, deadstack, deadx, hex, pick_chain, split_list, table_thms};
 
 pub(crate) struct Rv64Isa;
 
 pub(crate) static RV64_ISA: Rv64Isa = Rv64Isa;
+
+const RV64_LEAN: IsaLean = IsaLean {
+    emachine: 243,
+    isa_label: "RV64",
+    page_rules: "linux4K",
+    image_type: "RV64Mixed.Image",
+    choice_type: "LinuxRV64.Choice",
+    coupled_pred: "Linux.Coupled",
+    fp_binder: "(fp : NoCompiler.Reg → Word) ",
+    fp_imp_binder: " {fp : NoCompiler.Reg → Word}",
+    fp_arg: " fp",
+    init_l: "initM elfL inL chL fp",
+    init_r: "initM elfR inR chR fp",
+    agm_init: "agm_initial h aux entry_eq same_bytes fp",
+    region_ok_imports: "import NoCompiler.Rel.ReplaceCtxRV64",
+    region_ok_opens: "open NoCompiler NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64",
+    elf_imports: "import NoCompiler.Rel.ReplaceMixedL4\nimport NoCompiler.Rel.Replacement.Mixed.Instance\nimport NoCompiler.Rel.ReplaceMixedDead",
+    elf_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64\nopen NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceMixedElf",
+    cfi_imports: "\nimport NoCompiler.Rel.Replacement.Mixed.Instance",
+    cfi_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64\nopen NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceMixedElf",
+    hyps_imports: "\nimport NoCompiler.Rel.ReplaceMixedSys\nimport NoCompiler.Rel.ReplaceMixedDead",
+    hyps_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64\nopen NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceMixedElf",
+    addr_imports: "\nimport NoCompiler.Rel.ReplaceMixedAddr",
+    addr_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64\nopen NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceMixedElf",
+    main_imports: "\nimport NoCompiler.Rel.ReplaceMixedMiss",
+    main_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64\nopen NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceMixedElf",
+    multi_elf_imports: "import NoCompiler.Rel.ReplaceMixedMultiElf",
+    multi_elf_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64\nopen NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceMixedElf NoCompiler.Rel.ReplaceMixedMulti",
+    no_sys_name: "noEcall",
+    seg_of_eq_name: "Seg.ofEq",
+};
 
 /// The registers a caller sees after the call besides the results (RISC-V psABI): the
 /// callee-saved `s0`–`s11`, and `ra`, `sp`, `gp`, `tp`.
@@ -228,6 +259,10 @@ fn dead_map_inner(
 impl L4Isa for Rv64Isa {
     fn target_name(&self) -> &'static str {
         "riscv64"
+    }
+
+    fn lean(&self) -> &'static IsaLean {
+        &RV64_LEAN
     }
 
     fn all_outs(&self) -> &'static str {
@@ -543,6 +578,197 @@ proof replaces it).\n-/\n\
                 None => String::new(),
             },
         ))
+    }
+
+    fn sig_pre_thms(&self, cert: &str) -> Result<String, String> {
+        let (_, pres) = split_list(cert, "pre := [", "pre")?;
+        let mut t = String::new();
+        let mut names = Vec::new();
+        for k in 0..pres.len() {
+            t += &format!(
+                "theorem pre_ok_{k} : (sigEntails fnL.sig pre_{k} || sigEntails fnR.sig pre_{k}) = true := by\n  decide +kernel\n\n"
+            );
+            names.push(format!("pre_ok_{k}"));
+        }
+        let list: Vec<String> = (0..pres.len()).map(|k| format!("pre_{k}")).collect();
+        t += &format!(
+            "theorem sig_pre : sigPreOk2 fnL.sig fnR.sig cert.pre = true := by\n  unfold sigPreOk2\n  rw [show cert.pre = [{}] from rfl]\n  simp only [List.all_cons, List.all_nil{}{}]\n",
+            list.join(", "),
+            names.iter().map(|n| format!(", {n}")).collect::<String>(),
+            ", Bool.and_true"
+        );
+        Ok(t)
+    }
+
+    fn region_ok_body(&self, sig_pre: &str) -> String {
+        format!(
+            "theorem left_ok : fnL.check codeL = true := by decide +kernel\n\n\
+theorem left_leaf : (fnL.check codeL && fnL.callees.isEmpty && !fnL.sig.isPartial &&\n    (cert.uniOkL fnL || (fnR.callees.isEmpty && cert.uniOkWith fnL fnR))) = true := by\n  rw [left_ok]; decide +kernel\n\n\
+theorem right_ok : Typed.Prog.check codeR [] ([] ++ [fnR]) = true := by decide +kernel\n\n\
+theorem rel_ok : checkV codeL (regionDL fnL []) fnL.entry codeR (regionDR fnR []) fnR.entry cert =\n    true := by\n  decide +kernel\n\n\
+{sig_pre}\n\
+theorem sig_ok : sigPreOk2 fnL.sig fnR.sig cert.pre = true ∧ sigWeaker fnL.sig fnR.sig = true ∧\n    fnR.sig.memFree = true := by\n  refine ⟨sig_pre, ?_, ?_⟩ <;> decide +kernel\n\n\
+theorem region_ok : regionChecks codeL codeR fnL fnR cert = true := by\n  unfold regionChecks\n  rw [left_leaf, Bool.true_or, right_ok, rel_ok, sig_ok.1, sig_ok.2.1, sig_ok.2.2]\n  rfl"
+        )
+    }
+
+    fn elf_fetch_before(&self, base: u64, lo: u64) -> String {
+        format!(
+            "/-- The fetch that straddles the region's start. -/\n\
+theorem fetch_before : fetchG getL {} ({} - 2) = fetchG getR {} ({} - 2) := by\n  decide +kernel\n\n",
+            hex(base),
+            hex(lo),
+            hex(base),
+            hex(lo)
+        )
+    }
+
+    fn elf_hfetch_proof(&self, jlo: u64, len: u64) -> String {
+        format!(
+            "  rw [region_eq] at h; rw [fetchL, fetchR]\n  exact fetchG_eq_outside (JLO := {}) (len := {len}) (by decide) (by decide) (by decide)\n    (by decide) (fun _ hj => getL_getR hj) fetch_before pc h",
+            hex(jlo)
+        )
+    }
+
+    fn elf_invm_expr(&self, _p: &str) -> String {
+        "InvM E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry Z".into()
+    }
+
+    fn elf_l4_proof(&self, p: &str, rd_arg: &str) -> String {
+        format!(
+            "  ⟨imageLoaded_of (img := imgL) fun i hi => byteL i (imgL_size ▸ hi),\n    imageLoaded_of (img := imgR) fun i hi => byteR i (imgR_size ▸ hi),\n    refineMR T {p}.RegionOk.region_ok tab_ok outs_ok zone_ok bindL bindR dom_ok\n      entry_ok hfetch (fun _ _ => fullDom_mem _) (agm_initial h aux entry_eq same_bytes fp)\n      hsafe hterm hcfi hentry {rd_arg} hmiss hsys⟩"
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn cfi_body(
+        &self,
+        tcs: &[(u64, u64)],
+        base: u64,
+        t0: u64,
+        tsz: u64,
+        fsize: u64,
+        d: u64,
+        _lo: u64,
+        _sites_l: &str,
+    ) -> String {
+        let mut walks = String::new();
+        for (i, (a, b)) in tcs.iter().enumerate() {
+            let _ = writeln!(
+                walks,
+                "theorem walk_{i} : walkT (chkLeaf {} {} {} {fsize} D 0 {a2} {b2}) {a2} {b2} {d} origTree 0 0 = true := by\n  decide +kernel\n",
+                hex(base),
+                hex(t0),
+                hex(tsz),
+                a2 = hex(*a),
+                b2 = hex(*b)
+            );
+        }
+        let _ = writeln!(
+            walks,
+            "theorem walks (x : Nat) (h1 : {} ≤ x) (h2 : x < {} + {}) : ∃ lo hi, lo ≤ x ∧ x < hi ∧\n    walkT (chkLeaf {} {} {} {fsize} D 0 lo hi) lo hi {d} origTree 0 0 = true := by",
+            hex(t0),
+            hex(t0),
+            hex(tsz),
+            hex(base),
+            hex(t0),
+            hex(tsz)
+        );
+        pick_chain(&mut walks, tcs, "walk");
+        let _ = write!(
+            walks,
+            "\n\ntheorem getL_tree : getL = treeGet {d} origTree {} {} {fsize} := by\n  funext j; rfl\n\n\
+/-- **The strict scan**: no static successor of any pc of the original's text lies in the\n    region. -/\n\
+theorem scan_strict (pc : Word) : cfiOk imgL.fetch (regionDL fnL []) 0 pc = true := by\n  \
+rw [regD, fetchL, getL_tree]\n  \
+exact cfiOk_of_walks (by decide) (by decide) (by decide) (by decide) (by decide) walks pc\n\n\
+theorem scan (pc : Word) : cfiOk imgL.fetch (regionDL fnL []) fnL.entry pc = true :=\n  \
+cfiOk_strict _ (by rw [regD]; decide) (scan_strict pc)",
+            hex(t0),
+            hex(tsz)
+        );
+        walks
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn hyps_body(
+        &self,
+        p: &str,
+        base: u64,
+        lo: u64,
+        len: u64,
+        nw: u64,
+        nh: u64,
+        sites_l: &str,
+        entry: u64,
+        free: &str,
+        pre_param: &str,
+        pre_arg: &str,
+    ) -> String {
+        format!(
+            "/-- The call sites: the `jalr ra` of each `auipc ra` + `jalr ra` pair targeting the entry. -/\n\
+def callSites : List Word := {sites_l}\n\n\
+theorem fnL_entry : fnL.entry = {lo_h} := by decide +kernel\n\n\
+theorem calls_all : callSites.all (callOk (fetchG getL {base_h}) [({lo_h}, {len})]) = true := by\n  \
+decide +kernel\n\n\
+theorem calls_ok : ∀ pc ∈ callSites, callOk imgL.fetch (regionDL fnL []) pc = true := by\n  \
+rw [region_eq, fetchL]; exact List.all_eq_true.mp calls_all\n\n\
+theorem region_scan : scan4 (regionOk (fetchG getL {base_h}) [({lo_h}, {len})] {lo_h}) {lo_h} {nw} = true := by\n  \
+decide +kernel\n\n\
+theorem region_ok' : ∀ pc, (regionDL fnL []).mem pc → (pc - fnL.entry).toNat % 4 = 0 →\n    \
+regionOk imgL.fetch (regionDL fnL []) fnL.entry pc = true := by\n  \
+rw [region_eq, fetchL, fnL_entry]; exact scan4_region region_scan (by decide)\n\n\
+{free}\n\
+theorem entry_mem : (regionDL fnL []).mem fnL.entry := by rw [region_eq, fnL_entry]; decide\n\n\
+theorem zero_out : ¬ (regionDL fnL []).mem 0 := by rw [region_eq]; decide\n\n\
+/-- The process starts outside the region. -/\n\
+theorem entry_out : ¬ (regionDL fnL []).mem elfL.entry := by\n  \
+rw [region_eq, show elfL.entry = {entry_h} from rfl]; decide\n\n\
+theorem init_out {{inL : Linux.Input}} {{chL : LinuxRV64.Choice}} {{fp : NoCompiler.Reg → Word}} :\n    \
+EntInv (regionDL fnL []) fnL.entry (initM elfL inL chL fp) :=\n  \
+entInv_of_out entry_out\n\n\
+/-- **H-entry**, from the checks, the strict scan, H-dyn and the input contracts H-call and\n    H-callsp. -/\n\
+theorem entry (E : SysEnv) {{inL : Linux.Input}} {{chL : LinuxRV64.Choice}}\n    \
+(fp : NoCompiler.Reg → Word) (T : Typed.TokEnv)\n    \
+(hdyn : DynHyp E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry)\n    \
+(hcall : CallHyp E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry callSites)\n    \
+(hsp : CallSpHyp E imgL fullDom (initM elfL inL chL fp) callSites){pre_param} :\n    \
+EntryHypM E imgL fullDom (initM elfL inL chL fp) fnL T :=\n  \
+entryHyp_of_scanP T (cfiHyp_of_scan {p}.Cfi.scan ({p}.Cfi.atEntry0 inL chL fp) hdyn)\n    \
+{p}.Cfi.scan_strict zero_out region_ok' calls_ok {pre_arg} entry_mem init_out hcall hsp\n\n\
+theorem noEcall_scan : scan2 (noEcall (fetchG getL {base_h})) {lo_h} {nh} = true := by\n  \
+decide +kernel\n\n\
+theorem noEcall_ok : ∀ pc, (regionDL fnL []).mem pc → noEcall imgL.fetch pc = true := by\n  \
+rw [region_eq, fetchL]\n  \
+exact scan2_region noEcall_scan (by decide) (by decide) fun _ => noEcall_fetchG_odd\n\n\
+/-- **H-sys**, from environment locality (environment assumption) and the input contract\n    H-sysmiss. -/\n\
+theorem sys (E : SysEnv) {{inL : Linux.Input}} {{chL : LinuxRV64.Choice}}\n    \
+(fp : NoCompiler.Reg → Word) (hloc : EnvLocal E linuxFoot)\n    \
+(hmiss : SysMissHyp E imgL fullDom (initM elfL inL chL fp) linuxFoot Z) :\n    \
+SysHypM E imgL imgR fullDom (initM elfL inL chL fp) Z :=\n  \
+sysHyp_of_local hloc hmiss noEcall_ok hfetch",
+            lo_h = hex(lo),
+            base_h = hex(base),
+            entry_h = hex(entry),
+        )
+    }
+
+    fn multi_hfetch_proof(
+        &self,
+        p1: &str,
+        base: u64,
+        rs: &[(u64, u64)],
+        prevs: &[String],
+    ) -> String {
+        let win = rs
+            .iter()
+            .map(|(lo, hi)| format!("({}, {})", hex(lo - base), hi - lo))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let ps = prevs.join(", ");
+        format!(
+            "  rw [{p1}.Elf.fetchL, fetchR]\n  refine fetchG_eq_outside_list (ps := [{ps}]) (by decide) (by decide) (by decide)\n    (win := [{win}]) (by decide) (fun j hj => ?_) ?_ pc h\n  · simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at hj\n    apply getL_getR <;> omega\n  · simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq,\n      implies_true, and_true]\n    all_goals decide +kernel"
+        )
     }
 
     fn straddle_prev(&self, r_lo: u64) -> Option<u64> {

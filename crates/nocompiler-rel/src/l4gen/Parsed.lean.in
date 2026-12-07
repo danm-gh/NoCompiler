@@ -15,11 +15,11 @@ noncomputable def getO (i : Nat) : Option UInt8 := if i < @FS@ then getP @D@ ori
 noncomputable def readO : Nat → Nat → Nat := readBytesLEFrom getO
 
 theorem parsed_headers :
-    parseElfHeaders linux4K 243 @FS@ readO = some ⟨@ENTRY@, @PHDR@, @PHNUM@, segs⟩ := by
+    parseElfHeaders @PAGERULES@ @EMACHINE@ @FS@ readO = some ⟨@ENTRY@, @PHDR@, @PHNUM@, segs⟩ := by
   decide +kernel
 
 /-- **The original parses to `elfL`.** -/
-theorem elfL_parsed : elfL.ParsedFor linux4K 243 :=
+theorem elfL_parsed : elfL.ParsedFor @PAGERULES@ @EMACHINE@ :=
   ElfHeaders.parsedFor (headers := ⟨@ENTRY@, @PHDR@, @PHNUM@, segs⟩) bytesL_size
     (fun i n _ => readBytesLE_eq_of_get fun j _ _ => by
       simp only [bytesL, treeBytes_get, origSize_eq, getO])

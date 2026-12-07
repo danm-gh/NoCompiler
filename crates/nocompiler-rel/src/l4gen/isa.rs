@@ -10,11 +10,49 @@ use super::{Text, deadstack};
 
 /// ELF `e_machine` for RISC-V (`EM_RISCV`).
 pub(crate) const EM_RISCV: u16 = 243;
+/// ELF `e_machine` for AArch64 (`EM_AARCH64`).
+pub(crate) const EM_AARCH64: u16 = 183;
+
+/// Static Lean template configuration for one ISA, parameterizing the single shared template set
+/// under `l4gen/*.lean.in` and `l4multi/*.lean.in`.
+pub(crate) struct IsaLean {
+    pub(crate) emachine: u16,
+    pub(crate) isa_label: &'static str,
+    pub(crate) page_rules: &'static str,
+    pub(crate) image_type: &'static str,
+    pub(crate) choice_type: &'static str,
+    pub(crate) coupled_pred: &'static str,
+    pub(crate) fp_binder: &'static str,
+    pub(crate) fp_imp_binder: &'static str,
+    pub(crate) fp_arg: &'static str,
+    pub(crate) init_l: &'static str,
+    pub(crate) init_r: &'static str,
+    pub(crate) agm_init: &'static str,
+    pub(crate) region_ok_imports: &'static str,
+    pub(crate) region_ok_opens: &'static str,
+    pub(crate) elf_imports: &'static str,
+    pub(crate) elf_opens: &'static str,
+    pub(crate) cfi_imports: &'static str,
+    pub(crate) cfi_opens: &'static str,
+    pub(crate) hyps_imports: &'static str,
+    pub(crate) hyps_opens: &'static str,
+    pub(crate) addr_imports: &'static str,
+    pub(crate) addr_opens: &'static str,
+    pub(crate) main_imports: &'static str,
+    pub(crate) main_opens: &'static str,
+    pub(crate) multi_elf_imports: &'static str,
+    pub(crate) multi_elf_opens: &'static str,
+    pub(crate) no_sys_name: &'static str,
+    #[allow(dead_code)]
+    pub(crate) seg_of_eq_name: &'static str,
+}
 
 /// Per-ISA operations for single- and multi-region L4 generation.
 pub(crate) trait L4Isa: Sync {
     /// `--target` value passed to `nocompiler-rel prove`.
     fn target_name(&self) -> &'static str;
+    /// Static Lean template strings for this ISA.
+    fn lean(&self) -> &'static IsaLean;
     /// Comma-separated list of all observed registers when no dead-register map is used.
     fn all_outs(&self) -> &'static str;
     /// Comma-separated list of ABI-kept + result registers when a dead-register map closes.
@@ -43,7 +81,7 @@ pub(crate) trait L4Isa: Sync {
         sites.iter().map(|s| s + 4).collect()
     }
     /// Scan the text segment for call sites and precheck failures (CFI static entries,
-    /// fall-throughs, call-site alignment, immediate-pair address materialization).
+    /// fall-throughs, call-site alignment, address materialization).
     fn precheck_text(&self, text: &Text, lo: u64, hi: u64) -> (BTreeSet<u64>, Vec<String>);
     /// Forward dead-register map from return sites (if supported and closed).
     fn dead_map(
@@ -90,6 +128,55 @@ pub(crate) trait L4Isa: Sync {
         cand: &str,
         infer: &str,
     ) -> Result<String, String>;
+    /// Emit per-fact `pre_ok_k` and `sig_pre` theorems for `RegionOk.lean`.
+    fn sig_pre_thms(&self, cert: &str) -> Result<String, String>;
+    /// Body of `RegionOk.lean` (`left_ok`..`region_ok`).
+    fn region_ok_body(&self, sig_pre: &str) -> String;
+    /// Optional straddling-fetch theorem before `getL_getR` in `Elf.lean`.
+    fn elf_fetch_before(&self, base: u64, lo: u64) -> String;
+    /// Proof body of `hfetch` in `Elf.lean`.
+    fn elf_hfetch_proof(&self, jlo: u64, len: u64) -> String;
+    /// Invariant expression in single-region `ElfL4.lean` / `Main.lean`.
+    fn elf_invm_expr(&self, p: &str) -> String;
+    /// Proof body of `l4` in single-region `ElfL4.lean`.
+    fn elf_l4_proof(&self, p: &str, rd_arg: &str) -> String;
+    /// Walk theorems and `scan` theorems in `Cfi.lean`.
+    #[allow(clippy::too_many_arguments)]
+    fn cfi_body(
+        &self,
+        tcs: &[(u64, u64)],
+        base: u64,
+        t0: u64,
+        tsz: u64,
+        fsize: u64,
+        d: u64,
+        lo: u64,
+        sites_l: &str,
+    ) -> String;
+    /// Body of `Hyps.lean` (call sites, region scan, entry, noEcall/noSvc, sys).
+    #[allow(clippy::too_many_arguments)]
+    fn hyps_body(
+        &self,
+        p: &str,
+        base: u64,
+        lo: u64,
+        len: u64,
+        nw: u64,
+        nh: u64,
+        sites_l: &str,
+        entry: u64,
+        free: &str,
+        pre_param: &str,
+        pre_arg: &str,
+    ) -> String;
+    /// Proof body of `hfetchD` in `l4multi/Elf.lean`.
+    fn multi_hfetch_proof(
+        &self,
+        p1: &str,
+        base: u64,
+        rs: &[(u64, u64)],
+        prevs: &[String],
+    ) -> String;
     /// Previous PC whose fetch could straddle `r_lo` (`Some(r_lo - 2)` for variable-width RV64C;
     /// `None` for fixed-width 4-byte AArch64).
     fn straddle_prev(&self, r_lo: u64) -> Option<u64>;
@@ -99,8 +186,9 @@ pub(crate) trait L4Isa: Sync {
 pub(crate) fn isa_for_machine(machine: u16) -> Result<&'static dyn L4Isa, String> {
     match machine {
         EM_RISCV => Ok(&super::rv64::RV64_ISA),
+        EM_AARCH64 => Ok(&super::a64::A64_ISA),
         m => Err(format!(
-            "unsupported ELF e_machine {m}: expected RISC-V (243)"
+            "unsupported ELF e_machine {m}: expected RISC-V (243) or AArch64 (183)"
         )),
     }
 }

@@ -112,6 +112,7 @@ impl MultiSpec {
         let elf_path = fs::canonicalize(&self.elf).map_err(|e| format!("{}: {e}", self.elf))?;
         let elf = parse_elf(fs::read(&elf_path).map_err(|e| format!("{}: {e}", self.elf))?)?;
         let isa = crate::l4gen::isa::isa_for_machine(elf.machine)?;
+        let lean = isa.lean();
         let mut rs = self
             .regions
             .iter()
@@ -274,19 +275,22 @@ impl MultiSpec {
             );
             let _ = writeln!(
                 rhyps,
-                "    (hdyn{k} : DynHyp E imgL fullDom (initM elfL inL chL fp)\n      \
+                "    (hdyn{k} : DynHyp E imgL fullDom ({init_l})\n      \
                  (regionDL {q}.R.fnL []) {q}.R.fnL.entry)\n    \
-                 (hcall{k} : CallHyp E imgL fullDom (initM elfL inL chL fp)\n      \
+                 (hcall{k} : CallHyp E imgL fullDom ({init_l})\n      \
                  (regionDL {q}.R.fnL []) {q}.R.fnL.entry {q}.Hyps.callSites)\n    \
-                 (hcallsp{k} : CallSpHyp E imgL fullDom (initM elfL inL chL fp) {q}.Hyps.callSites)"
+                 (hcallsp{k} : CallSpHyp E imgL fullDom ({init_l}) {q}.Hyps.callSites)",
+                init_l = lean.init_l
             );
             let _ = writeln!(
                 cfis,
-                "    · exact cfiHyp_of_scan {q}.Cfi.scan ({q}.Cfi.atEntry0 inL chL fp) hdyn{k}"
+                "    · exact cfiHyp_of_scan {q}.Cfi.scan ({q}.Cfi.atEntry0 inL chL{fp_arg}) hdyn{k}",
+                fp_arg = lean.fp_arg
             );
             let _ = writeln!(
                 entries,
-                "    · exact {q}.Hyps.entry E fp T hdyn{k} hcall{k} hcallsp{k}"
+                "    · exact {q}.Hyps.entry E{fp_arg} T hdyn{k} hcall{k} hcallsp{k}",
+                fp_arg = lean.fp_arg
             );
         }
         let chain = (2..=n).fold("e1".to_owned(), |a, k| format!("({a}).trans e{k}"));
@@ -320,10 +324,27 @@ impl MultiSpec {
             },
             "\n",
         );
+        let rs_bounds: Vec<(u64, u64)> = rs.iter().map(|r| (r.lo, r.hi)).collect();
         let vars: Vec<(&str, String)> = vec![
             ("P", p.clone()),
             ("P1", p1.clone()),
             ("N", n.to_string()),
+            ("MULTI_ELF_IMPORTS", lean.multi_elf_imports.to_owned()),
+            ("MULTI_ELF_OPENS", lean.multi_elf_opens.to_owned()),
+            ("IMGTYPE", lean.image_type.to_owned()),
+            ("PAGERULES", lean.page_rules.to_owned()),
+            ("CHOICETYPE", lean.choice_type.to_owned()),
+            ("COUPLED", lean.coupled_pred.to_owned()),
+            ("FPBINDER", lean.fp_binder.to_owned()),
+            ("FPARG", lean.fp_arg.to_owned()),
+            ("INITL", lean.init_l.to_owned()),
+            ("INITR", lean.init_r.to_owned()),
+            ("AGMINIT", lean.agm_init.to_owned()),
+            ("NOSYSNAME", lean.no_sys_name.to_owned()),
+            (
+                "MULTI_HFETCH",
+                isa.multi_hfetch_proof(&p1, base, &rs_bounds, &prevs),
+            ),
             ("ELFNAME", self.elf.clone()),
             ("REGIONLIST", list),
             (

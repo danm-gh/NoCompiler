@@ -20,6 +20,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
+mod a64;
 mod deadstack;
 mod deadx;
 pub(crate) mod export;
@@ -419,7 +420,7 @@ fn chunks(lo: u64, hi: u64, c: u64) -> Vec<(u64, u64)> {
 }
 
 /// The by-cases chain picking the walk of a chunk: `walks x h1 h2 : ∃ lo hi, …`.
-fn pick_chain(out: &mut String, cs: &[(u64, u64)], walk: &str) {
+pub(super) fn pick_chain(out: &mut String, cs: &[(u64, u64)], walk: &str) {
     let n = cs.len();
     for (i, (a, b)) in cs.iter().enumerate() {
         if i + 1 < n {
@@ -915,15 +916,17 @@ impl L4Args {
         );
         let sha = sha256_hex(&elf.bytes);
         let (t0, tsz, base) = (ts.off, ts.filesz, ts.vaddr);
+        let lean = isa.lean();
         // H-pre and H-rdz: checked (`freePre`, `noFpR`) when the signatures allow, else input
         // contracts.
         let (sig_l, sig_r) = sig_lines(&stage1)?;
         let (free, nofp) = (free_pre(&sig_l), no_fp(&sig_r));
         let contract = |b: bool, s: &str| if b { String::new() } else { s.to_owned() };
-        let pre_param = contract(
-            free,
-            "\n    (hpre : PreHyp E imgL fullDom (initM elfL inL chL fp) fnL T)",
+        let pre_param_str = format!(
+            "\n    (hpre : PreHyp E imgL fullDom ({}) fnL T)",
+            lean.init_l
         );
+        let pre_param = contract(free, &pre_param_str);
         let rd_param = contract(
             nofp,
             "\n    (hrd : RdHyp E imgL fullDom (initM elfL inL chL fp) fnL fnR T Z)",
@@ -937,9 +940,79 @@ impl L4Args {
                 v.iter().map(|x| hex(*x)).collect::<Vec<_>>().join(", ")
             )
         };
+        let sig_pre_str = match &cert {
+            Some(c) => isa.sig_pre_thms(c)?,
+            None => String::new(),
+        };
+        let free_str = if free {
+            "theorem free_ok : freePre fnL.sig = true := by decide +kernel\n".to_owned()
+        } else {
+            String::new()
+        };
+        let pre_arg = if free {
+            "(preHyp_of_free free_ok)"
+        } else {
+            "hpre"
+        };
+        let rd_arg = if nofp {
+            "(rdHyp_of_noFp _ _ _ _ noFp_ok)"
+        } else {
+            "hrd"
+        };
+        let tcs = chunks(t0, t0 + tsz, TEXT_CHUNK);
+        let cfi_body = isa.cfi_body(&tcs, base, t0, tsz, fsize, d, lo, &sites_l);
+        let hyps_body = isa.hyps_body(
+            &p,
+            base,
+            lo,
+            len,
+            len / 4,
+            len / 2,
+            &sites_l,
+            elf.entry,
+            &free_str,
+            &pre_param,
+            pre_arg,
+        );
+        let fp_binder_at0 = if lean.fp_binder.is_empty() {
+            String::new()
+        } else {
+            format!(" {}", lean.fp_binder.trim_end())
+        };
         let g = Gen {
             vars: vec![
                 ("P", p.clone()),
+                ("EMACHINE", lean.emachine.to_string()),
+                ("ISALABEL", lean.isa_label.to_owned()),
+                ("PAGERULES", lean.page_rules.to_owned()),
+                ("IMGTYPE", lean.image_type.to_owned()),
+                ("CHOICETYPE", lean.choice_type.to_owned()),
+                ("COUPLED", lean.coupled_pred.to_owned()),
+                ("FPBINDER", lean.fp_binder.to_owned()),
+                ("FPBINDER_AT0", fp_binder_at0),
+                ("FPIMP", lean.fp_imp_binder.to_owned()),
+                ("FPARG", lean.fp_arg.to_owned()),
+                ("INITL", lean.init_l.to_owned()),
+                ("INITR", lean.init_r.to_owned()),
+                ("REGIONOK_IMPORTS", lean.region_ok_imports.to_owned()),
+                ("REGIONOK_OPENS", lean.region_ok_opens.to_owned()),
+                ("REGIONOK_BODY", isa.region_ok_body(&sig_pre_str)),
+                ("ELF_IMPORTS", lean.elf_imports.to_owned()),
+                ("ELF_OPENS", lean.elf_opens.to_owned()),
+                ("FETCHBEFORE", isa.elf_fetch_before(base, lo)),
+                ("HFETCHBODY", isa.elf_hfetch_proof(lo - base, len)),
+                ("INVM", isa.elf_invm_expr(&p)),
+                ("ELFL4BODY", isa.elf_l4_proof(&p, rd_arg)),
+                ("CFI_IMPORTS", lean.cfi_imports.to_owned()),
+                ("CFI_OPENS", lean.cfi_opens.to_owned()),
+                ("CFIBODY", cfi_body),
+                ("HYPS_IMPORTS", lean.hyps_imports.to_owned()),
+                ("HYPS_OPENS", lean.hyps_opens.to_owned()),
+                ("HYPSBODY", hyps_body),
+                ("ADDR_IMPORTS", lean.addr_imports.to_owned()),
+                ("ADDR_OPENS", lean.addr_opens.to_owned()),
+                ("MAIN_IMPORTS", lean.main_imports.to_owned()),
+                ("MAIN_OPENS", lean.main_opens.to_owned()),
                 ("ELFPATH", relative(&elf_path, &dir)),
                 ("ELFNAME", path.to_owned()),
                 ("CAND", cand_path.clone()),
@@ -989,13 +1062,7 @@ impl L4Args {
                         None => String::new(),
                     },
                 ),
-                (
-                    "SIGPRE",
-                    match &cert {
-                        Some(c) => sig_pre_thms(c)?,
-                        None => String::new(),
-                    },
-                ),
+                ("SIGPRE", sig_pre_str),
                 (
                     "OBSV",
                     match (&cert, &hand) {
@@ -1025,23 +1092,8 @@ impl L4Args {
                         String::new()
                     },
                 ),
-                (
-                    "FREE",
-                    if free {
-                        "theorem free_ok : freePre fnL.sig = true := by decide +kernel\n".into()
-                    } else {
-                        String::new()
-                    },
-                ),
-                (
-                    "PREARG",
-                    if free {
-                        "(preHyp_of_free free_ok)"
-                    } else {
-                        "hpre"
-                    }
-                    .into(),
-                ),
+                ("FREE", free_str),
+                ("PREARG", pre_arg.into()),
                 ("PREUSE", contract(free, " hpre")),
                 ("PREPARAM", pre_param),
                 (
@@ -1052,15 +1104,7 @@ impl L4Args {
                         String::new()
                     },
                 ),
-                (
-                    "RDARG",
-                    if nofp {
-                        "(rdHyp_of_noFp _ _ _ _ noFp_ok)"
-                    } else {
-                        "hrd"
-                    }
-                    .into(),
-                ),
+                ("RDARG", rd_arg.into()),
                 ("RDUSE", contract(nofp, " hrd")),
                 ("RDPARAM", rd_param),
                 (
@@ -1161,41 +1205,14 @@ impl L4Args {
         let mut elf_in = include_str!("l4gen/Elf.lean.in").replace("@L4THM@", l4thm);
         if stack.is_some() {
             elf_in = elf_in.replacen(
-                "import NoCompiler.Rel.ReplaceMixedDead\n",
-                "import NoCompiler.Rel.ReplaceMixedDead\nimport NoCompiler.Replacement.Mixed.DeadStackScan\n",
+                "@ELF_IMPORTS@\n",
+                "@ELF_IMPORTS@\nimport NoCompiler.Replacement.Mixed.DeadStackScan\n",
                 1,
             );
         }
         write("Elf", g.fill(&elf_in))?;
         write("Parsed", g.fill(include_str!("l4gen/Parsed.lean.in")))?;
-        let tcs = chunks(t0, t0 + tsz, TEXT_CHUNK);
-        let mut walks = String::new();
-        for (i, (a, b)) in tcs.iter().enumerate() {
-            let _ = writeln!(
-                walks,
-                "theorem walk_{i} : walkT (chkLeaf {} {} {} {fsize} D 0 {a2} {b2}) {a2} {b2} {d} origTree 0 0 = true := by\n  decide +kernel\n",
-                hex(base),
-                hex(t0),
-                hex(tsz),
-                a2 = hex(*a),
-                b2 = hex(*b)
-            );
-        }
-        let _ = writeln!(
-            walks,
-            "theorem walks (x : Nat) (h1 : {} ≤ x) (h2 : x < {} + {}) : ∃ lo hi, lo ≤ x ∧ x < hi ∧\n    walkT (chkLeaf {} {} {} {fsize} D 0 lo hi) lo hi {d} origTree 0 0 = true := by",
-            hex(t0),
-            hex(t0),
-            hex(tsz),
-            hex(base),
-            hex(t0),
-            hex(tsz)
-        );
-        pick_chain(&mut walks, &tcs, "walk");
-        write(
-            "Cfi",
-            g.fill(&include_str!("l4gen/Cfi.lean.in").replace("@WALKS@", &walks)),
-        )?;
+        write("Cfi", g.fill(include_str!("l4gen/Cfi.lean.in")))?;
         let hyps_dead = if dead.is_some() || stack.is_some() {
             include_str!("l4gen/HypsDead.lean.in")
         } else {
@@ -1427,31 +1444,9 @@ fn region_words(stage: &str, side: &str, lo: u64, len: u64) -> Result<Vec<u32>, 
     Ok(words)
 }
 
-/// `RegionOk`: one kernel `decide` per entry fact of the certificate (`pre_ok_k`; one `decide`
-/// over all of them can exceed the memory cap), combined into `sig_pre`.
-fn sig_pre_thms(cert: &str) -> Result<String, String> {
-    let (_, pres) = split_list(cert, "pre := [", "pre")?;
-    let mut t = String::new();
-    let mut names = Vec::new();
-    for k in 0..pres.len() {
-        t += &format!(
-            "theorem pre_ok_{k} : (sigEntails fnL.sig pre_{k} || sigEntails fnR.sig pre_{k}) = true := by\n  decide +kernel\n\n"
-        );
-        names.push(format!("pre_ok_{k}"));
-    }
-    let list: Vec<String> = (0..pres.len()).map(|k| format!("pre_{k}")).collect();
-    t += &format!(
-        "theorem sig_pre : sigPreOk2 fnL.sig fnR.sig cert.pre = true := by\n  unfold sigPreOk2\n  rw [show cert.pre = [{}] from rfl]\n  simp only [List.all_cons, List.all_nil{}{}]\n",
-        list.join(", "),
-        names.iter().map(|n| format!(", {n}")).collect::<String>(),
-        ", Bool.and_true"
-    );
-    Ok(t)
-}
-
 /// The list after `key` (`key` ends with `[`) in `cert`: its items (split at top-level commas),
 /// and `cert` with the items replaced by `{name}_k`.
-fn split_list(cert: &str, key: &str, name: &str) -> Result<(String, Vec<String>), String> {
+pub(super) fn split_list(cert: &str, key: &str, name: &str) -> Result<(String, Vec<String>), String> {
     let i = cert
         .find(key)
         .ok_or(format!("no `{key}` in the certificate"))?
@@ -1486,16 +1481,25 @@ fn split_list(cert: &str, key: &str, name: &str) -> Result<(String, Vec<String>)
     ))
 }
 
-/// The left and the right signature lines of `Stage1.lean` (the line after each `def sig_… : Sig
-/// :=`, left export first).
+/// The left and the right signature bodies of `Stage1.lean` (either inline after `def sig_… : Sig
+/// :=` or on the following line, left export first).
 fn sig_lines(stage1: &str) -> Result<(String, String), String> {
     let ls: Vec<&str> = stage1.lines().collect();
-    let v: Vec<String> = ls
-        .iter()
-        .enumerate()
-        .filter(|(_, l)| l.starts_with("def sig_") && l.trim_end().ends_with(": Sig :="))
-        .filter_map(|(i, _)| ls.get(i + 1).map(|l| l.trim().to_owned()))
-        .collect();
+    let mut v = Vec::new();
+    for (i, l) in ls.iter().enumerate() {
+        if !l.starts_with("def sig_") {
+            continue;
+        }
+        let Some((_, tail)) = l.split_once(": Sig :=") else {
+            continue;
+        };
+        let tail = tail.trim();
+        if !tail.is_empty() {
+            v.push(tail.to_owned());
+        } else if let Some(next) = ls.get(i + 1) {
+            v.push(next.trim().to_owned());
+        }
+    }
     match v.as_slice() {
         [l, r, ..] => Ok((l.clone(), r.clone())),
         _ => Err("Stage1.lean: no left and right signature".into()),
