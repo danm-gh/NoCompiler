@@ -60,8 +60,8 @@ theorem sum6_meets_hand (T : TokEnv) : Meets code D fn.entry T sig := by
     have : ι 2 - 1 ≠ 0 := fun h => h2 (by rw [h]; rfl)
     omega
 
-/-- The opt-in native mode: each part by `native_decide` (adds `Lean.ofReduceBool`). -/
 set_option nocompiler.native true in
+/-- The opt-in native mode: each part by `native_decide` (adds `Lean.ofReduceBool`). -/
 theorem sum_meets_native (T : TokEnv) : Meets code D fn.entry T sig := by
   nocompiler_safe fn
 
