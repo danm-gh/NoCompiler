@@ -141,16 +141,10 @@ def elfSha256 : String := \"{sha}\"
 /-- The text segment (file offset {t0}, {tsz} bytes at {base}) as a code image. -/
 noncomputable def imgL : RV64Mixed.Image := textImage elfBytes {base} {t0} {tsz}
 
-noncomputable def getL (j : Nat) : Option Byte :=
-  if j < {tsz} then (if {t0} + j < {fsize} then getP {d} elfTree ({t0} + j) else none).map toByte
-  else none
+noncomputable def getL : Nat → Option Byte := treeGet {d} elfTree {t0} {tsz} elfSize
 
-theorem imgL_get : (fun j => imgL.bytes[j]?) = getL := by
-  funext j
-  simp only [imgL, textImage_get, elfBytes, treeBytes_get, elfSize_eq, getL]
-
-theorem fetchL : imgL.fetch = fetchG getL {base} := by
-  rw [fetch_eq_fetchG, imgL_get]; rfl
+theorem fetchL : imgL.fetch = fetchG getL {base} :=
+  fetch_textImage_tree {d} elfSize elfTree {base} {t0} {tsz}
 ",
         sha = sha256_hex(&elf.bytes),
         t0 = hex(ts.off),

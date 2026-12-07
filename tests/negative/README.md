@@ -1,8 +1,9 @@
 # Negative tests
 
 `cases.toml` lists inputs that NoCompiler must reject, with positive controls, and the runner
-`nocompiler-negatives` (crate `crates/nocompiler-negatives`) checks them. CI runs it in the `core`
-job (step "Negative tests") after `lake build`.
+`nocompiler-negatives` (crate `crates/nocompiler-negatives`) checks them. CI runs it in the `rel-tests`
+job, part of `core` (step "Negative tests"), after `lake build RelTests`; the TypedTests
+modules are built by the `lean-tests` job.
 
 ```
 cargo build --release -p nocompiler-cli -p nocompiler-rel -p nocompiler-typed -p nocompiler-negatives
