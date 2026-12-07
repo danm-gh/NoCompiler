@@ -1,3 +1,4 @@
+import Lean
 import NoCompiler.Rel.HandGoal
 import NoCompiler.Rel.Symbolic.BvEquiv
 open NoCompiler NoCompiler.Rel
@@ -142,18 +143,88 @@ theorem ti_srl_nonneg {x : BitVec 64} (h : 0 ≤ x.toInt) : ((x.sshiftRight 63) 
 
 end RqK
 
+
+namespace RqK
+
+/-- `x >>> 31` on a word: its sign bit. -/
+theorem ti_srl31_neg {x : BitVec 32} (h : x.toInt < 0) : (x >>> 31).toInt = 1 := by
+  rw [BitVec.toInt_eq_toNat_cond] at h ⊢
+  rw [BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow]
+  have := x.isLt
+  split at h <;> split <;> simp_all <;> omega
+theorem ti_srl31_nonneg {x : BitVec 32} (h : 0 ≤ x.toInt) : (x >>> 31).toInt = 0 := by
+  rw [BitVec.toInt_eq_toNat_cond] at h ⊢
+  rw [BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow]
+  have := x.isLt
+  split at h <;> split <;> simp_all <;> omega
+
+end RqK
+
+set_option hygiene false in
+/-- `(x &&& (2^k - 1)#64).toInt = x.toInt % 2^k` for a literal mask. -/
+macro "mask_tac" k:num : tactic => `(tactic| (
+  have hm := Nat.and_two_pow_sub_one_eq_mod (BitVec.toNat x) $k
+  simp only [Nat.reducePow, Nat.reduceSub] at hm
+  rw [BitVec.toInt_eq_toNat_cond, BitVec.toInt_eq_toNat_cond x, BitVec.toNat_and, BitVec.toNat_ofNat]
+  simp only [Nat.reducePow, Nat.reduceMod] at hm ⊢
+  rw [hm]
+  have := x.isLt
+  split <;> split <;> omega))
+
+namespace RqK
+theorem and_mask_1 (x : BitVec 64) : (x &&& 1#64).toInt = x.toInt % 2 := by mask_tac 1
+theorem and_mask_2 (x : BitVec 64) : (x &&& 3#64).toInt = x.toInt % 4 := by mask_tac 2
+theorem and_mask_3 (x : BitVec 64) : (x &&& 7#64).toInt = x.toInt % 8 := by mask_tac 3
+theorem and_mask_4 (x : BitVec 64) : (x &&& 15#64).toInt = x.toInt % 16 := by mask_tac 4
+theorem and_mask_5 (x : BitVec 64) : (x &&& 31#64).toInt = x.toInt % 32 := by mask_tac 5
+theorem and_mask_6 (x : BitVec 64) : (x &&& 63#64).toInt = x.toInt % 64 := by mask_tac 6
+theorem and_mask_7 (x : BitVec 64) : (x &&& 127#64).toInt = x.toInt % 128 := by mask_tac 7
+theorem and_mask_8 (x : BitVec 64) : (x &&& 255#64).toInt = x.toInt % 256 := by mask_tac 8
+theorem and_mask_9 (x : BitVec 64) : (x &&& 511#64).toInt = x.toInt % 512 := by mask_tac 9
+theorem and_mask_10 (x : BitVec 64) : (x &&& 1023#64).toInt = x.toInt % 1024 := by mask_tac 10
+theorem and_mask_11 (x : BitVec 64) : (x &&& 2047#64).toInt = x.toInt % 2048 := by mask_tac 11
+theorem and_mask_12 (x : BitVec 64) : (x &&& 4095#64).toInt = x.toInt % 4096 := by mask_tac 12
+theorem and_mask_13 (x : BitVec 64) : (x &&& 8191#64).toInt = x.toInt % 8192 := by mask_tac 13
+theorem and_mask_14 (x : BitVec 64) : (x &&& 16383#64).toInt = x.toInt % 16384 := by mask_tac 14
+theorem and_mask_15 (x : BitVec 64) : (x &&& 32767#64).toInt = x.toInt % 32768 := by mask_tac 15
+theorem and_mask_16 (x : BitVec 64) : (x &&& 65535#64).toInt = x.toInt % 65536 := by mask_tac 16
+theorem and_mask_17 (x : BitVec 64) : (x &&& 131071#64).toInt = x.toInt % 131072 := by mask_tac 17
+theorem and_mask_18 (x : BitVec 64) : (x &&& 262143#64).toInt = x.toInt % 262144 := by mask_tac 18
+theorem and_mask_19 (x : BitVec 64) : (x &&& 524287#64).toInt = x.toInt % 524288 := by mask_tac 19
+theorem and_mask_20 (x : BitVec 64) : (x &&& 1048575#64).toInt = x.toInt % 1048576 := by mask_tac 20
+theorem and_mask_21 (x : BitVec 64) : (x &&& 2097151#64).toInt = x.toInt % 2097152 := by mask_tac 21
+theorem and_mask_22 (x : BitVec 64) : (x &&& 4194303#64).toInt = x.toInt % 4194304 := by mask_tac 22
+theorem and_mask_23 (x : BitVec 64) : (x &&& 8388607#64).toInt = x.toInt % 8388608 := by mask_tac 23
+theorem and_mask_24 (x : BitVec 64) : (x &&& 16777215#64).toInt = x.toInt % 16777216 := by mask_tac 24
+theorem and_mask_25 (x : BitVec 64) : (x &&& 33554431#64).toInt = x.toInt % 33554432 := by mask_tac 25
+theorem and_mask_26 (x : BitVec 64) : (x &&& 67108863#64).toInt = x.toInt % 67108864 := by mask_tac 26
+theorem and_mask_27 (x : BitVec 64) : (x &&& 134217727#64).toInt = x.toInt % 134217728 := by mask_tac 27
+theorem and_mask_28 (x : BitVec 64) : (x &&& 268435455#64).toInt = x.toInt % 268435456 := by mask_tac 28
+theorem and_mask_29 (x : BitVec 64) : (x &&& 536870911#64).toInt = x.toInt % 536870912 := by mask_tac 29
+theorem and_mask_30 (x : BitVec 64) : (x &&& 1073741823#64).toInt = x.toInt % 1073741824 := by mask_tac 30
+theorem and_mask_31 (x : BitVec 64) : (x &&& 2147483647#64).toInt = x.toInt % 2147483648 := by mask_tac 31
+
+end RqK
+
 syntax "rq_disch" : tactic
+syntax "rq_disch_body" : tactic
 macro_rules
-  | `(tactic| rq_disch) => `(tactic| (
-      (try simp (disch := rq_disch) only [RqK.ti_add, RqK.ti_add32, RqK.ti_srl_neg, RqK.ti_srl_nonneg, RqK.ti_mul, RqK.ti_sra, RqK.ti_sext,
-        RqK.ti_setw, BitVec.toInt_ofNat, BitVec.reduceToInt, BitVec.sshiftRight', BitVec.reduceSetWidth, BitVec.reduceAnd, BitVec.reduceToNat, BitVec.add_zero, BitVec.setWidth_setWidth_of_le, Int.reducePow, Nat.reducePow, Int.reduceBmod,
+  | `(tactic| rq_disch_body) => `(tactic| (
+      (try simp (config := { maxDischargeDepth := 12 }) (disch := rq_disch) only [RqK.ti_add, RqK.ti_add32, RqK.ti_srl31_neg, RqK.ti_srl31_nonneg, RqK.and_mask_1, RqK.and_mask_2, RqK.and_mask_3, RqK.and_mask_4, RqK.and_mask_5, RqK.and_mask_6, RqK.and_mask_7, RqK.and_mask_8, RqK.and_mask_9, RqK.and_mask_10, RqK.and_mask_11, RqK.and_mask_12, RqK.and_mask_13, RqK.and_mask_14, RqK.and_mask_15, RqK.and_mask_16, RqK.and_mask_17, RqK.and_mask_18, RqK.and_mask_19, RqK.and_mask_20, RqK.and_mask_21, RqK.and_mask_22, RqK.and_mask_23, RqK.and_mask_24, RqK.and_mask_25, RqK.and_mask_26, RqK.and_mask_27, RqK.and_mask_28, RqK.and_mask_29, RqK.and_mask_30, RqK.and_mask_31, RqK.ti_srl_neg, RqK.ti_srl_nonneg, RqK.ti_mul, RqK.ti_sra, RqK.ti_sext,
+        RqK.ti_setw, BitVec.ofNat_eq_ofNat, BitVec.toInt_ofNat, BitVec.reduceToInt, BitVec.sshiftRight', BitVec.reduceSetWidth, BitVec.reduceAnd, BitVec.reduceToNat, BitVec.add_zero, BitVec.setWidth_setWidth_of_le, Int.reducePow, Nat.reducePow, Int.reduceBmod,
         Int.reduceNeg, Int.reduceDiv]) <;> omega))
+
+open Lean Elab Tactic in
+/-- The discharger of `rq_int`, without error recovery: a side goal `omega` cannot prove fails
+    the rewrite (in recovery mode `omega` would log the error and close the goal with `sorry`). -/
+elab_rules : tactic
+  | `(tactic| rq_disch) => do withoutRecover (evalTactic (← `(tactic| rq_disch_body)))
 
 /-- Words to integers in `h`, then `omega`. -/
 macro "rq_int" h:ident : tactic => `(tactic| (
-  simp only [RqK.beq_false, RqK.beq_true, RqK.slt_true, RqK.slt_false] at $h:ident
-  simp (disch := rq_disch) only [RqK.ti_add, RqK.ti_add32, RqK.ti_srl_neg, RqK.ti_srl_nonneg, RqK.ti_mul, RqK.ti_sra, RqK.ti_sext, RqK.ti_setw,
-    BitVec.toInt_ofNat, BitVec.reduceToInt, BitVec.sshiftRight', BitVec.reduceSetWidth, BitVec.reduceAnd, BitVec.reduceToNat, BitVec.add_zero, BitVec.setWidth_setWidth_of_le, Int.reducePow, Nat.reducePow, Int.reduceBmod, Int.reduceNeg,
+  try simp only [RqK.beq_false, RqK.beq_true, RqK.slt_true, RqK.slt_false, BitVec.ofNat_eq_ofNat] at $h:ident
+  simp (config := { maxDischargeDepth := 12 }) (disch := rq_disch) only [RqK.ti_add, RqK.ti_add32, RqK.ti_srl31_neg, RqK.ti_srl31_nonneg, RqK.and_mask_1, RqK.and_mask_2, RqK.and_mask_3, RqK.and_mask_4, RqK.and_mask_5, RqK.and_mask_6, RqK.and_mask_7, RqK.and_mask_8, RqK.and_mask_9, RqK.and_mask_10, RqK.and_mask_11, RqK.and_mask_12, RqK.and_mask_13, RqK.and_mask_14, RqK.and_mask_15, RqK.and_mask_16, RqK.and_mask_17, RqK.and_mask_18, RqK.and_mask_19, RqK.and_mask_20, RqK.and_mask_21, RqK.and_mask_22, RqK.and_mask_23, RqK.and_mask_24, RqK.and_mask_25, RqK.and_mask_26, RqK.and_mask_27, RqK.and_mask_28, RqK.and_mask_29, RqK.and_mask_30, RqK.and_mask_31, RqK.ti_srl_neg, RqK.ti_srl_nonneg, RqK.ti_mul, RqK.ti_sra, RqK.ti_sext, RqK.ti_setw,
+    BitVec.ofNat_eq_ofNat, BitVec.toInt_ofNat, BitVec.reduceToInt, BitVec.sshiftRight', BitVec.reduceSetWidth, BitVec.reduceAnd, BitVec.reduceToNat, BitVec.add_zero, BitVec.setWidth_setWidth_of_le, Int.reducePow, Nat.reducePow, Int.reduceBmod, Int.reduceNeg,
     Int.reduceDiv] at $h:ident))
 
 
