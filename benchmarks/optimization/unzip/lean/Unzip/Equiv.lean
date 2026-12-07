@@ -314,4 +314,40 @@ theorem seg_H1 {l r : Arm64.State} (h : Cut 0x21cbf8#64 0x21cb54#64 l r) : SegOk
     refine fwd_end (outR (by decide)) (fun h => by have := (St_inj h).1; simp at this) ?_
     exact .inr (.inr (.inr (.inr (.inl ⟨b, _, _, _, _, _, _, _, _, hb, rfl, rfl⟩))))
 
+/-! ## Segment D: the same epilogue on both sides (`mvn w0, w8`, reload, `ret`) -/
+
+theorem seg_D {l r : Arm64.State} (h : Cut 0x21cc14#64 0x21cb64#64 l r) : SegOk l r := by
+  obtain ⟨b, fl, x8, x9, x10, x19, x20, a, c, hb, rfl, rfl⟩ := h
+  intro l' run
+  have hs := hb.live
+  have w := walk run Seg.start (sL66 _ rfl hs)
+  obtain ⟨h1, h2, w⟩ := walk_if2 w (innerD 0x21cc18#64 (by simp) (by decide) hs)
+    (sL67 _ (by simp) hs)
+  obtain ⟨h3, h4, w⟩ := walk_if2 w (innerD 0x21cc1c#64 (by simp) (by decide) hs)
+    (sL68 _ (by simp) hs)
+  obtain ⟨h5, h6, w⟩ := walk_if2 w (innerD 0x21cc20#64 (by simp) (by decide) hs)
+    (sL69 _ (by simp) hs)
+  have w := walk w (innerD 0x21cc24#64 (by simp) (by decide) hs) (sL70 _ (by simp) hs)
+  simp only [Arm64.State.spAligned, setR_sp, advancePC_sp, St_sp, setR_mem, advancePC_mem,
+    St_mem] at h1 h2 h3 h4 h5 h6
+  have hret := hb.ret
+  have e := walk_end w (fun h => hret.1 (by simpa [rg] using h.1))
+    (fun h => hret.1 (by have := congrArg (·.pc) h; simp [rg] at this; rw [this]; decide))
+  subst e
+  refine fwd Seg.start (sR22 _ rfl hs) ?_
+  refine fwd_if2 (by simpa [Arm64.State.spAligned] using h1) (by simpa using h2)
+    (innerDR 0x21cb68#64 (by simp) (by decide) hs) (sR23 _ (by simp) hs) ?_
+  refine fwd_if2 (by simpa [Arm64.State.spAligned] using h3) (by simpa using h4)
+    (innerDR 0x21cb6c#64 (by simp) (by decide) hs) (sR24 _ (by simp) hs) ?_
+  refine fwd_if2 (by simpa [Arm64.State.spAligned] using h5) (by simpa using h6)
+    (innerDR 0x21cb70#64 (by simp) (by decide) hs) (sR25 _ (by simp) hs) ?_
+  refine fwd (innerDR 0x21cb74#64 (by simp) (by decide) hs) (sR26 _ (by simp) hs) ?_
+  refine fwd_end (fun h => hret.2 (by simpa [rg] using h.1))
+    (fun h => hret.2 (by have := congrArg (·.pc) h; simp [rg] at this; rw [this]; decide)) ?_
+  refine .inr (.inr (.inr (.inr (.inr ⟨by simp [rg], by simp, by simp, by simp, ?_, ?_, ?_⟩))))
+  · intro j h9 h10
+    simp [St, rg, h9, h10]
+  · simpa [rg] using hret.1
+  · simpa [rg] using hret.2
+
 end NoCompiler.Unzip.Code
