@@ -1,6 +1,6 @@
 import Unzip.Prog.Final
 import Unzip.Prog.Frame
-import Unzip.Prog.ProfAll
+import Unzip.Prog.ProfSegs
 
 /-!
 # unzip, the whole process

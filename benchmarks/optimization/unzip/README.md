@@ -100,13 +100,13 @@ are region entries with their own proofs (`Unzip/Prog/Region.lean`):
 * crc32's first instruction, the `cbz x1` whose target differs, and the null path (`mov x0, xzr;
   ret`, at a different address in each file);
 * crc32's loop, the region theorem above with the memories differing in crc32's bytes;
-* 58 `ubfx`/`sbfx`/`lsl #imm`-style moves (UBFM/SBFM) whose destination may differ. The lowering
+* 56 `ubfx`/`sbfx`/`lsl #imm`-style moves (UBFM/SBFM) whose destination may differ. The lowering
   reads the destination of every bitfield instruction (only BFM uses it), so the row check would
   reject them; `bf_agree` proves them from the instruction's semantics instead.
 
 | hypothesis (`Prog.Hyps G`, on a set `G` of the original's states closed under its steps: those it reaches from `main`, or, for the whole process, those the process reaches) | class |
 | --- | --- |
-| H-miss: no shared load reads a byte of crc32 (3 643 of the 25 335 instructions load; the others read nothing, `missesRd_noLoad`) | obligation on the original (no code read as data) |
+| H-miss: no shared load reads a byte of crc32 (3 643 of the 25 335 instructions load; the others read nothing, `missesRd_noLoad`; the kernel decides the 164 loads from a known `adrp` page, `KMiss.lean`) | obligation on the original (no code read as data) |
 | H-exit: `unzip`'s returns (the 3 declared exits) leave `.text` | calling convention (`main` tail-calls `unzip`; libc's return address) |
 | H-cfi: a `ret`, `blr` or `br` lands on one of its declared targets | control-flow integrity of the original |
 | H-crc-loop: at the loop (after `get_crc_table`) `TableOk`, the saved return address is a call site, the frame and the buffer miss crc32's bytes | `TableOk`: obligation on the original (the table is built on the heap by `get_crc_table`, `DYNAMIC_CRC_TABLE`, so it is not in the image); the return address: control-flow integrity; the frame and the buffer: obligation on the original |
@@ -145,21 +145,55 @@ of the patched process; the two ends are related by `PRel`: the same but x9, x10
 | hypothesis (`Prog.PHyps`, on the states the original process reaches) | class |
 | --- | --- |
 | `.text`'s obligations above, on those states | as above |
-| H-step: in `.text` the original executes an instruction of the profile without a fault | obligation on the original |
+| H-nofault: in `.text` the original's machine step does not fault (that every word there is an instruction of the profile is checked by the kernel: `ProfAll.lean`) | obligation on the original |
 | H-libc: an excursion outside `.text` from two states the same but x9, x10 and crc32's bytes ends in two such states, both `.text`s still in memory | environment (libc, ld.so, the kernel: the same bytes in both processes; x9 and x10 are scratch registers in the calling convention) |
 | H-reenter: the environment enters `.text` only at one of the 738 points | control-flow integrity of libc (returns to its caller, calls back registered functions) |
 
 Discharging H-libc needs the same check over libc's 277k instructions (~1 100 segments), about 5 h of
 kernel time.
 
+**What the kernel checks in place of hypotheses, and why the rest remain.**
+
+* Profile: every one of the 25 335 words of `.text` decodes to an instruction of the profile
+  (`ProfAll.lean`, ~6 min), so in `.text` the machine's step is the lowered step unless it faults.
+* Loads from a known page: the certificate carries the `adrp` pages the rows prove at the pcs after
+  them (`Ctx.Cert.kv`, 1 111 pcs). At 164 loads `ldr …, [xB, #off]` the address is that page plus
+  the offset, and the kernel checks it misses crc32 (`kmissOk`). `CtxK.lean` is `relSimOn` with
+  `hmiss` given those known values (one more premise; a copy, the checker is unchanged).
+* H-miss elsewhere: 845 loads are relative to `sp` or `x29`. The stack's place comes from the
+  kernel, and every prologue moves `sp`, so missing `.text` is the loader's layout plus no stack
+  overflow. The other 2 634 load through pointers held in memory or passed in registers (`malloc`,
+  libc, `argv`, structure fields). Missing crc32 there is memory safety of unzip and libc. The rows
+  know exact values only, not ranges or provenance.
+* H-cfi: 102 `ret`s (non-leaf functions reload x30 from the stack: return-address integrity), 302
+  `blr`s (function pointers loaded from memory), 7 `br`s (tail calls through pointers; switch
+  targets need the index bound, which the rows do not track). This is control-flow integrity of
+  the original. A scan of the image only shows which code addresses appear as constants, not
+  where computed or loaded pointers go.
+* H-reenter, H-exit, H-libc: what libc does with its return address and the callbacks it is given.
+  That needs libc's code, not unzip's.
+* H-nofault: faults come from addresses (as H-miss) and the kernel's mappings.
+* `TableOk`: `get_crc_table` (`DYNAMIC_CRC_TABLE`) `malloc`s 2 KB, fills it with a 128-iteration
+  NEON loop and caches the pointer at `0x254ac8`; later calls return the cached pointer. Removing
+  `TableOk` needs three things. (a) The loop computes `tab`: a hand proof over the NEON loop, not
+  done. (b) `malloc` returns 2 KB of writable memory: environment. (c) Nothing writes the table or
+  the cached pointer after the fill: memory safety of unzip and libc. (b) and (c) are not in the
+  image, so (a) alone would not remove the hypothesis.
+
 Build: `cd lean && lake build Unzip.Equiv` (a few seconds once `NoCompiler` is built; under 1 GB). `Unzip.Elf`
 first needs the two files: `lean/elf.sh` copies them from the build (`build.sh`, `patch.py`) into `lean/elf/`
 (not committed). It takes about 20 s and under 4 GB. The proofs fail on other files; the ones used have
 sha256 `d93ee0b6…cfb490` (original) and `993f83a9…71b340` (patched). `elf.sh` also generates the
-table (`Unzip/Prog/S*.lean`, `Table.lean`, `Check*.lean`, `All.lean`, `Bind*.lean`, `BindAll.lean`;
-not committed). `lake build Unzip.Prog.Proc` checks it (and `Unzip.Prog.Final`, the `.text` theorem): the ten `Check` modules take about 80 s and
-3 GB each, the ten `Bind` modules about 3 min each. Build them one at a time (`lake build
+table (`Unzip/Prog/W*.lean`, `S*.lean`, `Table.lean`, `Check*.lean`, `All.lean`, `Bind*.lean`,
+`BindAll.lean`, `ProfAll.lean`, `ProfSegs.lean`; not committed). `lake build Unzip.Prog.Proc` checks it
+(and `Unzip.Prog.Final`, the `.text` theorem): the ten `Check` modules take about 2 min and 3 GB each,
+the ten `Bind` modules about 3 min each, `ProfAll` about 6 min. Build them one at a time (`lake build
 Unzip.Prog.Check0`, ...): lake runs modules in parallel, and several at once exceed 8 GB.
+
+Layers. The words (`W*`) import nothing. `Bind*` (words = the files' bytes) and `ProfAll` (the
+profile) import only the words, `Bind` or `Prof`: a change to the certificate (`Defs`, `Known`,
+`Table`, `Cert`) or to the hypotheses leaves them built. The rows (`S*`, `Table`, `Cert`, `Check*`)
+come next. The segments are tied to the words by `rfl` (`BindAll`, `ProfSegs`).
 
 ## Performance is modeled, not measured
 

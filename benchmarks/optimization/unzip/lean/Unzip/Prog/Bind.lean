@@ -1,5 +1,4 @@
 import Unzip.Elf
-import Unzip.Prog.Defs
 
 /-!
 # Binding `.text`'s words to the two files
@@ -8,6 +7,7 @@ import Unzip.Prog.Defs
 image's segment through the decoded headers). Here the executable load segment of each file is
 computed once (`loads`), and a segment's words are compared with the file's bytes directly
 (`wordsOk`, a tree lookup a byte); `rvBind_of` turns that into upstream's `Image.rvBind`.
+Nothing here depends on the certificate: `Bind0`–`Bind9` import only this and the words (`W*`).
 -/
 namespace NoCompiler.Unzip.Prog
 open NoCompiler NoCompiler.Deployment NoCompiler.Rel.ReplaceMixedElf NoCompiler.Unzip.Elf
@@ -85,30 +85,18 @@ theorem bytesR : (fun i => Patched.image.bytes.data[i]?) = fun i => if i < 17885
     rw [ElfRead.decode_eq, ElfRead.decodeR_bytes]
   rw [e]
   exact Patched.data_fun
-theorem bindL (b : Word) (words : Array (BitVec 32))
+theorem bindL (b : BitVec 64) (words : Array (BitVec 32))
     (hr : 0x21b300 ≤ b.toNat ∧ b.toNat + 4 * words.size ≤ 0x21b300 + 0x191a0 ∧ b.toNat % 4 = 0)
     (ok : wordsOk Orig.tree (b.toNat - 0x210000) words = true) :
     Image.rvBind Orig.image b.toNat ⟨b, words⟩ = true := by
   have := rvBind_of loadsL (by decide) bytesL (by decide) b.toNat words hr ok
   simpa using this
 
-theorem bindR (b : Word) (words : Array (BitVec 32))
+theorem bindR (b : BitVec 64) (words : Array (BitVec 32))
     (hr : 0x21b300 ≤ b.toNat ∧ b.toNat + 4 * words.size ≤ 0x21b300 + 0x191a0 ∧ b.toNat % 4 = 0)
     (ok : wordsOk Patched.tree (b.toNat - 0x210000) words = true) :
     Image.rvBind Patched.image b.toNat ⟨b, words⟩ = true := by
   have := rvBind_of loadsR (by decide) bytesR (by decide) b.toNat words hr ok
   simpa using this
-
-open NoCompiler.Rel.Replace in
-/-- A segment's instructions are those of words the original file holds at its base. -/
-def BoundL (s : NoCompiler.Rel.Replace.Seg Prog.L Nat) : Prop :=
-  ∃ ws : Array (BitVec 32), s.codeL = A64.instrAt ⟨s.base, ws⟩ ∧
-    Image.rvBind Orig.image s.base.toNat ⟨s.base, ws⟩ = true
-
-open NoCompiler.Rel.Replace in
-/-- A segment's patched instructions are those of words the patched file holds at its base. -/
-def BoundR (s : NoCompiler.Rel.Replace.Seg Prog.L Nat) : Prop :=
-  ∃ ws : Array (BitVec 32), s.codeR = A64.instrAt ⟨s.base, ws⟩ ∧
-    Image.rvBind Patched.image s.base.toNat ⟨s.base, ws⟩ = true
 
 end NoCompiler.Unzip.Prog

@@ -1,12 +1,13 @@
-import Unzip.Prog.Cert
+import NoCompiler.Rel.ReplaceCtxA64
 
 /-!
 # Every word of `.text` is an instruction of the profile
 
-The kernel decodes each of the 25 335 words of the domain (`ProfN.lean`, generated: ten ranges)
-and checks it is an instruction of the profile (`A64.access ≠ none`; so not `svc`). With it the
+The kernel decodes each of the 25 335 words of the domain (`ProfAll.lean`, generated: one theorem
+a segment, over the words `W*` only) and checks it is an instruction of the profile
+(`A64.access ≠ none`; so not `svc`). `ProfText`/`ProfSegs` carry that to `cWL`. With it the
 machine's step in `.text` is the lowered step wherever it does not fault (`Proc.lean`): the
-obligation H-step shrinks to "no fault".
+obligation H-step shrinks to "no fault". Nothing here depends on the certificate.
 -/
 namespace NoCompiler.Unzip.Prog
 open NoCompiler NoCompiler.A64
@@ -34,31 +35,18 @@ theorem access_ne_of_prof {i : Arm64.Instr} (h : profOk i = true) (s : Arm64.Sta
   rw [← this] at h
   simp [accNone] at h
 
-/-- The domain's pcs, from `main`. -/
-def domPc (k : Nat) : Word := BitVec.ofNat 64 (0x21b404 + 4 * k)
-
-/-- The words `lo ..< lo + n` of the domain decode to instructions of the profile. -/
-def profRange (lo n : Nat) : Bool :=
-  (List.range n).all fun k => match cWL (domPc (lo + k)) with
+/-- The `n` words of `ws` at `b` decode to instructions of the profile. -/
+def profW (b : BitVec 64) (ws : Array (BitVec 32)) (n : Nat) : Bool :=
+  (List.range n).all fun j => match A64.instrAt ⟨b, ws⟩ (b + BitVec.ofNat 64 (4 * j)) with
     | some i => profOk i
     | none => false
 
-theorem profRange_spec {lo n : Nat} (h : profRange lo n = true) {k : Nat} (hk : lo ≤ k)
-    (hk' : k < lo + n) : ∃ i, cWL (domPc k) = some i ∧ profOk i = true := by
-  have := List.all_eq_true.mp h (k - lo) (List.mem_range.mpr (by omega))
-  rw [show lo + (k - lo) = k by omega] at this
+theorem profW_spec {b : BitVec 64} {ws : Array (BitVec 32)} {n j : Nat} (h : profW b ws n = true)
+    (hj : j < n) : ∃ i, A64.instrAt ⟨b, ws⟩ (b + BitVec.ofNat 64 (4 * j)) = some i ∧ profOk i = true := by
+  have := List.all_eq_true.mp h j (List.mem_range.mpr hj)
   revert this
-  cases cWL (domPc k) with
+  cases A64.instrAt ⟨b, ws⟩ (b + BitVec.ofNat 64 (4 * j)) with
   | none => intro h; cases h
   | some i => intro h; exact ⟨i, rfl, h⟩
-
-/-- An aligned pc of the domain is one of `domPc k`, `k < 25 335`. -/
-theorem domPc_of {p : Word} (ht : inText p = true) (ha : p.toNat % 4 = 0) :
-    ∃ k, k < 25335 ∧ p = domPc k := by
-  simp only [inText, decide_eq_true_eq] at ht
-  refine ⟨(p.toNat - 0x21b404) / 4, by omega, ?_⟩
-  apply BitVec.eq_of_toNat_eq
-  simp only [domPc, BitVec.toNat_ofNat]
-  omega
 
 end NoCompiler.Unzip.Prog
