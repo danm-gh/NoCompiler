@@ -339,28 +339,18 @@ impl Gen<'_> {
                 thms += &format!("def ref_{k} : List (Tm × Bool) × List Typed.Cert := {e}\n");
             }
             thms += &format!("\n    def cert : Cert := {main}\n\n    ");
-            for k in 0..ents.len() {
-                thms += &format!(
-                    "theorem tab_{k} : refCheck ref_{k}.1 ref_{k}.2 = true := by decide +kernel\n"
-                );
-            }
-            let tab = if ents.is_empty() {
-                "trivial".to_string()
-            } else {
-                let mut v: Vec<String> = (0..ents.len()).map(|k| format!("tab_{k}")).collect();
-                v.push("trivial".into());
-                format!("⟨{}⟩", v.join(", "))
-            };
+            // the library tactics (NoCompiler.Tactic): one kernel check per table entry, one for
+            // the path check
             thms += &format!(
-                "theorem tab_ok : TableOk cert.table := {tab}
+                "theorem tab_ok : TableOk cert.table := by nocompiler_table
     {}
     ",
                 if self.goals {
-                    "theorem rel_ok : checkVH codeL DL eL codeR DR eR cert hand = true := by decide +kernel
+                    "theorem rel_ok : checkVH codeL DL eL codeR DR eR cert hand = true := by nocompiler_kernel
     theorem rel_equiv : PartialEquiv codeL DL eL codeR DR eR
         (fun s => cert.Pre s ∧ cert.Uni codeL DL codeR DR eR s) cert.obs := checkVH_soundU rel_ok tab_ok hand_ok"
                 } else {
-                    "theorem rel_ok : checkV codeL DL eL codeR DR eR cert = true := by decide +kernel
+                    "theorem rel_ok : checkV codeL DL eL codeR DR eR cert = true := by nocompiler_kernel
     theorem rel_equiv : PartialEquiv codeL DL eL codeR DR eR
         (fun s => cert.Pre s ∧ cert.Uni codeL DL codeR DR eR s) cert.obs := checkV_soundU rel_ok tab_ok"
                 }
@@ -416,8 +406,8 @@ theorem uni_ok : cert.uniOkWith fnL fnR = true := (and5 all_ok).2.2.2.2
             if o.kernel {
                 thms += &format!(
                     "
-    theorem chkL : fnL.check codeL = true := by {dec}
-    theorem chkR : fnR.check codeR = true := by {dec}
+    theorem chkL : fnL.check codeL = true := by nocompiler_check
+    theorem chkR : fnR.check codeR = true := by nocompiler_check
     theorem pre_ok : sigPreOk2 fnL.sig fnR.sig cert.pre = true := by {dec}
     theorem uni_ok : cert.uniOkWith fnL fnR = true := by {dec}
     "
@@ -682,7 +672,15 @@ pub(crate) fn general(
     } else {
         load_goals(o, tmp)?
     };
-    let base_head = header(l, r, typed, "NoCompiler.Rel.InferTyped");
+    let mut base_head = header(l, r, typed, "NoCompiler.Rel.InferTyped");
+    if o.kernel {
+        // the kernel proofs use the library tactics
+        base_head = base_head.replacen(
+            "import NoCompiler.Rel.InferTyped\n",
+            "import NoCompiler.Rel.InferTyped\nimport NoCompiler.Tactic\n",
+            1,
+        );
+    }
     let mk_head = |goals: &[GoalItem]| -> Result<String, String> {
         if goals.is_empty() {
             Ok(base_head.clone() + "\ndef hand : HandRefs := []\n")
