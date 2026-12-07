@@ -1081,10 +1081,26 @@ def giveFrom (S : Ty) (θ : Subst) (c : Cap) : Option Nat :=
       | .token _ => false).map (·.2)
   | .token _ => none
 
-/-- The `give` clauses: each inside a `take` clause, two from the same one apart if either is
-    written. -/
+/-- The own heap unit a `heap` give clause is: held, unguarded, without fields, with the
+    clause's base and length (instantiated by θ). Its identity. -/
+def giveUnit (S : Ty) (θ : Subst) (c : Cap) : Option Nat :=
+  match c.kind with
+  | .bytes x =>
+    (S.own.find? fun e => e.cap.guard == .tt && match e.cap.kind with
+      | .bytes y => y.heap && y.fields.isEmpty &&
+          f.ent S (.and (.eq y.base (x.base.subst θ)) (.eq y.len (x.len.subst θ)))
+      | .token _ => false).map (·.id)
+  | .token _ => none
+
+/-- Where a `give` clause comes from: a byte range from a `take` clause (`inl`, its index), a
+    heap unit from an own one (`inr`, its identity). -/
+def giveSrc (S : Ty) (θ : Subst) (c : Cap) : Option (Nat ⊕ Nat) :=
+  if isStatic c then (f.giveFrom S θ c).map Sum.inl else (f.giveUnit S θ c).map Sum.inr
+
+/-- The `give` clauses: each from a `take` clause or an own heap unit, two from the same one
+    apart if either is written. -/
 def givesOk (S : Ty) (θ : Subst) : Bool :=
-  match f.sig.give.mapM (f.giveFrom S θ) with
+  match f.sig.give.mapM (f.giveSrc S θ) with
   | none => false
   | some ids =>
     let gs := (f.sig.give.zip ids).zipIdx
@@ -1470,7 +1486,7 @@ def sigOk : Bool :=
         (t.guard.vars ++ fv x).all σ.params.contains
     | .token _ => false) &&
   σ.give.all (fun c => c.guard == .tt && match c.kind with
-    | .bytes x => x.fields.isEmpty && !x.heap &&
+    | .bytes x => x.fields.isEmpty && (!x.heap || x.mode == .rw) &&
         (x.base.vars ++ x.len.vars).all (fun y => σ.params.contains y || σ.outVars.contains y)
     | .token _ => false) &&
   σ.borrow.all (fun b => match b.cap.kind with

@@ -154,7 +154,7 @@ theorem exitCap_tok {b : Borrow} {t : String} (hk : b.cap.kind = .token t) : b.e
 theorem sigOk_spec {f : Fn} (h : f.sigOk = true) :
     (∀ t ∈ f.sig.take, (∃ x, t.kind = .bytes x ∧ (x.heap = true → x.fields = [] ∧ x.mode = .rw)) ∧
       ∀ y ∈ capVars t, y ∈ f.sig.params) ∧
-    (∀ c ∈ f.sig.give, c.guard = .tt ∧ ∃ x, c.kind = .bytes x ∧ x.fields = [] ∧ x.heap = false ∧
+    (∀ c ∈ f.sig.give, c.guard = .tt ∧ ∃ x, c.kind = .bytes x ∧ x.fields = [] ∧ (x.heap = true → x.mode = .rw) ∧
       ∀ y ∈ x.base.vars ++ x.len.vars, y ∈ f.sig.params ∨ y ∈ f.sig.outVars) ∧
     (∀ b ∈ f.sig.borrow, b.exitCap = b.cap ∧ (∀ y ∈ capVars b.cap, y ∈ f.sig.params) ∧
       ((∃ x, b.cap.kind = .bytes x ∧ x.heap = false) ∨
@@ -188,7 +188,7 @@ theorem sigOk_spec {f : Fn} (h : f.sigOk = true) :
       simp only [Bool.and_eq_true, List.isEmpty_iff, Bool.not_eq_true', List.all_eq_true,
         Bool.or_eq_true, List.contains_iff_mem] at hk
       obtain ⟨⟨hf, hh⟩, hv⟩ := hk
-      exact ⟨x, hx, hf, hh, fun y hy => hv y hy⟩
+      exact ⟨x, hx, hf, fun h1 => by simpa [h1] using hh, fun y hy => hv y hy⟩
     · simp at hk
   · have := hb b hbm
     split at this
