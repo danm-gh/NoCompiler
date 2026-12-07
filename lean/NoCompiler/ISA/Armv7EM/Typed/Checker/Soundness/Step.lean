@@ -630,23 +630,8 @@ theorem Holds.fld_capWrite {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} 
       · omega
       · omega
     · -- another borrow: separated from the writable one
-      have hsep := hpre.2.2.2.1
-      have hbm' : b' ∈ f.sig.borrow := List.mem_of_getElem? hb'
-      have hil : i < f.sig.borrow.length := (List.getElem?_eq_some_iff.1 hb).1
-      have hjl : g.cap < f.sig.borrow.length := (List.getElem?_eq_some_iff.1 hb').1
-      have hgi : f.sig.borrow[i] = b := (List.getElem?_eq_some_iff.1 hb).2
-      have hgj : f.sig.borrow[g.cap] = b' := (List.getElem?_eq_some_iff.1 hb').2
-      unfold Typed.Sig.entryCaps at hsep
-      have hi2 : i < (f.sig.borrow.map (·.cap) ++ f.sig.take).length := by simp; omega
-      have hj2 : g.cap < (f.sig.borrow.map (·.cap) ++ f.sig.take).length := by simp; omega
-      have hci' : (f.sig.borrow.map (·.cap) ++ f.sig.take)[i] = b.cap := by
-        rw [List.getElem_append_left (by simpa using hil)]; simp [hgi]
-      have hcj' : (f.sig.borrow.map (·.cap) ++ f.sig.take)[g.cap] = b'.cap := by
-        rw [List.getElem_append_left (by simpa using hjl)]; simp [hgj]
-      have hx := hsep i g.cap hi2 hj2 (Ne.symm hci)
-        (by rw [hci']; simp [Cap.exclusive, hk, hrw]) _ (by rw [hci']; exact hwfp j hj)
-      rw [hcj'] at hx
-      exact hx (heq ▸ (hby k hkw).1)
+      exact Generic.Typed.borrow_sep hpre.2.2.2.1 hb hb' (Ne.symm hci)
+        (by simp [Cap.exclusive, hk, hrw]) (hwfp j hj) (heq ▸ (hby k hkw).1)
 
 theorem Holds.writeMem_cap {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
     (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)

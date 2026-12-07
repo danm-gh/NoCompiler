@@ -58,4 +58,25 @@ theorem entryCap_region_mem {σ : Sig} {ι : Val} {F : TokFpW w} {c : Cap} {b : 
   · exact List.mem_flatMap.2 ⟨c, List.mem_filter.2 ⟨hc, by simp_all⟩, hr⟩
   · exact List.mem_flatMap.2 ⟨c, List.mem_filter.2 ⟨hc, by simp_all⟩, hr⟩
 
+/-- Two different borrows of a signature whose entry capabilities are separated: a writable
+    one's footprint meets no other's. -/
+theorem borrow_sep {σ : Sig} {ι : Val} {F : TokFpW w}
+    (hsep : CapW.Separated ι F σ.entryCaps) {i j : Nat} {b b' : Borrow}
+    (hb : σ.borrow[i]? = some b) (hb' : σ.borrow[j]? = some b') (hij : i ≠ j)
+    (hex : b.cap.exclusive = true) {x : BitVec w} (hx : CapW.fp ι F b.cap x) :
+    ¬ CapW.fp ι F b'.cap x := by
+  have hil : i < σ.borrow.length := (List.getElem?_eq_some_iff.1 hb).1
+  have hjl : j < σ.borrow.length := (List.getElem?_eq_some_iff.1 hb').1
+  have hgi : σ.borrow[i] = b := (List.getElem?_eq_some_iff.1 hb).2
+  have hgj : σ.borrow[j] = b' := (List.getElem?_eq_some_iff.1 hb').2
+  unfold Sig.entryCaps at hsep
+  have hi2 : i < (σ.borrow.map (·.cap) ++ σ.take).length := by simp; omega
+  have hj2 : j < (σ.borrow.map (·.cap) ++ σ.take).length := by simp; omega
+  have hci : (σ.borrow.map (·.cap) ++ σ.take)[i] = b.cap := by
+    rw [List.getElem_append_left (by simpa using hil)]; simp [hgi]
+  have hcj : (σ.borrow.map (·.cap) ++ σ.take)[j] = b'.cap := by
+    rw [List.getElem_append_left (by simpa using hjl)]; simp [hgj]
+  have := hsep i j hi2 hj2 hij (by rw [hci]; exact hex) x (by rw [hci]; exact hx)
+  rwa [hcj] at this
+
 end NoCompiler.Generic.Typed
