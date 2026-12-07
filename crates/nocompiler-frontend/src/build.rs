@@ -1,4 +1,4 @@
-use crate::{Result, RustArgs};
+use crate::{Result, RustArgs, target::Target};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -9,27 +9,9 @@ use std::{
 };
 
 pub const TOOLCHAIN: &str = "nightly-2026-09-17";
-pub const TARGET: &str = "riscv64imac-unknown-none-elf";
 
-pub fn flags(debug: bool) -> Vec<&'static str> {
-    let mut flags = vec![
-        "-C",
-        "target-feature=-c,-zca",
-        "-C",
-        "codegen-units=1",
-        "-C",
-        "panic=abort",
-        "-C",
-        "lto=off",
-        "-C",
-        "link-dead-code=yes",
-        "-C",
-        "link-arg=--no-relax",
-    ];
-    if debug {
-        flags.extend(["-C", "debuginfo=2", "-C", "strip=none"]);
-    }
-    flags
+pub fn flags(target: Target, debug: bool) -> Vec<&'static str> {
+    target.rust_flags(debug)
 }
 
 pub fn output(command: &mut Command) -> Result<String> {
@@ -138,7 +120,9 @@ pub fn compile(
     functions: &[String],
     dir: &Path,
     order: Option<&Path>,
+    target: Target,
 ) -> Result<Build> {
+    let rust_target = target.rust_target();
     let pin = format!("+{TOOLCHAIN}");
     let (version, sysroot, llvm_bin) = toolchain()?;
     let driver_source = dir.join("capture.rs");
@@ -172,7 +156,7 @@ pub fn compile(
     command
         .args([&pin, "rustc", "--manifest-path"])
         .arg(&args.manifest_path)
-        .args(["--target", TARGET, "--target-dir"])
+        .args(["--target", rust_target, "--target-dir"])
         .arg(dir.join("target"))
         .args([
             "--profile",
@@ -198,7 +182,7 @@ pub fn compile(
     }
     let result = command
         .args(["--", "--nocompiler-capture", &emit])
-        .args(flags(debug))
+        .args(flags(target, debug))
         .args(order.map(|path| format!("-Clink-arg=--symbol-ordering-file={}", path.display())))
         .env("RUSTC_WRAPPER", &driver)
         .env("RUSTC_WORKSPACE_WRAPPER", "")
@@ -206,6 +190,8 @@ pub fn compile(
         .env("NOCOMPILER_CAPTURE_PATH", dir)
         .env("NOCOMPILER_CAPTURE_TARGETS", functions.join("\n"))
         .env("NOCOMPILER_RUST_SYSROOT", &sysroot)
+        .env("NOCOMPILER_TARGET", target.as_str())
+        .env("NOCOMPILER_RUST_TARGET", rust_target)
         .stderr(Stdio::inherit())
         .output()?;
     let mut executables = vec![];
@@ -250,7 +236,7 @@ pub fn compile(
     let image = dir.join("linked.elf");
     fs::copy(path, &image)?;
     let llvm_hints = if args.llvm_hints {
-        crate::llvm::capture(&sysroot, &llvm_bin, &llvm_ir, dir)?
+        crate::llvm::capture(&sysroot, &llvm_bin, &llvm_ir, dir, target)?
     } else {
         crate::llvm::Hints::default()
     };
@@ -264,7 +250,7 @@ pub fn compile(
     };
     let dependencies = dependencies(
         &sysroot,
-        &dir.join("target").join(TARGET).join(profile),
+        &dir.join("target").join(rust_target).join(profile),
         &dir.join("dependency-abi"),
         &mut noreturn,
     )?;
@@ -310,12 +296,20 @@ pub fn trace(
     image: &Path,
     linked: &Symbols,
     targets: &BTreeMap<String, String>,
+    target: Target,
 ) -> Result<Value> {
+    let step = target.trace_step();
+    let step_u64 = step as u64;
     let mut addresses = BTreeMap::<u64, Vec<&str>>::new();
     for (path, name) in targets {
-        if let Some(&(start, size)) = linked.get(name) {
+        if let Some(&(raw_start, size)) = linked.get(name) {
+            let start = if target == Target::Thumb {
+                raw_start & !1
+            } else {
+                raw_start
+            };
             let end = start.checked_add(size).ok_or("symbol range overflows")?;
-            for address in (start..end).step_by(4) {
+            for address in (start..end).step_by(step) {
                 addresses.entry(address).or_default().push(path);
             }
         }
@@ -368,9 +362,9 @@ pub fn trace(
                 && last["end"] == addr
                 && last["frames"].as_array() == Some(&stack)
             {
-                last["end"] = json!(addr + 4);
+                last["end"] = json!(addr + step_u64);
             } else {
-                ranges.push(json!({"start":addr,"end":addr+4,"frames":stack}));
+                ranges.push(json!({"start":addr,"end":addr+step_u64,"frames":stack}));
             }
         }
     }

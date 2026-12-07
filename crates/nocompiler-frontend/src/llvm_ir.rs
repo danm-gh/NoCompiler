@@ -286,12 +286,12 @@ pub struct Function {
 impl Api {
     // Every reference passed to these helpers is owned by the live module
     // being traversed in capture and has the kind checked by its caller.
-    unsafe fn read_type(&self, ty: Ref) -> Type {
+    unsafe fn read_type(&self, ty: Ref, word_bits: u32) -> Type {
         unsafe {
             match (self.type_kind)(ty) {
-                8 if (self.int_width)(ty) == 64 => Type::Word,
+                8 if (self.int_width)(ty) == word_bits => Type::Word,
                 0 => Type::Void,
-                8 if (self.int_width)(ty) < 64 => Type::NarrowInteger,
+                8 if (self.int_width)(ty) < word_bits => Type::NarrowInteger,
                 12 if (self.address_space)(ty) == 0 => Type::Pointer,
                 _ => Type::Other,
             }
@@ -390,7 +390,12 @@ impl Api {
         }
     }
 
-    unsafe fn read_instruction(&self, layout: Ref, instr: Ref) -> Option<Instruction> {
+    unsafe fn read_instruction(
+        &self,
+        layout: Ref,
+        instr: Ref,
+        word_bits: u32,
+    ) -> Option<Instruction> {
         use Instruction::*;
         // Opcode numbers are LLVMOpcode's stable public C ABI values.
         unsafe {
@@ -398,7 +403,7 @@ impl Api {
             let count = (self.count_operands)(instr);
             let raw = |i| (self.operand)(instr, i);
             let operand = |i| self.read_operand(raw(i));
-            let result = || self.read_type((self.value_type)(instr));
+            let result = || self.read_type((self.value_type)(instr), word_bits);
             let word = || result() == Type::Word;
             let bit = || {
                 let ty = (self.value_type)(instr);
@@ -411,13 +416,15 @@ impl Api {
                 }
                 1 if count == 1 => Some(Return(operand(0))),
                 26 if count == 1
-                    && self.read_type((self.allocated)(instr)) == Type::Word
+                    && self.read_type((self.allocated)(instr), word_bits) == Type::Word
                     && matches!(operand(0), Operand::Constant(1)) =>
                 {
                     Some(Alloca(id))
                 }
                 27 if count == 1 && word() => Some(Load(id, raw(0) as Id)),
-                28 if count == 2 && self.read_type((self.value_type)(raw(0))) == Type::Word => {
+                28 if count == 2
+                    && self.read_type((self.value_type)(raw(0)), word_bits) == Type::Word =>
+                {
                     Some(Store(operand(0), raw(1) as Id))
                 }
                 44 if matches!(result(), Type::Word | Type::Pointer) => Some(Phi(
@@ -566,7 +573,13 @@ pub fn function_annotations(sysroot: &Path, ir: &str) -> Result<BTreeMap<String,
     Ok(result)
 }
 
-pub fn capture(sysroot: &Path, ir: &str) -> Result<BTreeMap<String, Function>> {
+pub fn capture(
+    sysroot: &Path,
+    ir: &str,
+    target: crate::target::Target,
+) -> Result<BTreeMap<String, Function>> {
+    let word_bits = u32::from(target.word_bits());
+    let max_params = u32::from(target.max_arg_regs());
     let api = load(sysroot)?;
     let abi_attributes = [
         "byval",
@@ -603,7 +616,7 @@ pub fn capture(sysroot: &Path, ir: &str) -> Result<BTreeMap<String, Function>> {
             let ty = (api.function_type)(current);
             let count = (api.count_params)(current);
             if block.is_null()
-                || count > 8
+                || count > max_params
                 || (api.call_conv)(current) != 0
                 || (api.is_var_arg)(ty) != 0
             {
@@ -612,7 +625,7 @@ pub fn capture(sysroot: &Path, ir: &str) -> Result<BTreeMap<String, Function>> {
             let parameters = (0..count)
                 .map(|i| {
                     let parameter = (api.param)(current, i);
-                    let ty = api.read_type((api.value_type)(parameter));
+                    let ty = api.read_type((api.value_type)(parameter), word_bits);
                     let attr = |kind| {
                         if kind == 0 {
                             ptr::null_mut()
@@ -659,7 +672,7 @@ pub fn capture(sysroot: &Path, ir: &str) -> Result<BTreeMap<String, Function>> {
                     }
                 })
                 .collect();
-            let result = api.read_type((api.return_type)(ty));
+            let result = api.read_type((api.return_type)(ty), word_bits);
             let mut blocks = Vec::new();
             let mut memory_accesses = Vec::new();
             let mut value_names = BTreeMap::new();
@@ -697,7 +710,7 @@ pub fn capture(sysroot: &Path, ir: &str) -> Result<BTreeMap<String, Function>> {
                 let mut instruction_index = 0;
                 while !instr.is_null() {
                     memory_accesses.extend(api.memory_access(instr));
-                    if let Some(value) = api.read_instruction(layout, instr) {
+                    if let Some(value) = api.read_instruction(layout, instr, word_bits) {
                         let mut name = api.value_name(instr);
                         if name.is_empty() {
                             name = format!("block{}:instruction{instruction_index}", blocks.len());
