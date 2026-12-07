@@ -2,13 +2,28 @@ name: Lean toolchain and build cache
 description: >
   Installs elan, restores the Lean toolchain of lean/lean-toolchain and the newest
   lean/.lake/build for the same toolchain. The caller still runs
-  `lake build`; this only saves work. Saving is the caller's job (ci.yaml, core).
+  `lake build`; this only saves work. Saving is the caller's job (ci.yaml: the
+  `lean` job saves the toolchain and the NoCompiler build, each test-module job
+  its own build under its own `build-cache` prefix).
 
 # Lake 4.35 decides what to rebuild from the content hashes in the .trace files
 # under .lake/build, not from mtimes, so a restored build survives a fresh
 # checkout. A changed .lean file or deployment fixture is always rebuilt, with
 # everything that imports it; a module whose source is gone is a bad import,
 # not a stale .olean. Checked by hand in the PR that added this cache.
+
+inputs:
+  build-cache:
+    description: >
+      key prefix of the build cache. `lean-build` is the NoCompiler library (job
+      `lean`); a job that builds further targets on top of it uses its own prefix,
+      so its cache does not displace the library's.
+    default: lean-build
+  restore-build:
+    description: >
+      'false' restores only the toolchain: for jobs that unpack the `lean` job's
+      build artifact instead (scripts/ci/lean-build-artifact.sh).
+    default: 'true'
 
 outputs:
   elan-hit:
@@ -41,11 +56,12 @@ runs:
         fi
         echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
     - id: build
+      if: ${{ inputs.restore-build == 'true' }}
       uses: actions/cache/restore@v4
       with:
         path: lean/.lake/build
-        key: lean-build-${{ runner.os }}-${{ hashFiles('lean/lean-toolchain') }}-${{ hashFiles('lean/lakefile.toml', 'lean/**/*.lean', 'lean/RelTests/deployment-fixtures/**') }}
+        key: ${{ inputs.build-cache }}-${{ runner.os }}-${{ hashFiles('lean/lean-toolchain') }}-${{ hashFiles('lean/lakefile.toml', 'lean/**/*.lean', 'lean/RelTests/deployment-fixtures/**') }}
         # Any build of the same toolchain will do, even one with another lakefile: a
         # pull request runs on its merge with main, which may have changed since.
         restore-keys: |
-          lean-build-${{ runner.os }}-${{ hashFiles('lean/lean-toolchain') }}-
+          ${{ inputs.build-cache }}-${{ runner.os }}-${{ hashFiles('lean/lean-toolchain') }}-

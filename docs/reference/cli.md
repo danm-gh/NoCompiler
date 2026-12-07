@@ -11,6 +11,7 @@ and `nocompiler-rel` binaries take the same arguments as the unified commands.
 | `equiv` | `check`, `infer`, `prove`, `export` | equivalence or refinement of an original and a candidate, at every scope: two functions, a function replaced in a linked program, two whole programs, launch to exit ([scopes](#equivalence-scopes)); `equiv check --left FILE:ENTRY:SIZE --right …` is the straight-line checker on linked RV64 ranges; `export` writes the generated Lean modules of a program-scope pair without building them (no theorem) |
 | `typed` | `skeleton`, `annotate`, `verify-text`, `image-proof` | turn a compiled function into checkable typed assembly tied to the object's bytes; `image-proof` exports a linked address range as a Lean module ([details](../implementation/relational-checker.md#linked-code-ranges-typed-image-proof)) |
 | `proof` | `export`, `check`, `inspect` | Lean artifacts: export definitions and open obligations, check a hand proof, show a theorem's statement and axioms |
+| `export` | | Lean definitions of a program's region (and a candidate) with their binding to the ELF bytes, for proofs written against the library ([guide](../guides/lean-library.md#2-the-program-as-lean-data)); independent of checker verdicts |
 | `compile` | | C, C++ or Rust source → checked RV64 code ([frontend](../guides/compile.md)) |
 | `analyze` | `info`, `funcs`, `disasm`, `decompile`, `diff`, … | the binary analysis toolkit; nothing it computes is an input to a proof |
 

@@ -81,4 +81,40 @@ theorem fetchG_eq_outside {g h : Nat → Option Byte} {base lo : Word} {JLO len 
     bv_omega
   · simp [fetchG, ha]
 
+/-- **Several regions** (`rs`): two text readers that agree outside every region's window fetch the
+    same outside the regions, given that they agree at the straddling fetches `ps` (each region's
+    `lo - 2` is in `ps` or inside another region). -/
+theorem fetchG_eq_outside_list {g h : Nat → Option Byte} {base : Word} {rs : List (Word × Nat)}
+    {ps : List Word}
+    (hr : ∀ r ∈ rs, base.toNat ≤ r.1.toNat ∧ r.1.toNat + r.2 < 2 ^ 64 ∧ r.1.toNat % 2 = 0)
+    (hbase : base.toNat % 2 = 0)
+    (hcov : ∀ r ∈ rs, r.1 - 2 ∈ ps ∨ Dom.mem (rs : Shared.Dom 64) (r.1 - 2))
+    {win : List (Nat × Nat)} (hwin : rs.map (fun r => (r.1.toNat - base.toNat, r.2)) = win)
+    (hgh : ∀ j, (∀ w ∈ win, ¬ (w.1 ≤ j ∧ j < w.1 + w.2)) → g j = h j)
+    (hp : ∀ p ∈ ps, fetchG g base p = fetchG h base p) :
+    ∀ pc, ¬ Dom.mem (rs : Shared.Dom 64) pc → fetchG g base pc = fetchG h base pc := by
+  intro pc hpc
+  by_cases hps : pc ∈ ps
+  · exact hp pc hps
+  by_cases ha : aligned pc 2
+  · apply fetchG_congr
+    intro k hk
+    apply hgh
+    rw [← hwin]
+    intro w hwm ⟨h1, h2⟩
+    obtain ⟨r, hrm, rfl⟩ := List.mem_map.mp hwm
+    dsimp only at h1 h2
+    obtain ⟨hb, hw, he⟩ := hr r hrm
+    have hmem : ∀ x : Word, (x - r.1).toNat < r.2 → Dom.mem (rs : Shared.Dom 64) x := fun x hx => by
+      simp only [Dom.mem, List.any_eq_true, decide_eq_true_eq]; exact ⟨r, hrm, hx⟩
+    simp only [aligned] at ha
+    by_cases hlt : pc.toNat < r.1.toNat
+    · have hpe : pc = r.1 - 2 := by bv_omega
+      subst hpe
+      rcases hcov r hrm with h' | h'
+      · exact hps h'
+      · exact hpc h'
+    · exact hpc (hmem pc (by bv_omega))
+  · simp [fetchG, ha]
+
 end NoCompiler.Rel.ReplaceMixed
