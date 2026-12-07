@@ -79,6 +79,11 @@ export PATH="$PWD/target/release:$PATH"
 
 ## 2. Lean 4 Library
 
+The theorems are plain Lean 4 statements about the machine code. `nocompiler_safe` and
+`nocompiler_equiv` take a certificate from the Rust checkers (untrusted), check it in the kernel one
+program point at a time, and leave any goal they cannot decide for you to prove by hand. The
+result depends only on Lean's standard axioms. Full files: [examples/lean](examples/lean).
+
 ```lean
 import NoCompiler.Tactic
 
@@ -106,7 +111,8 @@ theorem parity_equiv : PartialEquiv codeL DL eL codeR DR eR
 
 ## 3. CLI
 
-The CLI is a thin wrapper over a Lean library to automate the verification, along with rich development infrastructure.
+The CLI drives the same Lean library: it finds the certificates, writes the Lean files and runs the
+proofs for you, and adds tools around them (compiling from C, C++ and Rust, binary analysis).
 
 ```sh
 ########## From Source Code (RV64) ######################
