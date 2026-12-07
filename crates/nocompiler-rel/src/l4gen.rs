@@ -98,6 +98,12 @@ pub struct L4Args {
     /// `L4Gen.<NAME>.Region`). Wired to a CLI flag by the caller.
     #[arg(skip)]
     pub region_proof: Option<(String, String)>,
+    /// A hand-written region proof `MODULE:THEOREM` in place of the checker's certificate (sets
+    /// `region_proof`): the module imports `L4Gen.<NAME>.Region` (written first by `proof export
+    /// ORIG.elf:FUNC CAND.s --name NAME`) and the theorem states `proof export`'s
+    /// `Obligation.region_obligation`.
+    #[arg(long = "region-proof", value_name = "MODULE:THEOREM")]
+    pub(crate) region_proof_arg: Option<String>,
     /// Export only (`proof export ORIG.elf:FUNC CAND.s`): write the region's definitions
     /// (`Region`) and the region equivalence a hand-written proof must give (`Obligation`),
     /// whatever the checkers say; no other module, no build.
@@ -590,7 +596,18 @@ impl L4Args {
         }
     }
 
-    pub fn run(self) -> ExitCode {
+    pub fn run(mut self) -> ExitCode {
+        if let Some(a) = self.region_proof_arg.take() {
+            match a.split_once(':') {
+                Some((m, t)) if !m.is_empty() && !t.is_empty() => {
+                    self.region_proof = Some((m.to_owned(), t.to_owned()));
+                }
+                _ => {
+                    eprintln!("nocompiler-rel l4: --region-proof takes MODULE:THEOREM, got `{a}`");
+                    return ExitCode::from(2);
+                }
+            }
+        }
         match self.generate() {
             Ok(report) => {
                 println!("{report}");

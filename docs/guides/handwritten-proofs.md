@@ -143,5 +143,9 @@ maps the command-line features to the library form. Other places a hand proof pl
 - a region of a replacement: `equiv prove ORIG.elf CAND --function FUNC --region-proof FUNC=Module.theorem`, or
   `proof export ORIG.elf:FUNC CAND.s` then `proof check FILE --theorem T --for ORIG.elf:FUNC
   --candidate CAND.s` ([specification/replacement.md](../specification/replacement.md#3-the-region-theorem));
+  for one RV64 function whose candidate leaves caller-saved registers different (the obligation
+  observes the ABI outputs and callee-saved registers, `RegionEqV … obsV`), `proof export … --name
+  NAME`, then `nocompiler equiv l4 ORIG.elf:FUNC CAND.s --name NAME --overwrite --region-proof
+  MODULE:THEOREM` with `MODULE` importing `L4Gen.NAME.Region`;
 - goals the relational checker cannot decide
   ([implementation/relational-checker.md](../implementation/relational-checker.md#goals-proved-by-hand-goal--in---lemmas)).
