@@ -12,9 +12,11 @@ examples/rel/requant_fast_pad.s:rq --outs a0,ra,sp,gp,tp,t0,t1,t2,s0–s11,t3–
 sides linked at `0x8dbf4` (`LD_LLD` adding `-Ttext=0x8dbf4`): the original as `proof export`
 disassembles person-orig's region, the candidate padded to the region's 140 bytes. The
 certificate observes every register but a1–a7, which the two leave different (dead after the
-region, `PersonL4Fast`). Split as `PersonRqFast*` (M1) so that each module fits in 8 GB: these
+region, `PersonL4Fast`). Split so that each module fits in 8 GB: these
 definitions, `PersonRqFastL4Tab` (`tab_ok`), `PersonRqFastL4Rel` (`rel_ok`, `nocompiler.split`),
-`PersonRqFastL4Region` (the hand goals, the typed checks, `region_equiv`).
+`PersonRqFastL4Region` (the hand goals, the typed checks, `region_equiv`). The function-level
+run of the same pair (`nocompiler equiv prove requant_orig.s:rq requant_fast.s:rq --lemmas
+examples/rel/goals/requant_fast.lem --kernel`) uses the same hand goals; it is not checked in.
 -/
 set_option maxRecDepth 200000
 set_option maxHeartbeats 0

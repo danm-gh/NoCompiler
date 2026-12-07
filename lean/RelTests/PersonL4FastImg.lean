@@ -130,8 +130,17 @@ theorem same_bytes (x : Word) (hx : ¬ Z x) : elfL.byte x = elfR.byte x := by
 
 theorem noFp_ok : noFpR fnR = true := by decide +kernel
 
+/-! Negatives -/
+
 /-- The candidate's image does not hold the original's words. -/
 example : bindB imgR codeL = false := by
   rw [bindB_eq, fetchR]; decide +kernel
+
+/-- The original's image does not hold the candidate's words. -/
+example : bindB imgL codeR = false := by
+  rw [bindB_eq, fetchL]; decide +kernel
+
+/-- Inside the region the two images fetch differently (`hfetch` holds only outside it). -/
+example : fetchG getL 0x8341c 0x8dbf4 ≠ fetchG getR 0x8341c 0x8dbf4 := by decide +kernel
 
 end RelTests.PersonL4Fast

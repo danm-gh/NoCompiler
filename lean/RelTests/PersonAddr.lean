@@ -21,7 +21,8 @@ set_option maxRecDepth 100000
 namespace RelTests.PersonAddr
 open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64
 open NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceMixedElf RelTests.PersonL4
-open RelTests.Requant.R RelTests.PersonHyps
+open RelTests.PersonRqFastL4 (fnL)
+open RelTests.PersonHyps
 
 /-! ## Immediate pairs, over the text -/
 

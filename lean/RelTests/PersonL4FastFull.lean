@@ -5,14 +5,13 @@ import NoCompiler.Rel.ReplaceMixedMiss
 /-!
 # person L4, fast candidate, with the hypotheses the image checks discharge
 
-`person_l4_fast` (`PersonL4Fast`) with H-cfi, H-entry, H-miss, H-exit and H-sys reduced, as for
-candidate B2 (`PersonL4Full`), to what the checks over person-orig's image leave
-(docs/implementation/replacement-notes.md §10, §13–16). The original's requant region, entry,
-call sites and image are those of B2's theorem, so B2's checks serve (`regEq`, `entEq`):
+`person_l4_fast` (`PersonL4Fast`) with H-cfi, H-entry, H-miss, H-exit and H-sys reduced to what
+the checks over person-orig's image (`PersonCfi`, `PersonHyps`, `PersonL4FastChecks`) leave
+(docs/implementation/replacement-notes.md §10, §13–16):
 - H-cfi: the strict image scan (`PersonCfi.scan_strict`, `cfiHyp_of_scan`) leaves H-dyn;
 - H-entry: requant's words, its 18 call sites, the strict scan (`PersonHyps`,
   `entryHyp_of_scanP`) leave H-call, H-callsp and H-pre (the fast candidate's signature has
-  argument ranges, so the precondition is not free as B2's);
+  argument ranges, so its precondition is not free, `freePre`);
 - H-miss: H-sp (the stack stays above requant's code) and H-miss-rest (`missHypM_of_sp`);
 - H-exit: the region's static exits and the return sites of the call sites checked against the
   certificate's observation (`exit_scan`, `ret_ok`, `exitHyp_of_scan`), with H-call and H-callsp;
@@ -35,12 +34,6 @@ open RelTests.PersonL4 (elfL imgL)
 open RelTests.PersonRqFastL4 (fnL obsV)
 open RelTests.PersonL4Fast (elfR imgR deadK jumpsX Z)
 
-/-- The fast candidate's region is B2's: requant's 140 bytes. -/
-theorem regEq : regionDL fnL [] = regionDL RelTests.Requant.R.fnL [] :=
-  RelTests.PersonL4Fast.region_eq.trans RelTests.PersonHyps.region_eq.symm
-
-theorem entEq : fnL.entry = RelTests.Requant.R.fnL.entry := rfl
-
 theorem zone_below (x : Word) (h : Z x) : x.toNat < 0x8dc80 := by
   simp only [Z, inRegion, decide_eq_true_eq] at h
   omega
@@ -56,24 +49,22 @@ variable (E : SysEnv) {inL : Linux.Input} {chL : LinuxRV64.Choice} (fp : NoCompi
 
 theorem hcfi_of (hdyn : DynHyp E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry) :
     CfiHyp E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry := by
-  rw [regEq, entEq] at hdyn ⊢
   exact cfiHyp_of_scan RelTests.PersonCfi.scan (RelTests.PersonCfi.atEntry0 inL chL fp) hdyn
 
-theorem hscan (pc : Word) : cfiOk imgL.fetch (regionDL fnL []) 0 pc = true := by
-  rw [regEq]; exact RelTests.PersonCfi.scan_strict pc
+theorem hscan (pc : Word) : cfiOk imgL.fetch (regionDL fnL []) 0 pc = true :=
+  RelTests.PersonCfi.scan_strict pc
 
-theorem hzero : ¬ (regionDL fnL []).mem 0 := by rw [regEq]; exact RelTests.PersonHyps.zero_out
+theorem hzero : ¬ (regionDL fnL []).mem 0 := RelTests.PersonHyps.zero_out
 
 theorem hreg : ∀ pc, (regionDL fnL []).mem pc → (pc - fnL.entry).toNat % 4 = 0 →
-    regionOk imgL.fetch (regionDL fnL []) fnL.entry pc = true := by
-  rw [regEq, entEq]; exact RelTests.PersonHyps.region_ok'
+    regionOk imgL.fetch (regionDL fnL []) fnL.entry pc = true :=
+  RelTests.PersonHyps.region_ok'
 
 theorem hcalls : ∀ pc ∈ RelTests.PersonHyps.callSites,
-    callOk imgL.fetch (regionDL fnL []) pc = true := by
-  rw [regEq]; exact RelTests.PersonHyps.calls_ok
+    callOk imgL.fetch (regionDL fnL []) pc = true :=
+  RelTests.PersonHyps.calls_ok
 
-theorem hent : (regionDL fnL []).mem fnL.entry := by
-  rw [regEq, entEq]; exact RelTests.PersonHyps.entry_mem
+theorem hent : (regionDL fnL []).mem fnL.entry := RelTests.PersonHyps.entry_mem
 
 theorem h0 : EntInv (regionDL fnL []) fnL.entry (initM elfL inL chL fp) :=
   fun _ hD => absurd hD init_pc
@@ -90,8 +81,8 @@ theorem hexits : ∀ pc, (regionDL fnL []).mem pc → (pc - fnL.entry).toNat % 4
     RelTests.PersonL4.fetchL]
   exact scan4_sound RelTests.PersonL4Fast.exit_scan pc (by omega) ha
 
-theorem hnoEcall : ∀ pc, (regionDL fnL []).mem pc → noEcall imgL.fetch pc = true := by
-  rw [regEq]; exact RelTests.PersonHyps.noEcall_ok
+theorem hnoEcall : ∀ pc, (regionDL fnL []).mem pc → noEcall imgL.fetch pc = true :=
+  RelTests.PersonHyps.noEcall_ok
 
 end
 
