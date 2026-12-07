@@ -99,6 +99,51 @@ theorem dAll_mem {D : Dom} {f : Word → Bool} (h : dAll D f = true) {pc : Word}
 
 /-! ## The candidate's region with dead registers -/
 
+/-- The results an opaque operation writes, at least (`RV64MixedLower.sem`): one for a
+    fixed-width operation (e.g. Zbb `max`), a value read from a floating-point register and a
+    store-conditional's check; none counted for the rest. With it, an opaque operation's
+    destination joins the agreeing set (`postOp`), as `postAt` (arity `0`) does not. -/
+def arM : RV64MixedLower.Opaque → Nat
+  | .int _ => 1
+  | .fromFp _ _ => 1
+  | .scCheck => 1
+  | _ => 0
+
+theorem arM_le (x : RV64MixedLower.Opaque) (vs : List Word) (f : Flags)
+    (a : RV64MixedLower.Aux) : arM x ≤ (RV64MixedLower.sem.opSem x vs f a).1.length := by
+  cases x <;> simp [arM, RV64MixedLower.sem]
+
+/-- `postAt` with the arity `arM`. -/
+def postAtA (fetch : Word → Option (Width × BitVec 32)) (K : DeadMap) (pc : Word) :
+    Option (Ab RV64MixedLower.Reg) :=
+  match fetch pc with
+  | some raw =>
+    match decodeFetched raw with
+    | some op =>
+      if op = .integer .ecall then none else
+      match RV64MixedLower.lower (raw.1, op) with
+      | some ops => postList arM true (vAt K pc) (fun _ => true) ops
+      | none => none
+    | none => none
+  | none => none
+
+theorem postAtA_spec {fetch : Word → Option (Width × BitVec 32)} {K : DeadMap} {pc : Word}
+    {a : Ab RV64MixedLower.Reg} (h : postAtA fetch K pc = some a)
+    {raw : Width × BitVec 32} {op : Operation} (hf : fetch pc = some raw)
+    (hd : decodeFetched raw = some op) :
+    op ≠ .integer .ecall ∧ ∃ ops, RV64MixedLower.lower (raw.1, op) = some ops ∧
+      postList arM true (vAt K pc) (fun _ => true) ops = some a := by
+  unfold postAtA at h
+  rw [hf] at h; simp only at h; rw [hd] at h; simp only at h
+  by_cases he : op = .integer .ecall
+  · rw [if_pos he] at h; cases h
+  rw [if_neg he] at h
+  refine ⟨he, ?_⟩
+  cases hl : RV64MixedLower.lower (raw.1, op) with
+  | none => rw [hl] at h; cases h
+  | some ops => rw [hl] at h; exact ⟨ops, rfl, h⟩
+
+
 /-- The candidate's step at `pc` of its region `D`: the agreeing set computed (`postAt`: it
     reads no register that may differ), covering the observed registers `V` and the agreeing sets
     of the successors (of every pc of `D` for a dynamic one). A pc fetching or decoding nothing
@@ -111,7 +156,7 @@ def inStepOk (fetch : Word → Option (Width × BitVec 32)) (D : Dom) (K : DeadM
     match decodeFetched raw with
     | none => true
     | some op =>
-      match postAt fetch K pc with
+      match postAtA fetch K pc with
       | none => false
       | some a =>
         fAll a.2 && vLe V a.1 &&
@@ -128,13 +173,13 @@ theorem inStep_spec {fetch : Word → Option (Width × BitVec 32)} {D : Dom} {K 
     {V : RV64MixedLower.Reg → Bool} {pc : Word} (h : inStepOk fetch D K V pc = true)
     {raw : Width × BitVec 32} {op : Operation} (hf : fetch pc = some raw)
     (hd : decodeFetched raw = some op) :
-    ∃ a, postAt fetch K pc = some a ∧ (∀ f, a.2 f = true) ∧
+    ∃ a, postAtA fetch K pc = some a ∧ (∀ f, a.2 f = true) ∧
       (∀ r, V r = true → a.1 r = true) ∧
       ∀ q, (∀ L, staticSuccs pc raw.1 op = some L → q ∈ L) →
         (staticSuccs pc raw.1 op = none → D.mem q) → ∀ r, vAt K q r = true → a.1 r = true := by
   unfold inStepOk at h
   rw [hf] at h; simp only at h; rw [hd] at h; simp only at h
-  cases hp : postAt fetch K pc with
+  cases hp : postAtA fetch K pc with
   | none => rw [hp] at h; cases h
   | some a =>
     rw [hp] at h; simp only [Bool.and_eq_true] at h
@@ -155,14 +200,14 @@ theorem inStep_noEcall {fetch : Word → Option (Width × BitVec 32)} {D : Dom} 
   intro hf
   have hd : decodeFetched (.ordinary, 0x00000073) = some (.integer .ecall) := by decide
   obtain ⟨a, hp, _⟩ := inStep_spec h hf hd
-  unfold postAt at hp
+  unfold postAtA at hp
   rw [hf] at hp; simp only at hp; rw [hd] at hp; simp at hp
 
 /-- `step_congr_post` with any target set covered by the computed one. -/
 theorem step_congr_postW {img : Image} {Z : Word → Prop} {K : DeadMap}
     {W : RV64MixedLower.Reg → Bool} {s s' t : RV64Mixed.State}
     (st : RV64Mixed.Step img Perm.top s s')
-    {a : Ab RV64MixedLower.Reg} (hp : postAt img.fetch K s.integer.pc = some a)
+    {a : Ab RV64MixedLower.Reg} (hp : postAtA img.fetch K s.integer.pc = some a)
     (hF : ∀ f, a.2 f = true) (hcov : ∀ r, W r = true → a.1 r = true)
     (miss : ∀ raw op, img.fetch s.integer.pc = some raw → decodeFetched raw = some op →
       ∀ e ∈ RV64MixedLower.evs (raw.1, op) s, MissesRd Z e)
@@ -170,14 +215,14 @@ theorem step_congr_postW {img : Image} {Z : Word → Prop} {K : DeadMap}
     ∃ t', RV64Mixed.Step img Perm.top t t' ∧ AgV W Z s' t' := by
   cases st with
   | @exec raw op f d live allowed run =>
-    obtain ⟨_, ops, hl, hpl⟩ := postAt_spec hp f d
+    obtain ⟨_, ops, hl, hpl⟩ := postAtA_spec hp f d
     have hrun : ∀ u : RV64Mixed.State, isa.runAt (raw.1, op) ops u =
         (RV64MixedLower.outcome (raw.1, op) u, RV64MixedLower.evs (raw.1, op) u) :=
       fun u => RV64MixedLower.lower_run (raw.1, op) ops u hl
     have miss' : ∀ e ∈ (isa.runAt (raw.1, op) ops s).2, MissesRd Z e := by
       rw [hrun]; exact miss raw op f d
     obtain ⟨ev, h | ⟨s1, t1, hs1, ht1, ag1⟩⟩ :=
-      Lowered.exec_congr isa (fun _ => 0) (fun _ _ _ _ => Nat.zero_le _) hl hpl ag miss'
+      Lowered.exec_congr isa arM arM_le hl hpl ag miss'
     · have h1 : RV64Mixed.exec raw.1 op s = none := h.1
       rw [h1] at run; cases run
     · have e1 : s1 = s' := by
@@ -251,6 +296,16 @@ def deadOkXE (fetch : Word → Option (Width × BitVec 32)) (D : Dom) (K : DeadM
   K.all fun p => decide (D.mem p.1) ||
     if fetch p.1 = some (.ordinary, 0x00000073) then deadSysOk K p.1
     else if Xs.contains p.1 then deadJumpOk fetch K p.1 else deadStepOk fetch K p.1
+
+/-- `deadOkXE` at one entry of the map (to split the scan of a long map). -/
+def deadOkXEAt (fetch : Word → Option (Width × BitVec 32)) (D : Dom) (K : DeadMap)
+    (Xs : List Word) (p : Word × List NoCompiler.Reg) : Bool :=
+  decide (D.mem p.1) ||
+    if fetch p.1 = some (.ordinary, 0x00000073) then deadSysOk K p.1
+    else if Xs.contains p.1 then deadJumpOk fetch K p.1 else deadStepOk fetch K p.1
+
+theorem deadOkXE_eq (fetch : Word → Option (Width × BitVec 32)) (D : Dom) (K : DeadMap)
+    (Xs : List Word) : deadOkXE fetch D K Xs = K.all (deadOkXEAt fetch D K Xs) := rfl
 
 theorem deadOkXE_mem {fetch : Word → Option (Width × BitVec 32)} {D : Dom} {K : DeadMap}
     {Xs : List Word} (h : deadOkXE fetch D K Xs = true) {pc : Word} {ks : List NoCompiler.Reg}
