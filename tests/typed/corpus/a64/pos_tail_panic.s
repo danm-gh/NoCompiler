@@ -8,6 +8,9 @@
 	.globl	ring_get_panic
 	.type	ring_get_panic,@function
 ring_get_panic:
+	mov	x0, #101
+	mov	x8, #93
+	svc	#0
 	b	ring_get_panic
 .Lpanic_end:
 	.size	ring_get_panic, .Lpanic_end-ring_get_panic
