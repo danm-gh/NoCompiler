@@ -1,4 +1,5 @@
 import L4Gen.Caller2R1.Hyps
+import NoCompiler.Rel.Replacement.Mixed.Instance
 import L4Gen.Caller2Hand.Inc3
 import L4Gen.Caller2R2.Hyps
 import NoCompiler.Rel.ReplaceMixedMultiElf
@@ -128,16 +129,14 @@ theorem getL_getR {j : Nat}
   rw [if_neg h2, if_neg h1]
 
 theorem hfetchD (pc : Word) (h : ¬ D.mem pc) : imgL.fetch pc = imgR.fetch pc := by
-  rw [mem_D] at h
   rw [L4Gen.Caller2R1.Elf.fetchL, fetchR]
-  by_cases he1 : pc = 0x10009a
-  · subst he1; decide +kernel
-  by_cases ha : aligned pc 2
-  · apply fetchG_congr
-    intro k hk
-    simp only [aligned] at ha
-    apply getL_getR <;> intro ⟨h1, h2⟩ <;> apply h <;> bv_omega
-  · simp [fetchG, ha]
+  refine fetchG_eq_outside_list (ps := [0x10009a]) (by decide) (by decide) (by decide)
+    (win := [(0x9c, 12), (0xa8, 12)]) (by decide) (fun j hj => ?_) ?_ pc h
+  · simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at hj
+    apply getL_getR <;> omega
+  · simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq,
+      implies_true, and_true]
+    all_goals decide +kernel
 
 theorem hfetch (E : SysEnv) (T : Typed.TokEnv) (pc : Word) (h : ¬ (unionD (gs E T)).mem pc) :
     imgL.fetch pc = imgR.fetch pc :=
