@@ -359,13 +359,13 @@ impl Gen<'_> {
             thms += &format!("\n    @[irreducible] def cert : Cert := {cert}\n\n    ");
             if !typed && self.goals {
                 thms +=
-                    "theorem rel_ok : checkH codeL DL eL codeR DR eR cert hand = true := by native_decide
+                    "theorem rel_ok : checkH codeL DL eL codeR DR eR cert hand = true := by nocompiler_kernel
     theorem rel_equiv : PartialEquiv codeL DL eL codeR DR eR
         (fun s => cert.Pre s ∧ cert.Uni codeL DL codeR DR eR s) cert.obs := checkH_soundU rel_ok hand_ok
     ";
             } else if !typed {
                 thms +=
-                    "theorem rel_ok : check codeL DL eL codeR DR eR cert = true := by native_decide
+                    "theorem rel_ok : check codeL DL eL codeR DR eR cert = true := by nocompiler_kernel
     theorem rel_equiv : PartialEquiv codeL DL eL codeR DR eR
         (fun s => cert.Pre s ∧ cert.Uni codeL DL codeR DR eR s) cert.obs := check_soundU rel_ok
     ";
@@ -391,7 +391,7 @@ impl Gen<'_> {
             thms += &format!(
                 "
     theorem all_ok : ((((fnL.check codeL && fnR.check codeR) && {chk}) &&
-        sigPreOk2 fnL.sig fnR.sig cert.pre) && cert.uniOkWith fnL fnR) = true := by native_decide
+        sigPreOk2 fnL.sig fnR.sig cert.pre) && cert.uniOkWith fnL fnR) = true := by nocompiler_kernel
     theorem chkL : fnL.check codeL = true := (and5 all_ok).1
 theorem chkR : fnR.check codeR = true := (and5 all_ok).2.1
 theorem rel_ok' : {chk} = true := (and5 all_ok).2.2.1
@@ -673,11 +673,16 @@ pub(crate) fn general(
         load_goals(o, tmp)?
     };
     let mut base_head = header(l, r, typed, "NoCompiler.Rel.InferTyped");
-    if o.kernel {
-        // the kernel proofs use the library tactics
+    // the proofs use the library tactics; native mode checks each part by `native_decide`
+    base_head = base_head.replacen(
+        "import NoCompiler.Rel.InferTyped\n",
+        "import NoCompiler.Rel.InferTyped\nimport NoCompiler.Tactic\n",
+        1,
+    );
+    if !o.kernel {
         base_head = base_head.replacen(
-            "import NoCompiler.Rel.InferTyped\n",
-            "import NoCompiler.Rel.InferTyped\nimport NoCompiler.Tactic\n",
+            "set_option maxHeartbeats 0\n",
+            "set_option maxHeartbeats 0\nset_option nocompiler.native true\n",
             1,
         );
     }
