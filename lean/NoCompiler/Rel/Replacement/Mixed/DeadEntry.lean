@@ -289,20 +289,49 @@ theorem run_congrIn {E : SysEnv} {img : Image} {D : Dom} {K : DeadMap}
 
 /-! ## The dead map outside the region -/
 
+/-- `deadStepOk` with the arity `arM` (`postAtA`): an opaque operation's destination joins the
+    agreeing set (e.g. `mulw`, Zbb `sext.h`). -/
+def deadStepOkA (fetch : Word → Option (Width × BitVec 32)) (K : DeadMap) (pc : Word) : Bool :=
+  match fetch pc with
+  | some raw =>
+    match decodeFetched raw with
+    | some op =>
+      match postAtA fetch K pc, staticSuccs pc raw.1 op with
+      | some a, some L => fAll a.2 && L.all fun q => vLe (vAt K q) a.1
+      | _, _ => false
+    | none => true
+  | none => true
+
+theorem deadStepA_post {fetch : Word → Option (Width × BitVec 32)} {K : DeadMap} {pc : Word}
+    (h : deadStepOkA fetch K pc = true) {raw : Width × BitVec 32} {op : Operation}
+    (hf : fetch pc = some raw) (hd : decodeFetched raw = some op) :
+    ∃ a L, postAtA fetch K pc = some a ∧ staticSuccs pc raw.1 op = some L ∧ fAll a.2 = true ∧
+      ∀ q ∈ L, vLe (vAt K q) a.1 = true := by
+  unfold deadStepOkA at h
+  rw [hf] at h; simp only at h; rw [hd] at h; simp only at h
+  cases hp : postAtA fetch K pc with
+  | none => rw [hp] at h; cases h
+  | some a =>
+    cases hs : staticSuccs pc raw.1 op with
+    | none => rw [hp, hs] at h; cases h
+    | some L =>
+      rw [hp, hs] at h; simp only [Bool.and_eq_true, List.all_eq_true] at h
+      exact ⟨a, L, rfl, rfl, h.1, h.2⟩
+
 /-- **The dead map with exceptions, the region's pcs skipped**: `deadOkX` at the pcs of `K`
     outside `D` (the region's pcs are the candidate's, scanned by `regionInOk`). -/
 def deadOkXE (fetch : Word → Option (Width × BitVec 32)) (D : Dom) (K : DeadMap) (Xs : List Word) :
     Bool :=
   K.all fun p => decide (D.mem p.1) ||
     if fetch p.1 = some (.ordinary, 0x00000073) then deadSysOk K p.1
-    else if Xs.contains p.1 then deadJumpOk fetch K p.1 else deadStepOk fetch K p.1
+    else if Xs.contains p.1 then deadJumpOk fetch K p.1 else deadStepOkA fetch K p.1
 
 /-- `deadOkXE` at one entry of the map (to split the scan of a long map). -/
 def deadOkXEAt (fetch : Word → Option (Width × BitVec 32)) (D : Dom) (K : DeadMap)
     (Xs : List Word) (p : Word × List NoCompiler.Reg) : Bool :=
   decide (D.mem p.1) ||
     if fetch p.1 = some (.ordinary, 0x00000073) then deadSysOk K p.1
-    else if Xs.contains p.1 then deadJumpOk fetch K p.1 else deadStepOk fetch K p.1
+    else if Xs.contains p.1 then deadJumpOk fetch K p.1 else deadStepOkA fetch K p.1
 
 theorem deadOkXE_eq (fetch : Word → Option (Width × BitVec 32)) (D : Dom) (K : DeadMap)
     (Xs : List Word) : deadOkXE fetch D K Xs = K.all (deadOkXEAt fetch D K Xs) := rfl
@@ -312,7 +341,7 @@ theorem deadOkXE_mem {fetch : Word → Option (Width × BitVec 32)} {D : Dom} {K
     (hk : K.lookup pc = some ks) (hD : ¬ D.mem pc) :
     (fetch pc = some (.ordinary, 0x00000073) → deadSysOk K pc = true) ∧
       (fetch pc ≠ some (.ordinary, 0x00000073) → Xs.contains pc = true → deadJumpOk fetch K pc = true) ∧
-      (fetch pc ≠ some (.ordinary, 0x00000073) → Xs.contains pc = false → deadStepOk fetch K pc = true) := by
+      (fetch pc ≠ some (.ordinary, 0x00000073) → Xs.contains pc = false → deadStepOkA fetch K pc = true) := by
   have := List.all_eq_true.mp h _ (lookup_mem hk)
   rw [Bool.or_eq_true] at this
   rcases this with hd | hc
@@ -346,7 +375,14 @@ theorem deadStepHypOut_of_scanXE {E : SysEnv} {imgL : Image} {P : Dom} {s0 : RV6
   | some ks =>
     have ⟨_, hj, hstep⟩ := deadOkXE_mem hdead hks hD
     cases hx : Xs.contains l.integer.pc with
-    | false => exact step_congrV (imgR := imgL) st (hstep hs hx) rfl (hmiss l reach hl hD) ag
+    | false =>
+      have hk' := hstep hs hx
+      cases st with
+      | @exec raw op f d live allowed run =>
+        obtain ⟨a, L, hp, hL, hF, hcov⟩ := deadStepA_post hk' f d
+        have st' : RV64Mixed.Step imgL Perm.top l l' := .exec f d live allowed run
+        exact step_congr_postW st' hp (flagBit_all _ hF)
+          (fun r hr => vLe_sound (hcov _ (step_succ st' f d hL)) r hr) (hmiss l reach hl hD) ag
     | true =>
       have hjo := hj hs hx
       unfold deadJumpOk at hjo
