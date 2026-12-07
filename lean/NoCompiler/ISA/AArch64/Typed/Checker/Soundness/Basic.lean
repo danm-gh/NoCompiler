@@ -2,6 +2,7 @@ import NoCompiler.Generic.Typed
 import NoCompiler.ISA.AArch64.Lemmas
 import NoCompiler.ISA.AArch64.Rel.Lemmas
 import NoCompiler.Generic.TypedSlots
+import NoCompiler.Generic.TypedHeld
 import NoCompiler.Core.Rank
 import NoCompiler.Typed.Checker.Soundness.Inv
 import NoCompiler.Typed.Checker.Soundness.Congr
@@ -51,7 +52,7 @@ theorem MemMono.trans {m m' m'' : Arm64.Memory} (h : MemMono m m') (h' : MemMono
 structure MemOk (f : Fn) (E : Env) (m : Arm64.Memory) : Prop where
   rd : ∀ a, E.s0.mem.canRead a 1 = true → m.canRead a 1 = true
   wr : ∀ a, E.s0.mem.canWrite a 1 = true → m.canWrite a 1 = true
-  caps : ∀ c ∈ f.caps, c.cap.valid E.T E.ι0 E.F (fun a => m.read8 a)
+  caps : Generic.Typed.CapsValid E.T f.caps E.ι0 E.F (fun a => m.read8 a)
   /-- No permission changed, no byte became lazily freed. -/
   mono : MemMono E.s0.mem m
   /-- Only bytes the run's permission may write changed. -/
@@ -64,16 +65,14 @@ structure MemOk (f : Fn) (E : Env) (m : Arm64.Memory) : Prop where
     and the allocator's units of the entry that miss the pool and the stack are still units
     (the signature's Q5). -/
 structure OwnOk (f : Fn) (E : Env) (own : List HCap) (m : Arm64.Memory) (ι : Val) (F : TokFp) : Prop where
-  valid : ∀ c ∈ own, c.cap.valid E.T ι F (fun a => m.read8 a)
-  sep : ∀ c ∈ own, ∀ d ∈ own, c.id ≠ d.id → c.cap.exclusive = true →
-    ∀ x, c.cap.fp ι F x → ¬ d.cap.fp ι F x
+  valid : Generic.Typed.CapsValid E.T own ι F (fun a => m.read8 a)
+  sep : Generic.Typed.CapsSep own ι F
   apart : ∀ c ∈ own, ∀ d ∈ f.caps, (c.cap.exclusive = true ∨ d.cap.exclusive = true) →
     ∀ x, c.cap.fp ι F x → ¬ d.cap.fp E.ι0 E.F x
   ids : (own.map (·.id)).Nodup ∧ ∀ c ∈ own, ∀ d ∈ f.caps, c.id ≠ d.id
-  perm : ∀ c ∈ own, ∀ x, c.cap.fp ι F x →
-    E.P0.readable x ∧ (c.cap.exclusive = true → E.P0.writable x)
-  stack : ∀ c ∈ own, ∀ x, c.cap.fp ι F x → ¬ (Spec.stackRegion E.s0 f.sig.stack).mem x
-  pool : ∀ c ∈ own, ∀ x, c.cap.fp ι F x → f.sig.pool E.ι0 E.F x
+  perm : Generic.Typed.CapsPerm own ι F E.P0.readable E.P0.writable
+  stack : Generic.Typed.CapsIn own ι F fun x => ¬ (Spec.stackRegion E.s0 f.sig.stack).mem x
+  pool : Generic.Typed.CapsIn own ι F (f.sig.pool E.ι0 E.F)
   units : ∀ r, (E.T heapTok).unit (E.F heapTok) r →
     (∀ x, r.mem x → ¬ f.sig.pool E.ι0 E.F x ∧ ¬ (Spec.stackRegion E.s0 f.sig.stack).mem x) →
     (E.T heapTok).unit (F heapTok) r
@@ -130,7 +129,7 @@ structure Holds (f : Fn) (E : Env) (S : Ty) (s : Arm64.State) (ι : Val) : Prop 
   own : ∃ F, OwnOk f E S.own s.mem ι F
 
 /-- The capabilities are valid on entry. -/
-def Env.CapsOk (f : Fn) (E : Env) : Prop := ∀ c ∈ f.caps, c.cap.valid E.T E.ι0 E.F (mem E.s0)
+def Env.CapsOk (f : Fn) (E : Env) : Prop := Generic.Typed.CapsValid E.T f.caps E.ι0 E.F (mem E.s0)
 
 /-! ### Capabilities depend only on the variables they mention -/
 
@@ -438,22 +437,22 @@ theorem capVars_le {c : HCap} {x : Var} (hx : x ∈ capVars c.cap) : x ≤ STy.c
 theorem OwnOk.congr {f : Fn} {E : Env} {own : List HCap} {m : Arm64.Memory} {ι ι' : Val} {F : TokFp}
     (h : OwnOk f E own m ι F) (ho : ∀ c ∈ own, ∀ x ∈ capVars c.cap, ι x = ι' x) :
     OwnOk f E own m ι' F := by
-  have fo := fun c (hc : c ∈ own) => cap_congr (T := E.T) (F := F) (ho c hc)
-  refine ⟨fun c hc => ((fo c hc).2 _).1 (h.valid c hc), fun c hc d hd hne hex x hx hy => ?_,
-    fun c hc d hd hex x hx => h.apart c hc d hd hex x (((fo c hc).1 x).2 hx), h.ids,
-    fun c hc x hx => h.perm c hc x (((fo c hc).1 x).2 hx),
-    fun c hc x hx => h.stack c hc x (((fo c hc).1 x).2 hx),
-    fun c hc x hx => h.pool c hc x (((fo c hc).1 x).2 hx), h.units, h.nofields, h.excl⟩
-  exact h.sep c hc d hd hne hex x (((fo c hc).1 x).2 hx) (((fo d hd).1 x).2 hy)
+  have hr : Generic.Typed.Refines E.T F ι ι' own own := Generic.Typed.Refines.congr fun c hc =>
+    have fo := cap_congr (T := E.T) (F := F) (ho c hc)
+    ⟨fun x hx => ((fo.1 x).2 hx), fun m hv => (fo.2 m).1 hv⟩
+  exact ⟨h.valid.refine hr, h.sep.refine hr, fun c hc d hd hex x hx => h.apart c hc d hd hex x
+    (((cap_congr (T := E.T) (F := F) (ho c hc)).1 x).2 hx), h.ids, h.perm.refine hr,
+    h.stack.refine hr, h.pool.refine hr, h.units, h.nofields, h.excl⟩
 
 /-- Fewer own capabilities (without repeated ids). -/
 theorem OwnOk.mono {f : Fn} {E : Env} {own own' : List HCap} {m : Arm64.Memory} {ι : Val} {F : TokFp}
     (h : OwnOk f E own m ι F) (hs : ∀ c ∈ own', c ∈ own) (hn : (own'.map (·.id)).Nodup) :
     OwnOk f E own' m ι F :=
-  ⟨fun c hc => h.valid c (hs c hc), fun c hc d hd => h.sep c (hs c hc) d (hs d hd),
-    fun c hc => h.apart c (hs c hc), ⟨hn, fun c hc => h.ids.2 c (hs c hc)⟩,
-    fun c hc => h.perm c (hs c hc), fun c hc => h.stack c (hs c hc), fun c hc => h.pool c (hs c hc),
+  have hr : Generic.Typed.Refines E.T F ι ι own own' := Generic.Typed.Refines.sub hs
+  ⟨h.valid.refine hr, h.sep.refine hr, fun c hc => h.apart c (hs c hc),
+    ⟨hn, fun c hc => h.ids.2 c (hs c hc)⟩, h.perm.refine hr, h.stack.refine hr, h.pool.refine hr,
     h.units, fun c hc => h.nofields c (hs c hc), fun c hc => h.excl c (hs c hc)⟩
+
 theorem Ty.le_maxVar_flags {S : Ty} {fl : Flags} (h : S.flags = some fl) :
     fl.a.maxVar ≤ S.maxVar ∧ fl.b.maxVar ≤ S.maxVar := by
   unfold Ty.maxVar; simp only [h, Ty.flagsMaxVar]; omega
@@ -533,26 +532,16 @@ theorem OwnOk.sub {f : Fn} {E : Env} {own own' : List HCap} {m : Arm64.Memory} {
     intro c' hc'
     obtain ⟨c, hcm, hcs⟩ := hs c' hc'
     exact ⟨c, hcm, STy.capSub_sound (T := E.T) (F := F) hcs hh, hcs⟩
-  refine ⟨fun c' hc' => ?_, fun c' hc' d' hd' hne _ x hx hy => ?_,
-    fun c' hc' d hd _ x hx => ?_, ⟨hn, fun c' hc' d hd => ?_⟩, fun c' hc' x hx => ?_,
-    fun c' hc' x hx => ?_, fun c' hc' x hx => ?_, h.units, fun c' hc' b' hb' => ?_,
+  have hr : Generic.Typed.Refines E.T F ι (IExpr.upd ι θ) own own' := fun c' hc' =>
+    let ⟨c, hcm, hrc, _⟩ := hc c' hc'; ⟨c, hcm, hrc⟩
+  refine ⟨h.valid.refine hr, h.sep.refine hr,
+    fun c' hc' d hd _ x hx => ?_, ⟨hn, fun c' hc' d hd => ?_⟩, h.perm.refine hr,
+    h.stack.refine hr, h.pool.refine hr, h.units, fun c' hc' b' hb' => ?_,
     fun c' hc' => ?_⟩
-  · obtain ⟨c, hcm, ⟨-, -, -, hv⟩, -⟩ := hc c' hc'
-    exact hv _ (h.valid c hcm)
-  · obtain ⟨c, hcm, ⟨hid, -, hfp, -⟩, -⟩ := hc c' hc'
-    obtain ⟨d, hdm, ⟨hid', -, hfp', -⟩, -⟩ := hc d' hd'
-    exact h.sep c hcm d hdm (by rw [hid, hid']; exact hne) (h.excl c hcm) x (hfp x hx) (hfp' x hy)
   · obtain ⟨c, hcm, ⟨-, -, hfp, -⟩, -⟩ := hc c' hc'
     exact h.apart c hcm d hd (.inl (h.excl c hcm)) x (hfp x hx)
   · obtain ⟨c, hcm, ⟨hid, -⟩, -⟩ := hc c' hc'
     rw [← hid]; exact h.ids.2 c hcm d hd
-  · obtain ⟨c, hcm, ⟨-, -, hfp, -⟩, -⟩ := hc c' hc'
-    have := h.perm c hcm x (hfp x hx)
-    exact ⟨this.1, fun _ => this.2 (h.excl c hcm)⟩
-  · obtain ⟨c, hcm, ⟨-, -, hfp, -⟩, -⟩ := hc c' hc'
-    exact h.stack c hcm x (hfp x hx)
-  · obtain ⟨c, hcm, ⟨-, -, hfp, -⟩, -⟩ := hc c' hc'
-    exact h.pool c hcm x (hfp x hx)
   · obtain ⟨c, hcm, -, hcs⟩ := hc c' hc'
     unfold STy.capSub at hcs
     rw [hb'] at hcs

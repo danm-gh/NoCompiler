@@ -102,4 +102,14 @@ theorem nodup_map_ids {caps : List HCap} {upd : HCap → HCap}
     rw [List.map_map]; exact List.map_congr_left (fun d hd => hu d hd)
   rw [this]; exact hn
 
+/-- A store whose bytes are all in the exclusive capability `c` keeps every other capability
+    valid: they share no byte with `c`. -/
+theorem CapsValid.store_apart {T : TokEnv} {F : TokFp} {ι : Val} {caps : List HCap}
+    {m m' : Word → Byte} (hv : CapsValid T caps ι F m) (hsep : CapsSep caps ι F) {c : HCap}
+    (hc : c ∈ caps) (hex : c.cap.exclusive = true)
+    (hm : ∀ x, ¬ c.cap.fp ι F x → m' x = m x) :
+    ∀ d ∈ caps, d.id ≠ c.id → d.cap.valid T ι F m' := fun d hd hne =>
+  Shared.CapW.valid_congr (k := 8) (by decide) (hv d hd)
+    (fun x hx => (hm x fun hcx => hsep c hc d hd (Ne.symm hne) hex x hcx hx).symm)
+
 end NoCompiler.Generic.Typed
