@@ -109,7 +109,7 @@ theorem parity_equiv : PartialEquiv codeL DL eL codeR DR eR
 ## 3. CLI
 
 The `nocompiler` CLI produces these Lean proofs automatically. It also compiles C, C++ and Rust
-and includes a binary analysis toolkit.
+to our typed assembly, and includes a binary analysis toolkit.
 
 ```sh
 ########## From Source Code (RV64) ######################
