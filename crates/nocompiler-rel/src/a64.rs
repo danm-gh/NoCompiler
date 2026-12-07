@@ -645,11 +645,24 @@ pub fn general(
             o.kernel
         )
     };
+    // native mode keeps the sampled certificate (`minimize` runs only for the kernel's table); a
+    // typed pair's theorem needs the signatures to imply its entry facts (`pre_ok`, `sigPreOk2`),
+    // so when they do not, the certificate is minimized (cut facts, then entry facts) as in
+    // kernel mode, and kept only if it still checks
+    let fit = if !o.kernel && typed(l, r) && o.cert.is_none() {
+        "let X := if ok && A64.Rel.uniCount X == 0 && !A64.Rel.sigPreOk2 sigL sigR X.pre then
+      let Xm := A64.Rel.minimize X codeL DL eL codeR DR eR
+      if A64.Rel.check codeL DL eL codeR DR eR Xm then Xm else X
+    else X"
+    } else {
+        "pure ()"
+    };
     let stage1 = format!(
         "{}
 #eval show IO Unit from do
   let start ← IO.monoNanosNow
   {make}
+  {fit}
   let elapsed := (← IO.monoNanosNow) - start
   IO.println s!\"REL search_ns {{elapsed}}\"
   IO.println s!\"REL verdict {{ok && {}}}\"
