@@ -1,5 +1,7 @@
 import NoCompiler.Generic.Typed
 import NoCompiler.ISA.AArch64.Lemmas
+import NoCompiler.ISA.AArch64.Rel.Lemmas
+import NoCompiler.Generic.TypedSlots
 import NoCompiler.Core.Rank
 import NoCompiler.Typed.Checker.Soundness.Inv
 import NoCompiler.Typed.Checker.Soundness.Congr
@@ -78,6 +80,25 @@ structure OwnOk (f : Fn) (E : Env) (own : List HCap) (m : Arm64.Memory) (ι : Va
   nofields : ∀ c ∈ own, ∀ b, c.cap.kind = .bytes b → b.fields = []
   excl : ∀ c ∈ own, c.cap.exclusive = true
 
+/-- The 8-byte stack slots hold in memory `m` (M6: the shared `Generic.Typed.SlotsHold`). -/
+abbrev SlotsOk (f : Fn) (E : Env) (ι : Val) (m : Arm64.Memory) (sl : List (Int × IExpr)) : Prop :=
+  Generic.Typed.SlotsHold 64 8 1 f.sig.stack (reg E.s0 Reg.sp) (fun a => m.read8 a) sl ι
+
+/-- The 4-byte stack slots hold in memory `m` (their values modulo `2^32`). -/
+abbrev Slots4Ok (f : Fn) (E : Env) (ι : Val) (m : Arm64.Memory) (sl : List (Int × IExpr)) : Prop :=
+  Generic.Typed.SlotsHold 64 4 1 f.sig.stack (reg E.s0 Reg.sp) (fun a => m.read8 a) sl ι
+
+theorem slotVal8 {m : Arm64.Memory} {a : Word} {e : IExpr} {ι : Val} :
+    Generic.Typed.SlotVal 8 (fun x => m.read8 x) a e ι ↔ HasInt ι (m.read64 a) e := by
+  unfold Generic.Typed.SlotVal HasInt
+  rw [show Shared.readLE (fun x => m.read8 x) a 8 = (m.read64 a).toNat from Rel.readLE_view8 m a]
+
+theorem slotVal4 {m : Arm64.Memory} {a : Word} {e : IExpr} {ι : Val} :
+    Generic.Typed.SlotVal 4 (fun x => m.read8 x) a e ι ↔
+      ((m.read32 a).toNat : Int) % 2 ^ 32 = e.eval ι % 2 ^ 32 := by
+  unfold Generic.Typed.SlotVal
+  rw [show Shared.readLE (fun x => m.read8 x) a 4 = (m.read32 a).toNat from Rel.readLE_view4 m a]
+
 /-- The type `S` describes state `s` under valuation `ι`. -/
 structure Holds (f : Fn) (E : Env) (S : Ty) (s : Arm64.State) (ι : Val) : Prop where
   regs : Generic.Typed.RegsHold S.regs (reg s) ι
@@ -90,12 +111,9 @@ structure Holds (f : Fn) (E : Env) (S : Ty) (s : Arm64.State) (ι : Val) : Prop 
   vregs : ∀ i : Nat, 8 ≤ i → i < 16 → i ∉ S.vdirty → (s.vregs.read (BitVec.ofNat 5 i)).truncate 64 =
     (E.s0.vregs.read (BitVec.ofNat 5 i)).truncate 64
   /-- The stack slots: inside the stack region, the word there has the slot's type. -/
-  slots : ∀ p ∈ S.slots, -(f.sig.stack : Int) ≤ p.1 ∧ p.1 + 8 ≤ 0 ∧
-    HasInt ι (s.mem.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)) p.2
+  slots : SlotsOk f E ι s.mem S.slots
   /-- The 4-byte slots: inside the stack region, the word there is the slot's type modulo 2^32. -/
-  slots4 : ∀ p ∈ S.slots4, -(f.sig.stack : Int) ≤ p.1 ∧ p.1 + 4 ≤ 0 ∧
-    ((s.mem.read32 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)).toNat : Int) % 2 ^ 32 =
-      p.2.eval ι % 2 ^ 32
+  slots4 : Slots4Ok f E ι s.mem S.slots4
   run : s.status = .Running
   /-- The capabilities beyond the static ones, under some current token footprints. -/
   own : ∃ F, OwnOk f E S.own s.mem ι F
@@ -452,10 +470,8 @@ theorem Holds.fresh {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val} (h 
       simp [setVal, this])
   refine ⟨fun p hp' => (h.regs p hp').of_eq (hle _ (Ty.le_maxVar_reg hp')),
     fun p hp' => ?_, ?_, fun y hy => ?_, h.mem, h.vregs,
-    fun p hp' => ⟨(h.slots p hp').1, (h.slots p hp').2.1,
-      (h.slots p hp').2.2.of_eq (hle _ (Ty.le_maxVar_slot hp'))⟩,
-    fun p hp' => ⟨(h.slots4 p hp').1, (h.slots4 p hp').2.1,
-      by rw [(h.slots4 p hp').2.2, hle _ (Ty.le_maxVar_slot4 hp')]⟩, h.run,
+    h.slots.congr fun p hp' => (hle _ (Ty.le_maxVar_slot hp')).symm,
+    h.slots4.congr fun p hp' => (hle _ (Ty.le_maxVar_slot4 hp')).symm, h.run,
     h.own.elim fun F ho => ⟨F, ho.congr fun c hc y hy => by
       have : y ≠ x := Nat.ne_of_lt (Nat.lt_of_le_of_lt (Nat.le_trans (capVars_le hy) (Ty.le_maxVar_own hc)) hx)
       simp [setVal, this]⟩⟩
@@ -618,15 +634,16 @@ theorem sub_sound {f : Fn} {E : Env} {S S' : Ty} {s : Arm64.State} {ι : Val}
   · have := hsl p hp
     split at this
     · rename_i e he
-      obtain ⟨h1, h2, hv⟩ := h.slots _ (lookup_mem he)
-      exact ⟨h1, h2, hv.congr' (by have := h.entEqMod hs hE this; simpa using this)⟩
+      obtain ⟨h1, h2, h3, hv⟩ := h.slots _ (lookup_mem he)
+      exact ⟨h1, h2, h3, slotVal8.mpr ((slotVal8.mp hv).congr' (by have := h.entEqMod hs hE this; simpa using this))⟩
     · cases this
   · have := hsl4 p hp
     split at this
     · rename_i e he
-      obtain ⟨h1, h2, hv⟩ := h.slots4 _ (lookup_mem he)
+      obtain ⟨h1, h2, h3, hv⟩ := h.slots4 _ (lookup_mem he)
       have hd := h.ent hs hE this
-      refine ⟨h1, h2, ?_⟩
+      refine ⟨h1, h2, h3, slotVal4.mpr ?_⟩
+      replace hv := slotVal4.mp hv
       have hd' : (e.eval ι - p.2.eval (IExpr.upd ι θ)) % 4294967296 = 0 := by
         simpa [Constr.holds, Constr.eval] using hd
       simp only at hv

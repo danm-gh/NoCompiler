@@ -100,7 +100,8 @@ theorem vLoad_holds {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι
         obtain ⟨xs, hxs, hev⟩ := offOf_sound hoff ι
         obtain ⟨-, -, hwe, -⟩ := stackFor_sound C h hea hst
         have haddr := slot_addr C hxs (w := w) (c := c) (by rw [hwe, hev])
-        obtain ⟨-, -, hslot⟩ := h.slots (c, v) (lookup_mem hsl)
+        obtain ⟨-, -, -, hslot⟩ := h.slots (c, v) (lookup_mem hsl)
+        replace hslot := slotVal8.mp hslot
         rw [← haddr] at hslot
         have h2 : HasInt ι (s.mem.read64 w) (.var xv) :=
           hslot.congr' (by simpa using h.entEqMod C.sigOk C.caps heq)
@@ -269,14 +270,16 @@ theorem capStore_holds {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} 
   have hsl : ∀ p ∈ S.slots, -(f.sig.stack : Int) ≤ p.1 ∧ p.1 + 8 ≤ 0 ∧
       HasInt ι (m'.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)) p.2 := by
     intro p hp
-    obtain ⟨a1, a2, a3⟩ := h1.slots p hp
+    obtain ⟨a1, a2, -, a3⟩ := h1.slots p hp
+    replace a3 := slotVal8.mp a3
     obtain ⟨-, -, b3⟩ := slot_byte C a1 a2
     exact ⟨a1, a2, by rw [read64_congr (fun i hi => hstack _ (b3 i hi))]; exact a3⟩
   have hsl4 : ∀ p ∈ S.slots4, -(f.sig.stack : Int) ≤ p.1 ∧ p.1 + 4 ≤ 0 ∧
       ((m'.read32 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)).toNat : Int) % 2 ^ 32 =
         p.2.eval ι % 2 ^ 32 := by
     intro p hp
-    obtain ⟨a1, a2, a3⟩ := h1.slots4 p hp
+    obtain ⟨a1, a2, -, a3⟩ := h1.slots4 p hp
+    replace a3 := slotVal4.mp a3
     obtain ⟨-, -, b3⟩ := slot4_byte C a1 a2
     exact ⟨a1, a2, by rw [read32_congr (fun i hi => hstack _ (b3 i hi))]; exact a3⟩
   exact h1.setMemSlots hmem hsl hsl4 (h1.ownStore (fun i hi => .inl (hin i hi)) hkeep)

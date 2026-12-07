@@ -192,6 +192,33 @@ theorem SlotsHold.set_write {k align stack : Nat} (hkw : 8 * k = w) {sp0 : BitVe
     have hpi : (2 : Int) ^ w = 2 ^ (8 * k) := by rw [hkw]
     unfold HasIntW at hv; rw [← hpi]; exact hv)
 
+/-- A store of `n` bytes of `V` at frame offset `c` (when the checker knows the offset, `off`)
+    gives `Slots.after`: the slots it misses, and the stored one for a `k`-byte store of a known
+    value. -/
+theorem SlotsHold.after {k align stack : Nat} (hkw : 8 * k ≤ w) {sp0 : BitVec w}
+    {m : BitVec w → Byte} {slots : Slots Int} {ι : Val}
+    (h : SlotsHold w k align stack sp0 m slots ι) (hst : stack ≤ sp0.toNat) {off : Option Int}
+    {c : Int} (hoff : ∀ c', off = some c' → c' = c) {n V : Nat} {vopt : Option IExpr}
+    (hc1 : -(Int.ofNat stack) ≤ c) (hc2 : c + n ≤ 0) (hca : n = k → c % align = 0)
+    (hv : ∀ e, vopt = some e → n = k → (V : Int) % 2 ^ (8 * k) = e.eval ι % 2 ^ (8 * k)) :
+    SlotsHold w k align stack sp0 (writeLE m (sp0 + BitVec.ofInt w c) V n)
+      (Slots.after slots k off n vopt) ι := by
+  unfold Slots.after
+  cases off with
+  | none => intro p hp; cases hp
+  | some c' =>
+    obtain rfl := hoff c' rfl
+    simp only
+    cases vopt with
+    | none => exact h.keep_write hst hc1 hc2
+    | some e =>
+      simp only
+      split
+      · rename_i hnk
+        subst hnk
+        exact h.set_writeN hkw hst hc1 hc2 (hca rfl) (hv e rfl rfl)
+      · exact h.keep_write hst hc1 hc2
+
 /-- The slots hold under any valuation that agrees on their values. -/
 theorem SlotsHold.congr {k align stack : Nat} {sp0 : BitVec w} {m : BitVec w → Byte}
     {slots : Slots Int} {ι ι' : Val} (h : SlotsHold w k align stack sp0 m slots ι)

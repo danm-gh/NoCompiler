@@ -578,13 +578,15 @@ theorem Holds.afterCallG {f : Fn} {E : Env} {P : Perm} {S : Ty} {s s2 : Arm64.St
     exact h.prot y hy
   · simp only [Fn.afterCallAt, List.mem_filter, decide_eq_true_eq] at hp
     obtain ⟨hp, hc⟩ := hp
-    obtain ⟨a, b, c⟩ := h.slots p hp
+    obtain ⟨a, b, -, c⟩ := h.slots p hp
+    replace c := slotVal8.mp c
     refine ⟨a, b, ?_⟩
     rw [hsl p hp hc]
     exact c.of_eq (hle _ (Ty.le_maxVar_slot hp)).symm
   · simp only [Fn.afterCallAt, List.mem_filter, decide_eq_true_eq] at hp
     obtain ⟨hp, hc⟩ := hp
-    obtain ⟨a, b, c⟩ := h.slots4 p hp
+    obtain ⟨a, b, -, c⟩ := h.slots4 p hp
+    replace c := slotVal4.mp c
     refine ⟨a, b, ?_⟩
     rw [hsl4 p hp hc, c, hle _ (Ty.le_maxVar_slot4 hp)]
 
@@ -709,7 +711,7 @@ theorem callee_setup {f : Fn} {E : Env} {P : Perm} {S : Ty}
   have hsl : ∀ p ∈ S.slots, cc ≤ p.1 → s2.mem.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1) =
       s.mem.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1) := by
     intro p hp hc
-    obtain ⟨a1, a2, -⟩ := h.slots p hp
+    obtain ⟨a1, a2, -, -⟩ := h.slots p hp
     obtain ⟨b1, b2, b3⟩ := slot_byte C a1 a2
     apply read64_congr
     intro i hi
@@ -723,7 +725,7 @@ theorem callee_setup {f : Fn} {E : Env} {P : Perm} {S : Ty}
   have hsl4 : ∀ p ∈ S.slots4, cc ≤ p.1 → s2.mem.read32 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1) =
       s.mem.read32 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1) := by
     intro p hp hc
-    obtain ⟨a1, a2, -⟩ := h.slots4 p hp
+    obtain ⟨a1, a2, -, -⟩ := h.slots4 p hp
     obtain ⟨b1, b2, b3⟩ := slot4_byte C a1 a2
     apply read32_congr
     intro i hi

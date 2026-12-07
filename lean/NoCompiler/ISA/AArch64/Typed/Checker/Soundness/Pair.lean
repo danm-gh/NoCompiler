@@ -7,11 +7,6 @@ Each word of the pair is a stack slot.
 namespace NoCompiler.A64
 open NoCompiler.Typed Arm64
 
-/-- The slots hold in memory `m`. -/
-def SlotsOk (f : Fn) (E : Env) (ι : Val) (m : Memory) (sl : List (Int × IExpr)) : Prop :=
-  ∀ p ∈ sl, -(f.sig.stack : Int) ≤ p.1 ∧ p.1 + 8 ≤ 0 ∧
-    HasInt ι (m.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)) p.2
-
 theorem RuleCtx.setMem {f : Fn} {E : Env} {P : Perm} {s : Arm64.State} {ι : Val}
     (C : RuleCtx f E P s ι) {m : Memory} (hm : MemMono s.mem m) : RuleCtx f E P (s.setMem m) ι :=
   ⟨C.struct, C.caps, C.perm, fun x hx => hm.canRead1 (C.mapped x hx), C.permW,
@@ -39,7 +34,8 @@ theorem store8_slots {f : Fn} {E : Env} {P : Perm} {s : Arm64.State} {ι : Val}
       intro p hp
       simp only [List.mem_filter, Bool.or_eq_true, decide_eq_true_eq] at hp
       obtain ⟨hp, hd⟩ := hp
-      obtain ⟨a1, a2, a3⟩ := hsl p hp
+      obtain ⟨a1, a2, -, a3⟩ := hsl p hp
+      replace a3 := slotVal8.mp a3
       refine ⟨a1, a2, ?_⟩
       obtain ⟨b1, b2, -⟩ := slot_byte C a1 a2
       rw [read64_congr (fun i hi => read8_writeSized _ _ _ _ _ (fun j hj =>
@@ -173,7 +169,8 @@ theorem stp_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι :
       rw [hoff] at hp
       simp only [Generic.Typed.Slots.mem_keep] at hp
       obtain ⟨hp, hd⟩ := hp
-      obtain ⟨a1, a2, a3⟩ := h1.slots4 p hp
+      obtain ⟨a1, a2, -, a3⟩ := h1.slots4 p hp
+      replace a3 := slotVal4.mp a3
       refine ⟨a1, a2, ?_⟩
       obtain ⟨b1, b2, -⟩ := slot4_byte C0 a1 a2
       obtain ⟨x, hx, hev⟩ := offOf_sound hoff (setVal ι (f.freshAt S) (idxVal s addr))
@@ -248,8 +245,10 @@ theorem ldp_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι :
   have ha2 := slot_addr C0 hx2 (w := ea s addr + 8#64) (c := c2) (by
     rw [h8]; push_cast; rw [hwe]
     have := hev2; simp only [IExpr.eval_add, IExpr.eval_lit] at this; omega)
-  obtain ⟨-, -, hs1⟩ := h1.slots (c1, a) (lookup_mem hv1)
-  obtain ⟨-, -, hs2⟩ := h1.slots (c2, b) (lookup_mem hv2)
+  obtain ⟨-, -, -, hs1⟩ := h1.slots (c1, a) (lookup_mem hv1)
+  replace hs1 := slotVal8.mp hs1
+  obtain ⟨-, -, -, hs2⟩ := h1.slots (c2, b) (lookup_mem hv2)
+  replace hs2 := slotVal8.mp hs2
   rw [← ha1] at hs1
   rw [← ha2] at hs2
   cases hS2 : write (Fn.wbTy (S.addFacts ds) base wb) rt1 a <;> simp only [hS2, Option.bind_none,

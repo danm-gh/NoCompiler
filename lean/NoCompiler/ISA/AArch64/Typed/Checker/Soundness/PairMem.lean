@@ -131,7 +131,8 @@ theorem stpm_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι 
       HasInt (setVal ι (f.freshAt S) (idxVal s addr))
         (m'.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)) p.2 := by
     intro p hp
-    obtain ⟨a1, a2, a3⟩ := h1.slots p hp
+    obtain ⟨a1, a2, -, a3⟩ := h1.slots p hp
+    replace a3 := slotVal8.mp a3
     obtain ⟨-, -, b3⟩ := slot_byte C0 a1 a2
     refine ⟨a1, a2, ?_⟩
     rw [read64_congr (fun i hi => hstack _ (b3 i hi))]
@@ -140,7 +141,8 @@ theorem stpm_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι 
       ((m'.read32 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)).toNat : Int) % 2 ^ 32 =
         p.2.eval (setVal ι (f.freshAt S) (idxVal s addr)) % 2 ^ 32 := by
     intro p hp
-    obtain ⟨a1, a2, a3⟩ := h1.slots4 p hp
+    obtain ⟨a1, a2, -, a3⟩ := h1.slots4 p hp
+    replace a3 := slotVal4.mp a3
     obtain ⟨-, -, b3⟩ := slot4_byte C0 a1 a2
     refine ⟨a1, a2, ?_⟩
     rw [read32_congr (fun i hi => hstack _ (b3 i hi))]
