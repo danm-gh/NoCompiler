@@ -28,50 +28,39 @@ concurrency:
 # Keep package mirror/network stalls bounded, separately from analysis time.
 # apt options below retain retries and fail with the actual download error.
 jobs:
-  # Build the default Lake targets (NoCompiler, TypedTests, RelTests), run the
-  # RV64 and typed crate tests with their oracles, and check focused replacement
-  # proofs from the public CLI. Examples is a separate Lake target.
-  core:
+  # The Lean library, then everything that needs it, each on its own runner. One `core`
+  # job used to do all of it: `lake build` of every default target, then the Rust oracle
+  # and regression suites. It ran out of the runner's memory during `lake build` (killed,
+  # exit 143, 18-24 min in), so its "Save the Lean build" never ran and every run started
+  # Lean from scratch again. Now:
+  #   lean           lake build NoCompiler; saves it (on main) and hands it on as an artifact
+  #   lean-tests     the other default Lake targets (TypedTests; GuideExamples and
+  #                  NoCompilerCompat), each with its own build cache
+  #   rel-tests      RelTests, and the checks that read its modules (statement audit,
+  #                  negative tests)
+  #   rv-oracles     machine-model and typed-checker oracle tests, safety proof oracles
+  #   rel-regressions  proof runtime, RV64 replacement and AArch64 inference regressions
+  #   core           passes when all of the above passed (the old required check's name)
+  # lake runs under scripts/ci/lake.sh: bounded threads and a memory cgroup, so a build that
+  # outgrows the runner fails as a step with an error instead of killing the runner.
+  lean:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          # only main saves (see `on:`); pull requests restore main's cache
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Oracles (llvm-mc, clang, ld.lld, qemu-riscv64)
-        run: |
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -q
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends clang jq lld llvm qemu-user
       # elan, the toolchain of lean/lean-toolchain and the newest Lean build; `lake build`
       # below still rebuilds whatever changed. See .github/actions/lean.
       - name: Lean (elan and cached build; the version comes from lean/lean-toolchain)
         id: lean
         uses: ./.github/actions/lean
-      # The Sail RISC-V model's C emulator, pinned by release and checksum:
-      # the oracle for crates/nocompiler-rv/tests/sail.rs.
-      - name: Sail RISC-V emulator (2026-11-16-a2ad4b5)
-        run: |
-          curl -sSfL -o "$RUNNER_TEMP/sail.tar.gz" \
-            https://github.com/riscv/sail-riscv/releases/download/2026-11-16-a2ad4b5/sail-riscv-Linux-x86_64.tar.gz
-          echo "c84d705711319112888f91315f3e4d93843b5b9c0de7f0dceac5f438d013c1dc  $RUNNER_TEMP/sail.tar.gz" | sha256sum -c
-          tar -xzf "$RUNNER_TEMP/sail.tar.gz" -C "$RUNNER_TEMP"
-          echo "SAIL_RISCV_SIM=$RUNNER_TEMP/sail-riscv-Linux-x86_64/bin/sail_riscv_sim" >> "$GITHUB_ENV"
-      - name: Check deployment ELF fixture identities
-        working-directory: lean/RelTests/deployment-fixtures
-        run: sha256sum --check --strict SHA256SUMS
-      - name: Lean library and typed and relational test modules
+      - name: Lean library
         id: lake
         working-directory: lean
-        run: lake build
-      # Saved as soon as `lake build` passes, before the tests below: a failing test
-      # does not lose it.
-      # Only this job saves the Lean caches; the other jobs build a subset of its
-      # targets. Only runs on main save (a push to main, or a run started by hand
-      # on main), so the 10 GB quota holds main's caches, which every pull request
-      # restores and builds on incrementally (lake rebuilds only what changed).
+        run: ../scripts/ci/lake.sh build NoCompiler
+      # Saved as soon as the library builds, before anything that uses it: a failing test
+      # does not lose it. Only runs on main save (a push to main, or a run started by hand
+      # on main), so the 10 GB quota holds main's caches, which every pull request restores
+      # and builds on incrementally (lake rebuilds only what changed).
       - name: Save the Lean build
         if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.lake.outcome == 'success' && steps.lean.outputs.build-hit != 'true' }}
         uses: actions/cache/save@v4
@@ -84,6 +73,99 @@ jobs:
         with:
           path: ~/.elan
           key: elan-${{ runner.os }}-${{ hashFiles('lean/lean-toolchain') }}
+      - run: scripts/ci/lean-build-artifact.sh pack "$RUNNER_TEMP/lean-build"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lean-build
+          path: ${{ runner.temp }}/lean-build/lean-build.tar
+          retention-days: 1
+          compression-level: 1
+
+  # The default Lake targets other than NoCompiler and RelTests, on top of the `lean` job's
+  # build. Each group keeps its own build cache (saved on main), restored first and then
+  # overwritten by the artifact, so only the group's own modules are rebuilt.
+  lean-tests:
+    name: lean-tests (${{ matrix.group }})
+    needs: lean
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: typed
+            targets: TypedTests
+          - group: examples
+            targets: GuideExamples NoCompilerCompat
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lean (elan and this group's cached build)
+        id: lean
+        uses: ./.github/actions/lean
+        with:
+          build-cache: lean-tests-${{ matrix.group }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: lean-build
+          path: ${{ runner.temp }}/lean-build
+      - run: scripts/ci/lean-build-artifact.sh unpack "$RUNNER_TEMP/lean-build"
+      - name: lake build ${{ matrix.targets }}
+        id: lake
+        working-directory: lean
+        env:
+          LAKE_TARGETS: ${{ matrix.targets }}
+        # one target per word
+        run: |
+          read -ra targets <<< "$LAKE_TARGETS"
+          ../scripts/ci/lake.sh build "${targets[@]}"
+      - name: Save this group's Lean build
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.lake.outcome == 'success' && steps.lean.outputs.build-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: lean/.lake/build
+          key: ${{ steps.lean.outputs.build-key }}
+
+  # RelTests, and the checks that read its modules: the statement audit runs Lean on
+  # RelTests.* and NoCompiler.* statements; Lean negative cases are RelTests/TypedTests
+  # modules whose kernel `example`s state the rejections (TypedTests: job lean-tests).
+  rel-tests:
+    needs: lean
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # only main saves (see `on:`); pull requests restore main's cache
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Oracles (llvm-mc, clang, ld.lld, qemu-riscv64)
+        run: |
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -q
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends clang jq lld llvm qemu-user
+      - name: Lean (elan and the RelTests cached build)
+        id: lean
+        uses: ./.github/actions/lean
+        with:
+          build-cache: lean-tests-rel
+      - uses: actions/download-artifact@v4
+        with:
+          name: lean-build
+          path: ${{ runner.temp }}/lean-build
+      - run: scripts/ci/lean-build-artifact.sh unpack "$RUNNER_TEMP/lean-build"
+      - name: Check deployment ELF fixture identities
+        working-directory: lean/RelTests/deployment-fixtures
+        run: sha256sum --check --strict SHA256SUMS
+      - name: Relational test modules
+        id: lake
+        working-directory: lean
+        run: ../scripts/ci/lake.sh build RelTests
+      - name: Save the RelTests Lean build
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.lake.outcome == 'success' && steps.lean.outputs.build-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: lean/.lake/build
+          key: ${{ steps.lean.outputs.build-key }}
       # Every hypothesis of a public end-to-end theorem is listed, with its category, in
       # docs/audit/statements.toml; fails when a statement and the file disagree or a
       # hypothesis is in a forbidden category (docs/audit/statements.md).
@@ -91,6 +173,54 @@ jobs:
         run: |
           cargo test --locked --release -p nocompiler-audit
           cargo run --locked --release -p nocompiler-audit -- statements
+      # tests/negative/cases.toml: semantic negatives must be rejected, positive controls
+      # accepted (tests/negative/README.md). Lean cases are the modules the Lake builds of
+      # this job and of lean-tests build.
+      - name: Negative tests
+        run: |
+          cargo test --locked --release -p nocompiler-negatives
+          cargo build --locked --release -p nocompiler-cli -p nocompiler-rel -p nocompiler-typed -p nocompiler-negatives
+          target/release/nocompiler-negatives
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
+          REL_MEM: 4G
+
+  # The machine model's oracle tests (llvm-mc, qemu, Sail; they run Lean on generated
+  # programs), the typed-RISC-V checker, and the RV64/AArch64 safety proof oracles.
+  rv-oracles:
+    needs: lean
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # only main saves (see `on:`); pull requests restore main's cache
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Oracles (llvm-mc, clang, ld.lld, qemu-riscv64)
+        run: |
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -q
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends clang jq lld llvm qemu-user
+      - name: Lean (elan; the build comes from the lean job)
+        uses: ./.github/actions/lean
+        with:
+          restore-build: 'false'
+      - uses: actions/download-artifact@v4
+        with:
+          name: lean-build
+          path: ${{ runner.temp }}/lean-build
+      - run: scripts/ci/lean-build-artifact.sh unpack "$RUNNER_TEMP/lean-build"
+      # The Sail RISC-V model's C emulator, pinned by release and checksum:
+      # the oracle for crates/nocompiler-rv/tests/sail.rs.
+      - name: Sail RISC-V emulator (2026-11-16-a2ad4b5)
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/sail.tar.gz" \
+            https://github.com/riscv/sail-riscv/releases/download/2026-11-16-a2ad4b5/sail-riscv-Linux-x86_64.tar.gz
+          echo "c84d705711319112888f91315f3e4d93843b5b9c0de7f0dceac5f438d013c1dc  $RUNNER_TEMP/sail.tar.gz" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/sail.tar.gz" -C "$RUNNER_TEMP"
+          echo "SAIL_RISCV_SIM=$RUNNER_TEMP/sail-riscv-Linux-x86_64/bin/sail_riscv_sim" >> "$GITHUB_ENV"
       - name: RV64 and AArch64 safety proof oracles
         run: |
           cargo test --locked --release -p nocompiler-typed --lib partial_leaf_audit
@@ -107,9 +237,35 @@ jobs:
           # each test binary would otherwise go through a thin-LTO link: optimized code, quick links
           CARGO_PROFILE_RELEASE_LTO: "false"
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
+
+  # The relational checker: proof runtime, RV64 replacement proofs from the public CLI, and
+  # AArch64 Rust certificate inference.
+  rel-regressions:
+    needs: lean
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # only main saves (see `on:`); pull requests restore main's cache
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Oracles (llvm-mc, clang, ld.lld, qemu-riscv64)
+        run: |
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -q
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends clang jq lld llvm qemu-user ripgrep time
+      - name: Lean (elan; the build comes from the lean job)
+        uses: ./.github/actions/lean
+        with:
+          restore-build: 'false'
+      - uses: actions/download-artifact@v4
+        with:
+          name: lean-build
+          path: ${{ runner.temp }}/lean-build
+      - run: scripts/ci/lean-build-artifact.sh unpack "$RUNNER_TEMP/lean-build"
       - name: AArch64 Rust certificate inference regressions
         run: |
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends ripgrep time
           cargo build --locked --release -p nocompiler-cli
           crates/nocompiler-rel/tests/a64-rust-infer.sh
         env:
@@ -123,17 +279,20 @@ jobs:
           CARGO_PROFILE_RELEASE_LTO: "false"
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
           REL_MEM: 4G
-      # tests/negative/cases.toml: semantic negatives must be rejected, positive controls
-      # accepted (tests/negative/README.md). Lean cases are the modules `lake build` built above.
-      - name: Negative tests
+
+  # The required check of the old single job: passes when every part of it passed.
+  core:
+    if: always()
+    needs: [lean, lean-tests, rel-tests, rv-oracles, rel-regressions]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ needs.lean.result }} ${{ needs.lean-tests.result }} ${{ needs.rel-tests.result }} ${{ needs.rv-oracles.result }} ${{ needs.rel-regressions.result }}
         run: |
-          cargo test --locked --release -p nocompiler-negatives
-          cargo build --locked --release -p nocompiler-cli -p nocompiler-rel -p nocompiler-typed -p nocompiler-negatives
-          target/release/nocompiler-negatives
-        env:
-          CARGO_PROFILE_RELEASE_LTO: "false"
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
-          REL_MEM: 4G
+          for result in $RESULTS; do
+            [ "$result" = success ] || { echo "::error::a core job ended with $result"; exit 1; }
+          done
 
   thumb-oracles:
     runs-on: ubuntu-24.04
@@ -397,7 +556,7 @@ jobs:
           if [ "$EVENT" != pull_request ] || [ "$FULL_LABEL" = true ]; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"; echo "full=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          if git diff --name-only "$BASE"...HEAD | grep -qE '^(crates/(nocompiler-frontend|nocompiler-typed|nocompiler-format|nocompiler-rel|nocompiler-cli)/|lean/|scripts/(ci/typed-|compile/)|examples/|benchmarks/memory-safety/(rust-crates/probes/|(musl-rv64|musl-a64|c-toy|rust-toy)/)|tests/typed/|Cargo\.lock$|\.github/workflows/ci\.yaml$|\.github/actions/)'; then
+          if git diff --name-only "$BASE"...HEAD | grep -qE '^(crates/(nocompiler-frontend|nocompiler-typed|nocompiler-format|nocompiler-rel|nocompiler-cli)/|lean/|scripts/(ci/(typed-|lake\.sh|lean-build-artifact\.sh)|compile/)|examples/|benchmarks/memory-safety/(rust-crates/probes/|(musl-rv64|musl-a64|c-toy|rust-toy)/)|tests/typed/|Cargo\.lock$|\.github/workflows/ci\.yaml$|\.github/actions/)'; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
           else
             echo "relevant=false" >> "$GITHUB_OUTPUT"
@@ -405,7 +564,7 @@ jobs:
           echo "full=false" >> "$GITHUB_OUTPUT"
 
   typed-smoke:
-    needs: typed-plan
+    needs: [typed-plan, lean]
     if: needs.typed-plan.outputs.relevant == 'true' && needs.typed-plan.outputs.full != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -423,8 +582,15 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends clang jq lld llvm python3 ripgrep z3
           rustup toolchain install nightly-2026-09-17 --component rustc-dev,llvm-tools --target riscv64imac-unknown-none-elf
-      - name: Lean (elan and cached build, restored only; core saves them)
+      - name: Lean (elan; the build comes from the lean job)
         uses: ./.github/actions/lean
+        with:
+          restore-build: 'false'
+      - uses: actions/download-artifact@v4
+        with:
+          name: lean-build
+          path: ${{ runner.temp }}/lean-build
+      - run: scripts/ci/lean-build-artifact.sh unpack "$RUNNER_TEMP/lean-build"
       - name: Build the Rust frontend and checkers
         run: |
           cargo build --locked --release -p nocompiler-typed -p nocompiler-cli
@@ -446,7 +612,7 @@ jobs:
 
   rust-typed-shard:
     name: rust-typed (${{ matrix.shard }}/3)
-    needs: typed-plan
+    needs: [typed-plan, lean]
     if: needs.typed-plan.outputs.full == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -468,8 +634,15 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends clang jq lld llvm python3 ripgrep z3
           rustup toolchain install nightly-2026-09-17 --component rustc-dev,llvm-tools --target riscv64imac-unknown-none-elf
-      - name: Lean (elan and cached build, restored only; core saves them)
+      - name: Lean (elan; the build comes from the lean job)
         uses: ./.github/actions/lean
+        with:
+          restore-build: 'false'
+      - uses: actions/download-artifact@v4
+        with:
+          name: lean-build
+          path: ${{ runner.temp }}/lean-build
+      - run: scripts/ci/lean-build-artifact.sh unpack "$RUNNER_TEMP/lean-build"
       - name: Build the Rust frontend and checkers
         run: |
           cargo build --locked --release -p nocompiler-typed -p nocompiler-cli
