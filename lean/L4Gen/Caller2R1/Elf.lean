@@ -82,7 +82,7 @@ theorem dom_ok : regionDR fnR [] = regionDL fnL [] := by decide +kernel
 theorem entry_ok : fnR.entry = fnL.entry := by decide +kernel
 
 /-- The fetch that straddles the region's start. -/
-theorem fetch_before : fetchG getL 0x100000 0x10009a = fetchG getR 0x100000 0x10009a := by
+theorem fetch_before : fetchG getL 0x100000 (0x10009c - 2) = fetchG getR 0x100000 (0x10009c - 2) := by
   decide +kernel
 
 theorem getL_getR {j : Nat} (h : ¬ (0x9c ≤ j ∧ j < 0xa8)) : getL j = getR j := by
@@ -97,20 +97,9 @@ theorem region_mem (pc : Word) :
   rw [region_eq]; exact dom_mem_single
 
 theorem hfetch (pc : Word) (h : ¬ (regionDL fnL []).mem pc) : imgL.fetch pc = imgR.fetch pc := by
-  rw [region_mem] at h
-  rw [fetchL, fetchR]
-  by_cases he : pc = 0x10009a
-  · subst he; exact fetch_before
-  by_cases ha : aligned pc 2
-  · apply fetchG_congr
-    intro k hk
-    apply getL_getR
-    simp only [aligned] at ha
-    intro ⟨h1, h2⟩
-    have hb : ((pc - 0x100000).toNat) + k < 0xa8 := h2
-    apply h
-    bv_omega
-  · simp [fetchG, ha]
+  rw [region_eq] at h; rw [fetchL, fetchR]
+  exact fetchG_eq_outside (JLO := 0x9c) (len := 12) (by decide) (by decide) (by decide)
+    (by decide) (fun _ hj => getL_getR hj) fetch_before pc h
 
 theorem seg_text (x : Word) (h1 : 0x100000 ≤ x.toNat) (h2 : x.toNat < 0x100000 + 0xb4) :
     elfL.segmentAt x = some textSeg :=

@@ -8,7 +8,7 @@ invariants that hold when the process starts outside the region.
 -/
 namespace NoCompiler.Rel.ReplaceMixed
 open NoCompiler NoCompiler.Shared NoCompiler.Rel NoCompiler.Deployment
-open NoCompiler.Rel.ReplaceMixedElf (fetchG initM)
+open NoCompiler.Rel.ReplaceMixedElf (fetchG fetchG_congr initM)
 
 /-- Membership in a one-range domain. -/
 theorem dom_mem_single {lo x : Word} {n : Nat} :
@@ -57,5 +57,28 @@ theorem raInv_of_out {D : Dom} {S : List Word} {s : RV64Mixed.State} (h : ¬ D.m
 /-- A state outside the region is at the entry whenever it is in the region. -/
 theorem atEntry_of_out {D : Dom} {e : Word} {s : RV64Mixed.State} (h : ¬ D.mem s.integer.pc) :
     AtEntry D e s := fun _ hD => absurd hD h
+
+/-- **Two text readers that agree outside the replaced window `[JLO, JLO + len)` fetch the same
+    outside the region `[(lo, len)]`**, given that they agree on the one fetch that straddles the
+    region's start (`lo - 2`). -/
+theorem fetchG_eq_outside {g h : Nat → Option Byte} {base lo : Word} {JLO len : Nat}
+    (hlo : lo.toNat = base.toNat + JLO) (hwrap : base.toNat + JLO + len < 2 ^ 64)
+    (hal : lo.toNat % 2 = 0) (hbase : base.toNat % 2 = 0)
+    (hgh : ∀ j, ¬ (JLO ≤ j ∧ j < JLO + len) → g j = h j)
+    (hprev : fetchG g base (lo - 2) = fetchG h base (lo - 2)) :
+    ∀ pc, ¬ (Dom.mem ([(lo, len)] : Shared.Dom 64) pc) → fetchG g base pc = fetchG h base pc := by
+  intro pc hpc
+  rw [dom_mem_single] at hpc
+  by_cases he : pc = lo - 2
+  · subst he; exact hprev
+  by_cases ha : aligned pc 2
+  · apply fetchG_congr
+    intro k hk
+    apply hgh
+    simp only [aligned] at ha
+    intro ⟨h1, h2⟩
+    apply hpc
+    bv_omega
+  · simp [fetchG, ha]
 
 end NoCompiler.Rel.ReplaceMixed
