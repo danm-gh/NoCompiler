@@ -51,6 +51,66 @@ pub struct ExportArgs {
     pub overwrite: bool,
 }
 
+/// `nocompiler export`: one Lean file for library users.
+#[derive(Args)]
+pub struct ExportFileArgs {
+    /// The program and the region: `ORIG.elf:FUNCTION` or `ORIG.elf:START:END` (RV64, static).
+    #[arg(value_name = "ELF:FUNC")]
+    pub target: String,
+    /// The candidate replacement, typed assembly `CAND.s[:FUNCTION]`. Without one: the region's
+    /// code, domain and ELF binding only.
+    #[arg(value_name = "CANDIDATE")]
+    pub candidate: Option<PathBuf>,
+    /// The Lean file to write.
+    #[arg(short = 'o', long = "output", value_name = "OUT.lean")]
+    pub out: PathBuf,
+    /// The namespace of the definitions (default: from the file name, e.g. `Generated`).
+    #[arg(long, value_name = "NS")]
+    pub namespace: Option<String>,
+    /// The Lean project the checkers use (default: the installed or source-tree lean/).
+    #[arg(long, value_name = "DIR")]
+    pub lean_dir: Option<PathBuf>,
+    /// Work directory for the checkers' artifacts.
+    #[arg(long, value_name = "DIR")]
+    pub keep: Option<PathBuf>,
+}
+
+impl ExportFileArgs {
+    pub fn run(self) -> ExitCode {
+        if self.out.exists() && !self.out.is_file() {
+            return failed(
+                Property::Equivalence,
+                Scope::Region,
+                Reason::InvalidInput,
+                format!("{}: not a file", self.out.display()),
+            );
+        }
+        let req = nocompiler_rel::api::ExportFileRequest {
+            target: self.target,
+            candidate: self.candidate,
+            out: self.out,
+            namespace: self.namespace,
+            lean_dir: self.lean_dir.unwrap_or_else(default_lean_dir),
+            keep: self.keep,
+        };
+        match nocompiler_rel::api::export_file(&req) {
+            // Definitions and the binding, no proof claim: `exported` is not a proof status.
+            Ok(mut v) => {
+                if let Value::Object(m) = &mut v {
+                    m.insert("command".into(), json!("export"));
+                }
+                finish(v, 0)
+            }
+            Err(e) => failed(
+                Property::Equivalence,
+                Scope::Region,
+                Reason::InvalidInput,
+                e,
+            ),
+        }
+    }
+}
+
 #[derive(Args)]
 pub struct CheckArgs {
     /// The Lean file holding the proof (compiled as its own module).

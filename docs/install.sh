@@ -230,7 +230,7 @@ main() {
     if [ -n "$lean_note" ]; then
       echo "!  ${lean_note}" >&2
     fi
-    # `safe prove` and `equiv` assemble the program with clang and
+    # `safe prove`, `equiv` and `verify` assemble the program with clang and
     # link it with ld.lld (crates/nocompiler-rel/src/prove.rs), for RISC-V.
     for tool in clang ld.lld; do
       if ! command -v "$tool" > /dev/null 2>&1; then
