@@ -764,7 +764,12 @@ pub(crate) fn check_thumb_lean(
         .join("\n");
 
     let mut base_module = String::new();
-    let _ = writeln!(base_module, "import NoCompiler.Armv7em.Sound.Main\n");
+    let _ = writeln!(base_module, "import NoCompiler.Armv7em.Sound.Main");
+    // the proofs use the library tactic `nocompiler_check` (one kernel check per point)
+    if args.prove {
+        let _ = writeln!(base_module, "import NoCompiler.Tactic");
+    }
+    base_module.push('\n');
     let _ = writeln!(base_module, "set_option maxRecDepth 200000");
     let _ = writeln!(base_module, "set_option maxHeartbeats 0\n");
     let _ = writeln!(base_module, "namespace {module}");
@@ -877,7 +882,7 @@ pub(crate) fn check_thumb_lean(
                     .to_string();
                 let _ = writeln!(
                     proof_module,
-                    "theorem chk_{tid} : {id}.check {prof} code = true := by decide +kernel\n\n\
+                    "theorem chk_{tid} : {id}.check {prof} code = true := by nocompiler_check\n\n\
                      theorem meets_{tid} (T : TokEnv32) :\n    \
                        Meets {prof} code [({id}.entry, {id}.byteSize)] {id}.entry T {id}.sig :=\n  \
                        Fn.check_sound {id} code T chk_{tid}\n"

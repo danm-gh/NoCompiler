@@ -11,7 +11,7 @@
 //! of the record) prove
 //!
 //! ```text
-//! theorem chk_<f> : fn_<f>.check code = true := by decide +kernel
+//! theorem chk_<f> : fn_<f>.check code = true := by nocompiler_check
 //! ```
 //!
 //! in its own Lean process under a memory scope, followed by a scoped axiom audit. One process
@@ -148,22 +148,13 @@ fn rel(src: &str) -> String {
         .unwrap_or_else(|_| src.to_string())
 }
 
-/// The library tactic that proves `fn_<f>.check code = true` for a record of this ISA.
-/// RV64: `nocompiler_check` (`NoCompiler.Tactic`: one kernel check per point, joined by
-/// `Fn.check_of_parts_n`); AArch64: `decide +kernel` (no tactic yet).
-fn check_tactic(a64: bool) -> &'static str {
-    if a64 {
-        "decide +kernel"
-    } else {
-        "nocompiler_check"
-    }
-}
+/// The library tactic that proves `fn_<f>.check code = true`: `nocompiler_check`
+/// (`NoCompiler.Tactic`: one kernel check for the structure and one per point, joined by
+/// `Fn.check_of_parts_n`; the goal's head, `Typed.Fn.check` or `A64.Fn.check`, picks the ISA).
+const CHECK_TACTIC: &str = "nocompiler_check";
 
-/// The record's text with `import NoCompiler.Tactic` after its import line (RV64 only).
-fn with_tactic_import(body: &str, a64: bool) -> String {
-    if a64 {
-        return body.to_string();
-    }
+/// The record's text with `import NoCompiler.Tactic` after its first import line.
+fn with_tactic_import(body: &str) -> String {
     let mut out = String::with_capacity(body.len() + 32);
     let mut done = false;
     for line in body.lines() {
@@ -212,7 +203,7 @@ fn module(src: &str, tmp: &Path) -> Result<(String, Vec<String>, &'static str), 
         .arg(&elf)
         .output();
     let body = std::fs::read_to_string(&exp).map_err(|_| "no record".to_string())?;
-    let body = with_tactic_import(&body, a64);
+    let body = with_tactic_import(&body);
     let bytes = std::fs::read(&elf).map_err(|e| e.to_string())?;
     let e = nocompiler_rv::elf::Elf::parse(&bytes).map_err(|_| "no linked .text".to_string())?;
     let sec = e
@@ -253,7 +244,7 @@ fn module(src: &str, tmp: &Path) -> Result<(String, Vec<String>, &'static str), 
             (kw == "offset" && off.starts_with("0x")).then(|| name.to_string())
         })
         .collect();
-    Ok((head, names, check_tactic(a64)))
+    Ok((head, names, CHECK_TACTIC))
 }
 
 /// Prove one function's verdict in the kernel.
@@ -332,7 +323,7 @@ fn prove(o: &Opts, head: &str, tactic: &str, name: &str, tmp: &Path) -> Map<Stri
     } else if err.is_none() && evidence.accepts(&job, ax.as_deref()) {
         "proved"
     } else if err.is_some_and(|e| e.contains("decide") || e.contains("the checker rejects")) {
-        // `decide +kernel` (AArch64) or `nocompiler_check` (RV64) refuted the check
+        // `nocompiler_check` refuted the check
         "not-proved"
     } else {
         "lean-error"
@@ -649,14 +640,17 @@ mod memory_tests {
     use super::{mem_bytes, waits_for};
 
     #[test]
-    fn the_rv64_record_imports_the_tactic_after_its_import() {
-        let body = "-- Generated\nimport NoCompiler.Typed.Prog\n\nnamespace R\nend R\n";
-        let out = super::with_tactic_import(body, false);
-        assert!(out.contains("import NoCompiler.Typed.Prog\nimport NoCompiler.Tactic\n"));
-        assert_eq!(out.matches("import NoCompiler.Tactic").count(), 1);
-        assert_eq!(super::with_tactic_import(body, true), body);
-        assert_eq!(super::check_tactic(false), "nocompiler_check");
-        assert_eq!(super::check_tactic(true), "decide +kernel");
+    fn the_record_imports_the_tactic_after_its_import() {
+        for import in [
+            "import NoCompiler.Typed.Prog",
+            "import NoCompiler.A64.Sound.Prog",
+        ] {
+            let body = format!("-- Generated\n{import}\n\nnamespace R\nend R\n");
+            let out = super::with_tactic_import(&body);
+            assert!(out.contains(&format!("{import}\nimport NoCompiler.Tactic\n")));
+            assert_eq!(out.matches("import NoCompiler.Tactic").count(), 1);
+        }
+        assert_eq!(super::CHECK_TACTIC, "nocompiler_check");
     }
 
     #[test]
