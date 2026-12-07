@@ -350,4 +350,116 @@ theorem seg_D {l r : Arm64.State} (h : Cut 0x21cc14#64 0x21cb64#64 l r) : SegOk 
   · simpa [rg] using hret.1
   · simpa [rg] using hret.2
 
+/-! ## The simulation -/
+
+/-- What is compared at the end: `w0` (the CRC), the callee-saved registers, all of memory. -/
+def obs : A64.Rel.Obs := ⟨[0], 0⟩
+
+theorem cut_in {pL pR : Word} {l r : Arm64.State} (hL : DL.mem pL) (hR : DR.mem pR)
+    (h : Cut pL pR l r) : A64.InD DL l ∧ A64.InD DR r := by
+  obtain ⟨b, fl, x8, x9, x10, x19, x20, a, c, hb, rfl, rfl⟩ := h
+  exact ⟨⟨hL, hb.live⟩, ⟨hR, hb.live⟩⟩
+
+theorem cut_seg {pL pR : Word} {l r : Arm64.State} (hL : DL.mem pL) (hR : DR.mem pR)
+    (h : Cut pL pR l r) (sg : SegOk l r) :
+    ∃ DL' DR' : Arm64.State → Prop, DL' l ∧ (∀ u, DL' u → A64.InD DL u) ∧
+      (∀ u, DR' u → A64.InD DR u) ∧
+      ∀ l', Core.Run SL DL' l l' → ∃ r', Core.Run SR DR' r r' ∧ Inv l' r' := by
+  have hin := cut_in hL hR h
+  refine ⟨Seg l IL, Seg r IR, Seg.start, ?_, ?_, sg⟩
+  · rintro u (rfl | ⟨hI, hs⟩)
+    · exact hin.1
+    · exact ⟨hI.1, hs⟩
+  · rintro u (rfl | ⟨hI, hs⟩)
+    · exact hin.2
+    · exact ⟨hI.1, hs⟩
+
+theorem exit_obs (s0 : Arm64.State) {l r : Arm64.State} (h : Exit l r) : obs.Eq s0 l r := by
+  obtain ⟨hpc, hst, hsp, hm, hr, -, -⟩ := h
+  refine ⟨hpc, hst, ?_, fun x _ => by simp [A64.mem, hm]⟩
+  intro x hx
+  simp only [obs, A64.preservedRegs, List.cons_append, List.nil_append, List.mem_cons,
+    List.not_mem_nil, or_false] at hx
+  rcases hx with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+    (unfold A64.reg; simp only [Arm64.RegFile.read]; split <;> first | exact hsp | (apply hr <;> decide))
+
+theorem relSim (s0 : Arm64.State) :
+    Core.RelSim SL SR (A64.InD DL) (A64.InD DR) Inv (fun l r => obs.Eq s0 l r) where
+  dom := by
+    intro l r h
+    rcases h with h | h | h | h | h | ⟨hpc, hst, -, -, -, hL, hR⟩
+    all_goals first
+      | (have := cut_in (by decide) (by decide) h; exact iff_of_true this.1 this.2)
+      | exact iff_of_false (fun h => hL h.1) (fun h => hR (hpc ▸ h.1))
+  final := by
+    intro l r h hl
+    rcases h with h | h | h | h | h | h
+    all_goals first
+      | exact absurd (cut_in (by decide) (by decide) h).1 hl
+      | exact exit_obs s0 h
+  seg := by
+    intro l r h hl
+    rcases h with h | h | h | h | h | h
+    · exact cut_seg (by decide) (by decide) h (seg_E h)
+    · exact cut_seg (by decide) (by decide) h (seg_H8 h)
+    · exact cut_seg (by decide) (by decide) h (seg_T h)
+    · exact cut_seg (by decide) (by decide) h (seg_H1 h)
+    · exact cut_seg (by decide) (by decide) h (seg_D h)
+    · exact absurd hl (fun h' => h.2.2.2.2.2.1 h'.1)
+
+/-! ## The patched region is deterministic (no `svc` in it) -/
+
+theorem noSvcR : ∀ d, d < 72 →
+    A64.instrAt codeR (0x21cb30#64 + BitVec.ofNat 64 d) ≠ some (.system false 0#16) := by
+  decide +kernel
+
+theorem noSvcR' {p : Word} (h : DR.mem p) : A64.instrAt codeR p ≠ some (.system false 0#16) := by
+  have hd : (p - 0x21cb30#64).toNat < 72 := by simpa [DR, Shared.Dom.mem] using h
+  have := noSvcR _ hd
+  rwa [BitVec.ofNat_toNat, BitVec.setWidth_eq, BitVec.add_comm, BitVec.sub_add_cancel] at this
+
+theorem detR : Core.Det SR (A64.InD DR) := by
+  intro s a b ⟨hd, _⟩ ha hb
+  have nosvc := noSvcR' hd
+  cases ha with
+  | exec _ hi _ _ =>
+    cases hb with
+    | exec _ hi' _ _ => rw [hi] at hi'; cases hi'; rfl
+    | ext _ he _ _ => rw [A64.extAt_none_of_instrAt hi] at he; cases he
+    | svc _ hi' _ _ => exact absurd hi' nosvc
+  | ext _ he _ _ =>
+    cases hb with
+    | exec _ hi _ _ => rw [A64.extAt_none_of_instrAt hi] at he; cases he
+    | ext _ he' _ _ => rw [he] at he'; cases he'; rfl
+    | svc _ hi _ _ => rw [A64.extAt_none_of_instrAt hi] at he; cases he
+  | svc _ hi _ _ => exact absurd hi nosvc
+
+/-! ## The theorem -/
+
+/-- The entry: the pc after `bl get_crc_table` (x0 the table, x19 the length, x20 the buffer,
+    x21 the incoming crc), the table correct, the saved return address outside both regions. -/
+def Pre (s : Arm64.State) : Prop :=
+  s.pc = 0x21cb30#64 ∧ s.status = .Running ∧ TableOk s.mem (rg s 0#5) ∧ RetOk s
+
+theorem inv_entry {s : Arm64.State} (h : Pre s) : Inv s s := by
+  obtain ⟨hpc, hs, ht, hr⟩ := h
+  refine .inl ⟨s, s.pstate, rg s 8#5, rg s 9#5, rg s 10#5, rg s 19#5, rg s 20#5, rg s 9#5,
+    rg s 10#5, ⟨hs, ht, hr⟩, ?_, ?_⟩ <;> rw [← hpc, St_self]
+
+/-- **The patched crc32 loop region is equivalent to the original's**: from any state at the
+    region entry satisfying `Pre`, every finished run of the original and every finished run of
+    the patched code (each inside its region, until the `ret`) end observably equal: same pc
+    (the caller), status, `w0`, callee-saved registers and sp, and all of memory. -/
+theorem crc32_region_equiv :
+    Core.PartialEquiv SL (A64.InD DL) SR (A64.InD DR) (fun s => s) (fun s => s) Pre obs.Eq := by
+  intro s sL sR hpre runL runR
+  obtain ⟨g, rg', ho⟩ := (relSim s).match_finished_run (inv_entry hpre) runL
+  rwa [Core.Run.det detR runR rg']
+
+/-- **Refinement**: from a `Pre` state, if the original's region terminates (every run finishes),
+    so does the patched one's, and each of its finished runs matches one of the original's. -/
+theorem crc32_region_refines {s : Arm64.State} (h : Pre s) :
+    Core.CondTotalRefine SL SR (A64.InD DL) (A64.InD DR) (fun l r => obs.Eq s l r) s s :=
+  (relSim s).condTotalRefine detR (inv_entry h)
+
 end NoCompiler.Unzip.Code

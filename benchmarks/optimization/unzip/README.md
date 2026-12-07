@@ -35,14 +35,43 @@ the proof, as facts about the instruction and the C table step.
 
 The relational checker cannot run this pair yet: it has no term for the CRC32 instructions and no
 facts about table contents. The proof is therefore hand-written, as a cut-point simulation
-(`Core.RelSim`): related points at the 8-byte loop head, the tail check, the byte-loop head and the
-exit; the related states are equal except x9 and x10; each loop body of the original is matched
-with the rewrite's body.
+(`Core.RelSim`), over the words of the two linked ELFs (`lean_code.py` reads them).
 
-One hypothesis stays: at the region entry (just after `bl get_crc_table` returns), the 256 8-byte
-entries at x0 have the standard CRC-32 table in their low 32 bits (`TableOk`). That is an
-obligation on the original program (`get_crc_table` builds that table, and nothing overwrites it),
-not on the rewrite. `asm/crc32_x_checked.s` removes it by checking the table at run time.
+**Statement** (`Unzip/Equiv.lean`, standard axioms only): `crc32_region_equiv` is
+`Core.PartialEquiv` between the original's region (`0x21cb30`, just after `bl get_crc_table`,
+to its `ret`, 62 words) and the rewrite's (the same entry to its `ret`, 18 words), every access
+allowed. Started in the same state, any finished run of each ends at the same pc (the caller's),
+with the same status, `w0`, callee-saved registers, sp and memory. `crc32_region_refines` adds
+`Core.CondTotalRefine`: if the original's region terminates, so does the rewrite's, with a
+matching result.
+
+Five pairs of cut points: entry, 8-byte loop head, tail test, byte-loop head, done. The related
+states are equal except the pc, x9 and x10, and the flags agree because both sides compare equal
+x19. Each segment is walked one instruction at a time on the left run and built on the right
+(`Unzip/Seg.lean`). The table steps of the original become `crcByte` (`byte_step`, from
+`TableOk` and `crcByte_table`), and `crc32x`/`crc32b` become `crcBytes`/`crcByte`.
+
+| hypothesis (`Pre`) | class |
+| --- | --- |
+| pc = `0x21cb30`, running | the region entry |
+| `TableOk`: the 256 8-byte entries at x0 have the CRC-32 table in their low 32 bits | obligation on the original program (`get_crc_table` returns zlib's table; nothing writes it) |
+| `RetOk`: the return address saved at `sp + 8` is outside both regions | calling convention (the caller's code); the prologue saved x30 there |
+
+The rewrite does not read the table. `asm/crc32_x_checked.s` would remove `TableOk` by checking
+the table at run time (not patchable in place).
+
+Files in `lean/` (library `UnzipProof`, not a default target):
+
+| file | what |
+| --- | --- |
+| `Unzip/Code.lean` | the crc32 words of both ELFs (`lean_code.py ORIG PATCHED OUT`) |
+| `Unzip/Fetch.lean`, `Unzip/Stepper.lean` | generated (`gen/fetch.py`, `gen/stepper.py` from `gen/decoded.txt`, itself from `gen/Decode.lean`): the instruction at each pc (by `rfl`) and what one step does there |
+| `Unzip/Steps.lean` | one-step lemmas for each instruction form (fault branches explicit) |
+| `Unzip/Seg.lean`, `Unzip/Norm.lean` | walking a segment; a normal form for the states |
+| `Unzip/Glue.lean` | `TableOk`, `byte_step`, a doubleword load as eight bytes |
+| `Unzip/Equiv.lean` | the relation, the five segments, `RelSim`, determinism of the rewrite, the theorems |
+
+Build: `cd lean && lake build Unzip.Equiv` (about a minute after `NoCompiler`).
 
 ## Performance is modeled, not measured
 
