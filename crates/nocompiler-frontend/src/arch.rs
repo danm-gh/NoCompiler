@@ -4,8 +4,8 @@
 //! RV64 output remains byte-identical. For AArch64 (and Thumb-2 in a follow-up),
 //! operations dispatch to the target's parser and analysis module.
 use crate::{
-    a64_arch, abi::Layout, contract_ir::Summary, contracts, flow, heap, llvm, loops, memory,
-    target::Target, thumb_arch,
+    a64_arch, abi::Layout, chc, contract_ir::Summary, contracts, flow, heap, llvm, loops,
+    machine::MachineFunc, memory, target::Target, thumb_arch,
 };
 use nocompiler_typed::{
     a64, asm,
@@ -17,116 +17,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
 };
-
-/// Generic intraprocedural CFG with dominator-based natural loop discovery,
-/// shared by AArch64 and Thumb-2 analyses.
-pub struct Cfg {
-    pub successors: Vec<Vec<usize>>,
-    pub predecessors: Vec<Vec<usize>>,
-    pub back_edges: Vec<(usize, usize)>,
-}
-
-impl Cfg {
-    pub fn new(n: usize, successors: Vec<Vec<usize>>) -> Self {
-        let mut predecessors = vec![Vec::new(); n];
-        for (u, edges) in successors.iter().enumerate() {
-            for &v in edges {
-                if v < n {
-                    predecessors[v].push(u);
-                }
-            }
-        }
-        let mut back_edges = Vec::new();
-        if n > 0 {
-            let doms = Self::dominators(n, &successors, &predecessors);
-            for (u, edges) in successors.iter().enumerate() {
-                for &v in edges {
-                    if v < n && doms[u].as_ref().is_some_and(|set| set.contains(&v)) {
-                        back_edges.push((u, v));
-                    }
-                }
-            }
-        }
-        Self {
-            successors,
-            predecessors,
-            back_edges,
-        }
-    }
-
-    fn dominators(
-        n: usize,
-        successors: &[Vec<usize>],
-        predecessors: &[Vec<usize>],
-    ) -> Vec<Option<BTreeSet<usize>>> {
-        // Compute reachable set from entry (0).
-        let mut reachable = vec![false; n];
-        let mut stack = vec![0usize];
-        reachable[0] = true;
-        while let Some(u) = stack.pop() {
-            for &v in &successors[u] {
-                if v < n && !reachable[v] {
-                    reachable[v] = true;
-                    stack.push(v);
-                }
-            }
-        }
-        let all: BTreeSet<usize> = (0..n).filter(|&i| reachable[i]).collect();
-        let mut dom: Vec<Option<BTreeSet<usize>>> = (0..n)
-            .map(|i| {
-                if !reachable[i] {
-                    None
-                } else if i == 0 {
-                    Some(BTreeSet::from([0]))
-                } else {
-                    Some(all.clone())
-                }
-            })
-            .collect();
-        loop {
-            let mut changed = false;
-            for node in 1..n {
-                if !reachable[node] {
-                    continue;
-                }
-                let mut preds = predecessors[node]
-                    .iter()
-                    .filter(|&&p| reachable[p])
-                    .filter_map(|&p| dom[p].as_ref());
-                let Some(first) = preds.next() else {
-                    continue;
-                };
-                let mut next: BTreeSet<usize> = first.clone();
-                for other in preds {
-                    next.retain(|x| other.contains(x));
-                }
-                next.insert(node);
-                if dom[node].as_ref() != Some(&next) {
-                    dom[node] = Some(next);
-                    changed = true;
-                }
-            }
-            if !changed {
-                break;
-            }
-        }
-        dom
-    }
-
-    pub fn natural_loops(&self) -> BTreeMap<usize, (BTreeSet<usize>, BTreeSet<usize>)> {
-        let mut bodies: BTreeMap<_, _> =
-            nocompiler_typed::cfg::loop_bodies(&self.predecessors, &self.back_edges)
-                .into_iter()
-                .map(|(head, body)| (head, (BTreeSet::new(), body)))
-                .collect();
-        for &(latch, head) in &self.back_edges {
-            if let Some((latches, _)) = bodies.get_mut(&head) {
-                latches.insert(latch);
-            }
-        }
-        bodies
-    }
-}
 
 pub enum Program {
     Riscv64(Vec<asm::Func>),
@@ -317,6 +207,39 @@ impl Program {
         }
     }
 
+    pub fn target(&self) -> Target {
+        match self {
+            Self::Riscv64(_) => Target::Riscv64,
+            Self::Aarch64(_) => Target::Aarch64,
+            Self::Thumb(_) => Target::Thumb,
+        }
+    }
+
+    pub fn machine_funcs(&self) -> Vec<MachineFunc> {
+        match self {
+            Self::Riscv64(funcs) => funcs.iter().map(MachineFunc::from_rv64).collect(),
+            Self::Aarch64(funcs) => funcs.iter().map(MachineFunc::from_a64).collect(),
+            Self::Thumb(funcs) => funcs.iter().map(MachineFunc::from_thumb).collect(),
+        }
+    }
+
+    pub fn machine_func(&self, name: &str) -> Option<MachineFunc> {
+        match self {
+            Self::Riscv64(funcs) => funcs
+                .iter()
+                .find(|f| f.name == name)
+                .map(MachineFunc::from_rv64),
+            Self::Aarch64(funcs) => funcs
+                .iter()
+                .find(|f| f.name == name)
+                .map(MachineFunc::from_a64),
+            Self::Thumb(funcs) => funcs
+                .iter()
+                .find(|f| f.name == name)
+                .map(MachineFunc::from_thumb),
+        }
+    }
+
     pub fn requirements(
         &self,
         raw: &BTreeMap<String, BTreeMap<Reg, Var>>,
@@ -324,8 +247,34 @@ impl Program {
     ) -> (memory::Requirements, BTreeMap<String, usize>) {
         match self {
             Self::Riscv64(funcs) => memory::requirements(funcs, raw, chc_solver),
-            Self::Aarch64(funcs) => (a64_arch::requirements(funcs, raw), BTreeMap::new()),
-            Self::Thumb(funcs) => (thumb_arch::requirements(funcs, raw), BTreeMap::new()),
+            Self::Aarch64(funcs) => {
+                let mut refined = BTreeMap::new();
+                let mut pruned = BTreeMap::new();
+                if let Some(solver) = chc_solver {
+                    for f in funcs {
+                        let edges = chc::unreachable(&MachineFunc::from_a64(f), solver);
+                        if !edges.is_empty() {
+                            refined.insert(f.name.clone(), edges.len());
+                            pruned.insert(f.name.clone(), edges);
+                        }
+                    }
+                }
+                (a64_arch::requirements(funcs, raw, &pruned), refined)
+            }
+            Self::Thumb(funcs) => {
+                let mut refined = BTreeMap::new();
+                let mut pruned = BTreeMap::new();
+                if let Some(solver) = chc_solver {
+                    for f in funcs {
+                        let edges = chc::unreachable(&MachineFunc::from_thumb(f), solver);
+                        if !edges.is_empty() {
+                            refined.insert(f.name.clone(), edges.len());
+                            pruned.insert(f.name.clone(), edges);
+                        }
+                    }
+                }
+                (thumb_arch::requirements(funcs, raw, &pruned), refined)
+            }
         }
     }
 
@@ -374,11 +323,7 @@ impl Program {
     }
 
     pub fn discover_invariants(&self, layouts: &BTreeMap<String, Layout>) -> serde_json::Value {
-        match self {
-            Self::Riscv64(funcs) => contracts::discover(funcs, layouts),
-            Self::Aarch64(funcs) => a64_arch::discover_invariants(funcs, layouts),
-            Self::Thumb(_) => serde_json::json!({}),
-        }
+        contracts::discover(&self.machine_funcs(), layouts, self.target())
     }
 
     pub fn affine_locations(
@@ -412,19 +357,7 @@ impl Program {
         slices: &[loops::Slice],
         ensures: Option<&str>,
     ) -> Option<BTreeMap<usize, String>> {
-        match self {
-            Self::Riscv64(funcs) => funcs
-                .iter()
-                .find(|f| f.name == name)
-                .map(|func| loops::annotate_with(func, state, names, slices, ensures)),
-            Self::Aarch64(funcs) => funcs
-                .iter()
-                .find(|f| f.name == name)
-                .map(|func| a64_arch::annotate_loops(func, state, names, slices)),
-            Self::Thumb(funcs) => funcs
-                .iter()
-                .find(|f| f.name == name)
-                .map(|func| thumb_arch::annotate_loops(func, state, names, slices)),
-        }
+        self.machine_func(name)
+            .map(|func| loops::annotate_with(&func, state, names, slices, ensures))
     }
 }

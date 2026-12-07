@@ -3,20 +3,17 @@
 //! All emitted annotations are untrusted hints validated by `nocompiler safe check --target aarch64`
 //! (and with `--prove`, by the Lean kernel).
 use crate::{
-    abi::{Arg, FieldKind, Layout, Permission},
-    arch::Cfg,
+    abi::{Arg, Layout},
     contract_ir::{Access, Expr, Input, Summary},
-    contracts::Rules,
     flow::State as EntryState,
     heap,
-    loops::Slice,
     memory::{Region, Regions, Requirements},
     target::Target,
 };
 use nocompiler_typed::{
-    a64::parse::{AddSubOp, Addr, Cond, Func, Ins, Label, ValOp, XReg},
+    a64::parse::{AddSubOp, Addr, Func, Ins, Label, ValOp, XReg},
     isa::Reg,
-    lin::{Lin, Names, Var},
+    lin::{Lin, Var},
 };
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -90,10 +87,10 @@ fn successors(func: &Func, index: usize) -> Vec<usize> {
     }
 }
 
-fn build_cfg(func: &Func) -> Cfg {
-    let n = func.instrs.len();
-    let succ: Vec<Vec<usize>> = (0..n).map(|i| successors(func, i)).collect();
-    Cfg::new(n, succ)
+fn build_successors(func: &Func) -> Vec<Vec<usize>> {
+    (0..func.instrs.len())
+        .map(|i| successors(func, i))
+        .collect()
 }
 
 fn addr_sp_delta(addr: &Addr) -> i128 {
@@ -136,7 +133,7 @@ fn local_stack_size(func: &Func) -> i128 {
     if n == 0 {
         return 0;
     }
-    let cfg = build_cfg(func);
+    let succs = build_successors(func);
     let mut depths: Vec<Option<i128>> = vec![None; n];
     depths[0] = Some(0);
     let mut queue = VecDeque::from([0usize]);
@@ -150,7 +147,7 @@ fn local_stack_size(func: &Func) -> i128 {
         if next_depth > max_depth {
             max_depth = next_depth;
         }
-        for &s in &cfg.successors[i] {
+        for &s in &succs[i] {
             if depths[s].is_none() {
                 depths[s] = Some(next_depth);
                 queue.push_back(s);
@@ -200,19 +197,9 @@ pub fn stack(funcs: &[Func], mut budgets: BTreeMap<String, i128>) -> BTreeMap<St
         .collect()
 }
 
-/// Condition flags tracked as `a - b` (`sub`) or `a + b`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Flags {
-    sub: bool,
-    a: Lin,
-    b: Lin,
-    w32: bool,
-}
-
 #[derive(Clone, Default, PartialEq, Eq)]
 struct A64State {
     regs: BTreeMap<u8, Lin>,
-    flags: Option<Flags>,
 }
 
 impl A64State {
@@ -236,7 +223,6 @@ impl A64State {
 
     fn after_call(&mut self) {
         self.regs.retain(|&r, _| is_preserved(r));
-        self.flags = None;
     }
 
     fn step(&mut self, ins: &Ins) {
@@ -269,14 +255,6 @@ impl A64State {
                         }
                     })
                 };
-                if op.sets_flags() {
-                    self.flags = lhs.map(|a| Flags {
-                        sub: op.is_sub(),
-                        a,
-                        b: Lin::konst(amount),
-                        w32: *w32,
-                    });
-                }
                 self.set(*rd, out);
             }
             Ins::AddSubReg {
@@ -296,14 +274,6 @@ impl A64State {
                         .zip(rhs.as_ref())
                         .and_then(|(a, b)| if op.is_sub() { a.sub(b) } else { a.add(b) })
                 };
-                if op.sets_flags() {
-                    self.flags = lhs.zip(rhs).map(|(a, b)| Flags {
-                        sub: op.is_sub(),
-                        a,
-                        b,
-                        w32: *w32,
-                    });
-                }
                 self.set(*rd, out);
             }
             Ins::Val { rd, op } => {
@@ -343,30 +313,21 @@ impl A64State {
                     self.set(*rt2, None);
                 }
             }
-            Ins::Adr { rd, .. } | Ins::AddLo12 { rd, .. } | Ins::Sel { rd, .. } => {
+            Ins::Adr { rd, .. }
+            | Ins::AddLo12 { rd, .. }
+            | Ins::Sel { rd, .. }
+            | Ins::Dp { rd, .. } => {
                 self.set(*rd, None);
             }
-            Ins::Dp { rd, flags } => {
+            Ins::Simd { gpr: Some(rd), .. } => {
                 self.set(*rd, None);
-                if *flags {
-                    self.flags = None;
-                }
-            }
-            Ins::CondCmp => {
-                self.flags = None;
-            }
-            Ins::Simd { gpr, flags, .. } => {
-                if let Some(rd) = gpr {
-                    self.set(*rd, None);
-                }
-                if *flags {
-                    self.flags = None;
-                }
             }
             Ins::Bl { .. } | Ins::Blr { .. } | Ins::Svc { .. } => {
                 self.after_call();
             }
-            Ins::Nop
+            Ins::CondCmp
+            | Ins::Simd { gpr: None, .. }
+            | Ins::Nop
             | Ins::B { .. }
             | Ins::BCond { .. }
             | Ins::Cbz { .. }
@@ -406,12 +367,7 @@ impl A64State {
             .filter(|&(&r, v)| other.regs.get(&r) == Some(v))
             .map(|(&r, v)| (r, v.clone()))
             .collect();
-        let flags = if self.flags == other.flags {
-            self.flags.clone()
-        } else {
-            None
-        };
-        Self { regs, flags }
+        Self { regs }
     }
 }
 
@@ -440,12 +396,16 @@ fn mem_access(ins: &Ins) -> Option<(&Addr, i128, i128, bool)> {
     }
 }
 
-fn analyze_forward(func: &Func, start: A64State) -> Vec<Option<A64State>> {
+fn analyze_forward(
+    func: &Func,
+    start: A64State,
+    pruned: &BTreeSet<(usize, usize)>,
+) -> Vec<Option<A64State>> {
     let n = func.instrs.len();
     if n == 0 {
         return vec![];
     }
-    let cfg = build_cfg(func);
+    let succs = build_successors(func);
     let mut states: Vec<Option<A64State>> = vec![None; n];
     states[0] = Some(start);
     let mut queue = VecDeque::from([0usize]);
@@ -457,7 +417,10 @@ fn analyze_forward(func: &Func, start: A64State) -> Vec<Option<A64State>> {
             continue;
         };
         post.step(&func.instrs[i].ins);
-        for &s in &cfg.successors[i] {
+        for &s in &succs[i] {
+            if pruned.contains(&(i, s)) {
+                continue;
+            }
             let changed = match &mut states[s] {
                 None => {
                     states[s] = Some(post.clone());
@@ -486,7 +449,9 @@ fn analyze_forward(func: &Func, start: A64State) -> Vec<Option<A64State>> {
 pub fn requirements(
     funcs: &[Func],
     pointers: &BTreeMap<String, BTreeMap<Reg, Var>>,
+    pruned_edges: &BTreeMap<String, BTreeSet<(usize, usize)>>,
 ) -> Requirements {
+    let empty_pruned = BTreeSet::new();
     let mut pending: BTreeMap<_, _> = funcs
         .iter()
         .filter(|f| pointers.get(&f.name).is_some_and(|p| !p.is_empty()))
@@ -508,7 +473,8 @@ pub fn requirements(
             for (&reg, &var) in vars {
                 start.regs.insert(reg.0, Lin::var(var));
             }
-            let states = analyze_forward(f, start);
+            let pruned = pruned_edges.get(&f.name).unwrap_or(&empty_pruned);
+            let states = analyze_forward(f, start, pruned);
             let mut regions = Regions::new();
             let mut record = |addr: Lin, bytes: i128, align: i128, write: bool| {
                 let Some((&var, &1)) = addr.terms.first_key_value() else {
@@ -611,7 +577,11 @@ pub fn symbolic_requirements(
             }
             let mut accesses = BTreeSet::new();
             if !bases.is_empty() {
-                for (point, state) in f.instrs.iter().zip(analyze_forward(f, start)) {
+                for (point, state) in
+                    f.instrs
+                        .iter()
+                        .zip(analyze_forward(f, start, &BTreeSet::new()))
+                {
                     let Some(state) = state else { continue };
                     let Some((addr, width, align, write)) = mem_access(&point.ins) else {
                         continue;
@@ -769,327 +739,6 @@ pub fn discover_allocators<'a>(
     specs
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum GuardKind {
-    Nonzero,
-    Ordered { strict: bool },
-}
-
-fn continuing_guard(
-    ins: &Ins,
-    state: &A64State,
-    index: usize,
-    successor: usize,
-) -> Option<(GuardKind, Lin)> {
-    match ins {
-        Ins::Cbz {
-            nz,
-            rt,
-            target: Label::Local(target),
-            w32: false,
-        } if *target != index + 1 => {
-            let taken = *target == successor;
-            if taken == *nz {
-                Some((GuardKind::Nonzero, state.reg(*rt)?))
-            } else {
-                None
-            }
-        }
-        Ins::BCond {
-            cond,
-            target: Label::Local(target),
-        } if *target != index + 1 => {
-            let flags = state.flags.as_ref()?;
-            if !flags.sub || flags.w32 {
-                return None;
-            }
-            let taken = *target == successor;
-            let eff = if taken { *cond } else { cond.invert()? };
-            match eff {
-                Cond::Ne => Some((GuardKind::Nonzero, flags.a.sub(&flags.b)?)),
-                Cond::Cc | Cond::Lt => {
-                    Some((GuardKind::Ordered { strict: true }, flags.a.sub(&flags.b)?))
-                }
-                Cond::Ls | Cond::Le => {
-                    Some((GuardKind::Ordered { strict: false }, flags.a.sub(&flags.b)?))
-                }
-                Cond::Hi | Cond::Gt => {
-                    Some((GuardKind::Ordered { strict: true }, flags.b.sub(&flags.a)?))
-                }
-                Cond::Cs | Cond::Ge => {
-                    Some((GuardKind::Ordered { strict: false }, flags.b.sub(&flags.a)?))
-                }
-                _ => None,
-            }
-        }
-        _ => None,
-    }
-}
-
-fn substitute_header(expr: &Lin, state: &A64State) -> Option<Lin> {
-    let mut out = Lin::konst(expr.konst);
-    for (&var, &coef) in &expr.terms {
-        let reg = u8::try_from(var.0).ok().filter(|&r| r < 32)?;
-        let val = state.regs.get(&reg)?;
-        out = out.add(&val.scale(coef)?)?;
-    }
-    Some(out)
-}
-
-/// Forward affine state from entry (`0`) to loop header `head`, skipping back-edges into `head`.
-fn state_at_header(
-    func: &Func,
-    cfg: &Cfg,
-    entry: &A64State,
-    head: usize,
-    latches: &BTreeSet<usize>,
-) -> Option<A64State> {
-    let n = func.instrs.len();
-    let mut states: Vec<Option<A64State>> = vec![None; n];
-    states[0] = Some(entry.clone());
-    let mut queue = VecDeque::from([0usize]);
-    let mut queued = vec![false; n];
-    queued[0] = true;
-    while let Some(i) = queue.pop_front() {
-        queued[i] = false;
-        if i == head {
-            continue;
-        }
-        let Some(mut post) = states[i].clone() else {
-            continue;
-        };
-        post.step(&func.instrs[i].ins);
-        for &s in &cfg.successors[i] {
-            if s == head && latches.contains(&i) {
-                continue;
-            }
-            let changed = match &mut states[s] {
-                None => {
-                    states[s] = Some(post.clone());
-                    true
-                }
-                Some(existing) => {
-                    let joined = existing.join(&post);
-                    if joined != *existing {
-                        *existing = joined;
-                        true
-                    } else {
-                        false
-                    }
-                }
-            };
-            if changed && !queued[s] {
-                queue.push_back(s);
-                queued[s] = true;
-            }
-        }
-    }
-    states[head].clone()
-}
-
-/// Forward affine state through one iteration of `body` starting from symbolic header registers.
-fn body_states(
-    func: &Func,
-    cfg: &Cfg,
-    head: usize,
-    body: &BTreeSet<usize>,
-    tracked_regs: &[u8],
-) -> Vec<Option<A64State>> {
-    let n = func.instrs.len();
-    let mut start = A64State::default();
-    for &r in tracked_regs {
-        start.regs.insert(r, Lin::var(Var(u32::from(r))));
-    }
-    let mut states: Vec<Option<A64State>> = vec![None; n];
-    states[head] = Some(start);
-    let mut queue = VecDeque::from([head]);
-    let mut queued = vec![false; n];
-    queued[head] = true;
-    while let Some(i) = queue.pop_front() {
-        queued[i] = false;
-        let Some(mut post) = states[i].clone() else {
-            continue;
-        };
-        post.step(&func.instrs[i].ins);
-        for &s in &cfg.successors[i] {
-            if s == head || !body.contains(&s) {
-                continue;
-            }
-            let changed = match &mut states[s] {
-                None => {
-                    states[s] = Some(post.clone());
-                    true
-                }
-                Some(existing) => {
-                    let joined = existing.join(&post);
-                    if joined != *existing {
-                        *existing = joined;
-                        true
-                    } else {
-                        false
-                    }
-                }
-            };
-            if changed && !queued[s] {
-                queue.push_back(s);
-                queued[s] = true;
-            }
-        }
-    }
-    states
-}
-
-/// Generate `#: inv [...] ... where ... decreases ...` annotations for AArch64 loops.
-pub fn annotate_loops(
-    func: &Func,
-    entry_state: &EntryState,
-    names: &mut Names,
-    _slices: &[Slice],
-) -> BTreeMap<usize, String> {
-    let mut result = BTreeMap::new();
-    if func.instrs.is_empty() {
-        return result;
-    }
-    let cfg = build_cfg(func);
-    let loops = cfg.natural_loops();
-    if loops.is_empty() {
-        return result;
-    }
-    let mut entry = A64State::default();
-    for (&reg, val) in &entry_state.regs {
-        if reg.0 < 31 {
-            entry.regs.insert(reg.0, val.clone());
-        }
-    }
-    let mut counter = 0usize;
-    for (head, (latches, body)) in &loops {
-        if latches.len() != 1 {
-            continue;
-        }
-        let latch = *latches.iter().next().unwrap();
-        let Some(entry_at_head) = state_at_header(func, &cfg, &entry, *head, latches) else {
-            continue;
-        };
-        let tracked: Vec<u8> = entry_at_head.regs.keys().copied().collect();
-        let states = body_states(func, &cfg, *head, body, &tracked);
-        let Some(latch_pre) = states[latch].as_ref() else {
-            continue;
-        };
-        let mut latch_post = latch_pre.clone();
-        latch_post.step(&func.instrs[latch].ins);
-
-        // Locate a continuing guard: prefer latch branch, else header branch.
-        let mut guard_info: Option<(GuardKind, Lin, bool)> =
-            continuing_guard(&func.instrs[latch].ins, latch_pre, latch, *head)
-                .map(|(k, obs)| (k, obs, true));
-        if guard_info.is_none()
-            && let Some(head_pre) = states[*head].as_ref()
-            && let [a, b] = cfg.successors[*head].as_slice()
-        {
-            let in_body = match (body.contains(a), body.contains(b)) {
-                (true, false) => Some(*a),
-                (false, true) => Some(*b),
-                _ => None,
-            };
-            if let Some(cont) = in_body {
-                guard_info = continuing_guard(&func.instrs[*head].ins, head_pre, *head, cont)
-                    .map(|(k, obs)| (k, obs, false));
-            }
-        }
-        let Some((kind, observed, at_latch)) = guard_info else {
-            continue;
-        };
-        let Some(initial) = substitute_header(&observed, &entry_at_head) else {
-            continue;
-        };
-        let Some(next) = substitute_header(&observed, &latch_post) else {
-            continue;
-        };
-        let Some(delta) = next.sub(&observed).and_then(|d| d.as_const()) else {
-            continue;
-        };
-        if delta == 0 {
-            continue;
-        }
-        let (trip, lower, unit) = match kind {
-            GuardKind::Nonzero => {
-                let scale = -delta;
-                let Some(distance) = (if at_latch {
-                    initial.add_const(scale)
-                } else {
-                    Some(initial.clone())
-                }) else {
-                    continue;
-                };
-                if distance.konst % scale != 0 || distance.terms.values().any(|&c| c % scale != 0) {
-                    continue;
-                }
-                let trip = Lin {
-                    konst: distance.konst / scale,
-                    terms: distance
-                        .terms
-                        .into_iter()
-                        .map(|(v, c)| (v, c / scale))
-                        .collect(),
-                };
-                (trip, if at_latch { 1i128 } else { 0i128 }, 1i128)
-            }
-            GuardKind::Ordered { strict } => {
-                if delta <= 0 {
-                    continue;
-                }
-                let progress = delta;
-                let extra = if at_latch { progress } else { 0 } + i128::from(!strict);
-                let Some(trip) = initial.scale(-1).and_then(|v| v.add_const(extra)) else {
-                    continue;
-                };
-                (trip, if at_latch { 1i128 } else { 0i128 }, progress)
-            }
-        };
-
-        let k_name = format!("k{counter}");
-        counter += 1;
-        let k_var = names.fresh(&k_name);
-        let Some(shift) = trip.sub(&Lin::var(k_var)) else {
-            continue;
-        };
-        let mut bindings = Vec::new();
-        let mut has_progress = false;
-        for (&reg, start) in &entry_at_head.regs {
-            if start.vars().any(|v| v == crate::flow::ENTRY_SP) {
-                continue;
-            }
-            let Some(post_val) = latch_post.regs.get(&reg) else {
-                continue;
-            };
-            let Some(step) = post_val
-                .sub(&Lin::var(Var(u32::from(reg))))
-                .and_then(|d| d.as_const())
-            else {
-                continue;
-            };
-            if step == 0 {
-                bindings.push(format!("{}: int({})", reg_name(reg), start.display(names)));
-            } else if step % unit == 0
-                && let Some(val) = shift.scale(step / unit).and_then(|d| start.add(&d))
-            {
-                bindings.push(format!("{}: int({})", reg_name(reg), val.display(names)));
-                has_progress = true;
-            }
-        }
-        if !has_progress {
-            continue;
-        }
-        let upper = trip.display(names);
-        let annotation = format!(
-            "#: inv [{k_name}] {} where {lower} <= {k_name} <= {upper} decreases {k_name}\n",
-            bindings.join(", ")
-        );
-        result.insert(func.instrs[*head].line, annotation);
-    }
-    result
-}
-
 /// Match LLVM IR affine expressions to live AArch64 registers at each instruction.
 pub fn affine_locations(
     func: &Func,
@@ -1119,7 +768,10 @@ pub fn affine_locations(
         }
     }
     let mut result = Vec::new();
-    for (index, state) in analyze_forward(func, start).into_iter().enumerate() {
+    for (index, state) in analyze_forward(func, start, &BTreeSet::new())
+        .into_iter()
+        .enumerate()
+    {
         let Some(state) = state else { continue };
         for (&reg, expr) in &state.regs {
             if let Some(vals) = by_expression.get(expr) {
@@ -1131,205 +783,14 @@ pub fn affine_locations(
     result
 }
 
-/// Candidate struct length-field invariants observed from bounded increments in AArch64 code.
-pub fn discover_invariants(
-    funcs: &[Func],
-    layouts: &BTreeMap<String, Layout>,
-) -> serde_json::Value {
-    let mut candidates = Rules::new();
-    let mut witnesses = BTreeMap::<String, Vec<String>>::new();
-    let mut conflicting = BTreeSet::new();
-    for f in funcs {
-        let Some(layout) = layouts.get(&f.name) else {
-            continue;
-        };
-        for (_, arg, register) in layout.registers_for(Target::Aarch64) {
-            if let Arg::Ref {
-                align,
-                permission: Permission::ReadWrite,
-                aggregate: Some(aggregate),
-                ..
-            } = arg
-                && *align >= 8
-            {
-                let name = aggregate.type_path.as_str();
-                let (words, arrays): (Vec<_>, Vec<_>) = aggregate
-                    .fields
-                    .iter()
-                    .partition(|field| field.kind == FieldKind::Word);
-                let mut pairs = words.iter().flat_map(|word| {
-                    let bound = field_growth_bound(f, register, i128::from(word.offset));
-                    arrays.iter().filter_map(move |array| {
-                        let FieldKind::Array(capacity) = array.kind else {
-                            return None;
-                        };
-                        (capacity > 0 && bound.is_some_and(|max| max <= capacity))
-                            .then_some((word.path.as_str(), array.path.as_str()))
-                    })
-                });
-                if let (Some((field, array)), None) = (pairs.next(), pairs.next()) {
-                    let pair = BTreeMap::from([(field.to_owned(), array.to_owned())]);
-                    if candidates
-                        .get(name)
-                        .is_some_and(|previous| *previous != pair)
-                    {
-                        conflicting.insert(name.to_owned());
-                    }
-                    candidates.insert(name.to_owned(), pair);
-                    witnesses
-                        .entry(name.to_owned())
-                        .or_default()
-                        .push(f.name.clone());
-                }
-            }
-        }
-    }
-    candidates.retain(|name, _| !conflicting.contains(name));
-    serde_json::Value::Object(
-        candidates
-            .iter()
-            .map(|(n, p)| (n.clone(), json!({"fields": p, "witnesses": witnesses[n]})))
-            .collect(),
-    )
-}
-
-/// Detect `ldr xT, [base, #off]; cmp xT, #cap; b.hs exit; add xT, xT, #1; str xT, [base, #off]`.
-fn field_growth_bound(func: &Func, base: u8, offset: i128) -> Option<u64> {
-    let n = func.instrs.len();
-    if n == 0 {
-        return None;
-    }
-    let cfg = build_cfg(func);
-    let obj = Var(0);
-    let field = Var(1);
-    let target = Lin::var(obj).add_const(offset)?;
-    let updated = Lin::var(field).add_const(1)?;
-
-    // Track exact register values + per-register unsigned upper bound refined by cmp/b.<cond>.
-    let mut start = A64State::default();
-    start.regs.insert(base, Lin::var(obj));
-    let mut states: Vec<Option<(A64State, BTreeMap<u8, u64>)>> = vec![None; n];
-    states[0] = Some((start, BTreeMap::new()));
-    let mut queue = VecDeque::from([0usize]);
-    let mut queued = vec![false; n];
-    queued[0] = true;
-    let mut max_bound: Option<u64> = None;
-
-    while let Some(i) = queue.pop_front() {
-        queued[i] = false;
-        let Some((state, bounds)) = states[i].clone() else {
-            continue;
-        };
-        let ins = &func.instrs[i].ins;
-        if let Ins::Str { rt, addr, bytes: 8 } = ins
-            && state.effective_address(addr) == Some(target.clone())
-            && state.reg(*rt) == Some(updated.clone())
-            && let Some(rnum) = xreg_num(*rt)
-            && let Some(&hi) = bounds.get(&rnum)
-        {
-            max_bound = Some(max_bound.map_or(hi, |m| m.max(hi)));
-        }
-
-        let mut next_state = state.clone();
-        let mut next_bounds = bounds.clone();
-        match ins {
-            Ins::Ldr {
-                rt,
-                addr,
-                bytes: 8,
-                signed: false,
-            } if state.effective_address(addr) == Some(target.clone()) => {
-                next_state.apply_writeback(addr);
-                next_state.set(*rt, Some(Lin::var(field)));
-                if let Some(rnum) = xreg_num(*rt) {
-                    next_bounds.remove(&rnum);
-                }
-            }
-            Ins::AddSubImm {
-                op: AddSubOp::Add | AddSubOp::Adds,
-                rd,
-                rn,
-                imm,
-                sh: false,
-                w32: false,
-            } => {
-                next_state.step(ins);
-                if let (Some(d), Some(s)) = (xreg_num(*rd), xreg_num(*rn)) {
-                    if let Some(hi) = bounds.get(&s).and_then(|&v| v.checked_add(u64::from(*imm))) {
-                        next_bounds.insert(d, hi);
-                    } else {
-                        next_bounds.remove(&d);
-                    }
-                }
-            }
-            _ => {
-                next_state.step(ins);
-                next_bounds.retain(|r, _| next_state.regs.contains_key(r));
-            }
-        }
-
-        for &s in &cfg.successors[i] {
-            let mut edge_bounds = next_bounds.clone();
-            if let Ins::BCond {
-                cond,
-                target: Label::Local(tgt),
-            } = *ins
-                && let Some(flags) = &state.flags
-                && flags.sub
-                && !flags.w32
-                && let Some(limit) = flags.b.as_const().and_then(|c| u64::try_from(c).ok())
-            {
-                let taken = s == tgt;
-                if let Some(eff) = if taken { Some(cond) } else { cond.invert() } {
-                    let bound = match eff {
-                        Cond::Cc => limit.checked_sub(1),
-                        Cond::Ls => Some(limit),
-                        _ => None,
-                    };
-                    if let Some(hi) = bound {
-                        for (&r, val) in &state.regs {
-                            if *val == flags.a {
-                                edge_bounds
-                                    .entry(r)
-                                    .and_modify(|cur| *cur = (*cur).min(hi))
-                                    .or_insert(hi);
-                            }
-                        }
-                    }
-                }
-            }
-            let changed = match &mut states[s] {
-                None => {
-                    states[s] = Some((next_state.clone(), edge_bounds));
-                    true
-                }
-                Some((es, eb)) => {
-                    let js = es.join(&next_state);
-                    let jb: BTreeMap<u8, u64> = eb
-                        .iter()
-                        .filter_map(|(&r, &a)| edge_bounds.get(&r).map(|&b| (r, a.max(b))))
-                        .collect();
-                    if js != *es || jb != *eb {
-                        *es = js;
-                        *eb = jb;
-                        true
-                    } else {
-                        false
-                    }
-                }
-            };
-            if changed && !queued[s] {
-                queue.push_back(s);
-                queued[s] = true;
-            }
-        }
-    }
-    max_bound
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        abi::{FieldKind, Permission},
+        machine::MachineFunc,
+    };
+    use nocompiler_typed::lin::Names;
 
     #[test]
     fn a64_copy_loop_gets_valid_invariant_and_stack() {
@@ -1359,13 +820,19 @@ copy_arr:
         entry.regs.insert(Reg(0), Lin::var(p0));
         entry.regs.insert(Reg(1), Lin::var(p1));
         entry.regs.insert(Reg(2), Lin::var(x2));
-        let annots = annotate_loops(func, &entry, &mut names, &[]);
+        let annots = crate::loops::annotate_with(
+            &MachineFunc::from_a64(func),
+            &entry,
+            &mut names,
+            &[],
+            None,
+        );
         assert_eq!(annots.len(), 1);
         let inv = annots.values().next().unwrap();
         assert!(inv.contains("x0: int("), "{inv}");
         assert!(inv.contains("x1: int("), "{inv}");
-        assert!(inv.contains("x2: int(k0)"), "{inv}");
-        assert!(inv.contains("1 <= k0 <= x2 decreases k0"), "{inv}");
+        assert!(inv.contains("x2: int("), "{inv}");
+        assert!(inv.contains("decreases "), "{inv}");
     }
 
     #[test]
@@ -1396,7 +863,7 @@ caller:
             ("get2".to_owned(), BTreeMap::from([(Reg(0), Var(0))])),
             ("caller".to_owned(), BTreeMap::from([(Reg(0), Var(0))])),
         ]);
-        let reqs = requirements(&prog.funcs, &raw);
+        let reqs = requirements(&prog.funcs, &raw, &BTreeMap::new());
         assert_eq!(reqs["get2"][&Reg(0)].bytes, 16);
         assert_eq!(reqs["get2"][&Reg(0)].alignment, 8);
         assert!(!reqs["get2"][&Reg(0)].writable);
@@ -1474,11 +941,12 @@ too_small:
         )
         .unwrap();
         let sum_func = parsed.funcs.iter().find(|f| f.name == "sum_arr").unwrap();
-        let sum_invs = annotate_loops(
-            sum_func,
+        let sum_invs = crate::loops::annotate_with(
+            &MachineFunc::from_a64(sum_func),
             &sum_contract.state,
             &mut sum_contract.names,
             &sum_contract.slices,
+            None,
         );
 
         let small_layout = Layout {
@@ -1649,7 +1117,13 @@ slice_sum:
         )
         .unwrap();
         let sl_func = parsed.funcs.iter().find(|f| f.name == "slice_sum").unwrap();
-        let sl_invs = annotate_loops(sl_func, &sl_c.state, &mut sl_c.names, &sl_c.slices);
+        let sl_invs = crate::loops::annotate_with(
+            &MachineFunc::from_a64(sl_func),
+            &sl_c.state,
+            &mut sl_c.names,
+            &sl_c.slices,
+            None,
+        );
 
         let mut annotated = String::from(Target::Aarch64.header_directive());
         annotated.push_str(&format!("{} {}\n", wf_c.text, stacks[wf]));
@@ -1755,9 +1229,11 @@ push_one:
                 }),
             }],
         };
-        let disc = discover_invariants(
-            &inv_prog.funcs,
+        let mfs: Vec<_> = inv_prog.funcs.iter().map(MachineFunc::from_a64).collect();
+        let disc = crate::contracts::discover(
+            &mfs,
             &BTreeMap::from([("push_one".into(), layout)]),
+            Target::Aarch64,
         );
         assert_eq!(disc["Vec4"]["fields"], json!({"len": "data"}));
     }

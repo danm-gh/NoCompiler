@@ -26,6 +26,7 @@ mod llvm_ir;
 mod llvm_loops;
 mod llvm_regions;
 mod loops;
+mod machine;
 mod memory;
 mod noreturn;
 mod scope;

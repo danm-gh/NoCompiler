@@ -454,7 +454,7 @@ pub fn affine_locations(
         }
     }
     let mut result = Vec::new();
-    for (index, state) in crate::flow::analyze(func, entry.clone())
+    for (index, state) in crate::flow::analyze_rv64(func, entry.clone())
         .into_iter()
         .enumerate()
     {

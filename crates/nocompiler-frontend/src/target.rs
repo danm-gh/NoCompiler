@@ -121,7 +121,12 @@ impl Target {
         let mut flags = Vec::new();
         match self {
             Self::Riscv64 => flags.extend(["-C", "target-feature=-c,-zca"]),
-            Self::Aarch64 => flags.extend(["-C", "target-feature=-neon"]),
+            Self::Aarch64 => flags.extend([
+                "-C",
+                "target-feature=-neon",
+                "-C",
+                "llvm-args=-unroll-runtime=false",
+            ]),
             Self::Thumb => flags.extend([
                 "-C",
                 "force-frame-pointers=no",

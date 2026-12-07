@@ -1,10 +1,11 @@
-//! Optional Horn reachability refinement for the numerical RV64 projection.
+//! Optional Horn reachability refinement for the numerical projection across all targets
+//! (64-bit bitvectors on RV64/AArch64, 32-bit bitvectors on Thumb-2).
 //! Results steer candidate generation. The linked-image checker is authoritative.
-use nocompiler_typed::{
-    asm::Func,
-    cfg::ControlFlow,
-    isa::{BrOp, IOp, Instr, ROp, Reg, ShOp, Target, ZERO},
+use crate::machine::{
+    BitImmOp, BitRegOp, CmpRhs, CmpUpdate, CondOp, FLAG_LHS, FLAG_RHS, IsaSpec, MachineFunc,
+    MachineOp,
 };
+use nocompiler_typed::isa::Reg;
 use std::{
     collections::BTreeSet,
     fmt::Write as _,
@@ -16,51 +17,55 @@ use std::{
 
 pub type Edges = BTreeSet<(usize, usize)>;
 
-fn reg(r: Reg) -> String {
-    if r == ZERO {
-        bv(0)
+fn bv(n: u64, bits: u32) -> String {
+    let masked = if bits >= 64 {
+        n
+    } else {
+        n & ((1u64 << bits) - 1)
+    };
+    format!("(_ bv{masked} {bits})")
+}
+
+fn reg(r: Reg, isa: IsaSpec) -> String {
+    if isa.is_zero(r) {
+        bv(0, isa.word_bits)
     } else {
         format!("r{}", r.0)
     }
 }
 
-fn bv(n: u64) -> String {
-    format!("(_ bv{n} 64)")
-}
-
-fn operator(instr: &Instr) -> Option<(&'static str, Reg, Option<Reg>, u64)> {
-    match *instr {
-        Instr::IOp { op, rs1, imm, .. } => {
-            let operation = match op {
-                IOp::Addi => "bvadd",
-                IOp::Andi => "bvand",
-                IOp::Ori => "bvor",
-                IOp::Xori => "bvxor",
-                _ => return None,
+fn operator(op: &MachineOp) -> Option<(&'static str, Reg, Option<Reg>, u64)> {
+    match *op {
+        MachineOp::AddImm { rs1, imm, .. } => Some(("bvadd", rs1, None, imm as u64)),
+        MachineOp::AndImm { rs1, imm, .. } => Some(("bvand", rs1, None, imm as u64)),
+        MachineOp::BitwiseImm { op, rs1, imm, .. } => {
+            let name = match op {
+                BitImmOp::Or => "bvor",
+                BitImmOp::Xor => "bvxor",
             };
-            Some((operation, rs1, None, imm as u64))
+            Some((name, rs1, None, imm as u64))
         }
-        Instr::ROp { op, rs1, rs2, .. } => {
-            let operation = match op {
-                ROp::Add => "bvadd",
-                ROp::Sub => "bvsub",
-                ROp::And => "bvand",
-                ROp::Or => "bvor",
-                ROp::Xor => "bvxor",
-                ROp::Mul => "bvmul",
-                _ => return None,
+        MachineOp::AddReg { rs1, rs2, sub, .. } => {
+            Some((if sub { "bvsub" } else { "bvadd" }, rs1, Some(rs2), 0))
+        }
+        MachineOp::BitwiseReg { op, rs1, rs2, .. } => {
+            let name = match op {
+                BitRegOp::And => "bvand",
+                BitRegOp::Or => "bvor",
+                BitRegOp::Xor => "bvxor",
+                BitRegOp::Mul => "bvmul",
             };
-            Some((operation, rs1, Some(rs2), 0))
+            Some((name, rs1, Some(rs2), 0))
         }
-        Instr::Shift { op, rs1, sh, .. } => {
-            let operation = match op {
-                ShOp::Slli => "bvshl",
-                ShOp::Srli => "bvlshr",
-                ShOp::Srai => "bvashr",
-                _ => return None,
-            };
-            Some((operation, rs1, None, sh.into()))
-        }
+        MachineOp::ShlImm { rs1, sh, .. } => Some(("bvshl", rs1, None, u64::from(sh))),
+        MachineOp::ShrImm {
+            rs1, sh, signed, ..
+        } => Some((
+            if signed { "bvashr" } else { "bvlshr" },
+            rs1,
+            None,
+            u64::from(sh),
+        )),
         _ => None,
     }
 }
@@ -74,16 +79,16 @@ fn relation(name: &str, args: impl IntoIterator<Item = String>) -> String {
     }
 }
 
-fn predicate(op: BrOp, a: Reg, b: Reg, taken: bool) -> String {
+fn predicate(op: CondOp, a: Reg, b: Reg, taken: bool, isa: IsaSpec) -> String {
     let (operation, negate) = match op {
-        BrOp::Beq => ("=", false),
-        BrOp::Bne => ("=", true),
-        BrOp::Blt => ("bvslt", false),
-        BrOp::Bge => ("bvslt", true),
-        BrOp::Bltu => ("bvult", false),
-        BrOp::Bgeu => ("bvult", true),
+        CondOp::Eq => ("=", false),
+        CondOp::Ne => ("=", true),
+        CondOp::Lt => ("bvslt", false),
+        CondOp::Ge => ("bvslt", true),
+        CondOp::Ltu => ("bvult", false),
+        CondOp::Geu => ("bvult", true),
     };
-    let compare = format!("({operation} {} {})", reg(a), reg(b));
+    let compare = format!("({operation} {} {})", reg(a, isa), reg(b, isa));
     if negate == taken {
         format!("(not {compare})")
     } else {
@@ -94,26 +99,27 @@ fn predicate(op: BrOp, a: Reg, b: Reg, taken: bool) -> String {
 /// Encode one proof-directed slice projection. Registers outside the
 /// projection cannot affect its branch conditions. Unsupported writes are
 /// havoced, and all entry registers are initially arbitrary.
-fn encode(func: &Func) -> Option<(String, Vec<(usize, usize)>)> {
-    if func.instrs.is_empty() || func.instrs.len() > 96 {
+fn encode(func: &MachineFunc) -> Option<(String, Vec<(usize, usize)>)> {
+    if func.points.is_empty() || func.points.len() > 96 {
         return None;
     }
-    let cfg = ControlFlow::new(func);
+    let isa = func.isa;
+    let bits = isa.word_bits;
     let mut relevant = BTreeSet::new();
     let mut branches = Vec::new();
-    for &node in &cfg.reverse_postorder {
-        if let Instr::Branch {
+    for &node in &func.reverse_postorder {
+        if let MachineOp::Branch {
             op,
             rs1,
             rs2,
-            target: Target::Local(target),
-        } = func.instrs[node].instr
+            target,
+        } = func.points[node].op
             && target != node + 1
-            && cfg.successors[node].len() == 2
+            && func.successors[node].len() == 2
         {
             relevant.extend([rs1, rs2]);
-            for &next in &cfg.successors[node] {
-                branches.push((node, next, predicate(op, rs1, rs2, next == target)));
+            for &next in &func.successors[node] {
+                branches.push((node, next, predicate(op, rs1, rs2, next == target, isa)));
             }
         }
     }
@@ -122,64 +128,99 @@ fn encode(func: &Func) -> Option<(String, Vec<(usize, usize)>)> {
     }
     loop {
         let prior = relevant.len();
-        for &node in &cfg.reverse_postorder {
-            let instr = &func.instrs[node].instr;
-            if instr
+        for &node in &func.reverse_postorder {
+            let point = &func.points[node];
+            if point
+                .op
                 .rd()
-                .is_some_and(|rd| rd != ZERO && relevant.contains(&rd))
-                && let Some((_, src, rhs, _)) = operator(instr)
+                .is_some_and(|rd| !isa.is_zero(rd) && relevant.contains(&rd))
+                && let Some((_, src, rhs, _)) = operator(&point.op)
             {
                 relevant.extend(std::iter::once(src).chain(rhs));
+            }
+            if let Some(CmpUpdate::Sub { lhs, rhs }) = point.cmp
+                && (relevant.contains(&FLAG_LHS) || relevant.contains(&FLAG_RHS))
+            {
+                relevant.insert(lhs);
+                if let CmpRhs::Reg(r) = rhs {
+                    relevant.insert(r);
+                }
             }
         }
         if relevant.len() == prior {
             break;
         }
     }
-    relevant.remove(&ZERO);
+    relevant.remove(&isa.zero_reg);
     if relevant.len() > 12 {
         return None;
     }
-    let sorts = vec!["(_ BitVec 64)"; relevant.len()].join(" ");
+    let bv_sort = format!("(_ BitVec {bits})");
+    let sorts = vec![bv_sort.as_str(); relevant.len()].join(" ");
     let mut program = String::from("(set-logic HORN)\n(set-option :timeout 350)\n");
     for &r in &relevant {
         writeln!(
             program,
-            "(declare-var {} (_ BitVec 64))\n(declare-var h{} (_ BitVec 64))",
-            reg(r),
+            "(declare-var {} {bv_sort})\n(declare-var h{} {bv_sort})",
+            reg(r, isa),
             r.0
         )
         .unwrap();
     }
-    for &node in &cfg.reverse_postorder {
+    for &node in &func.reverse_postorder {
         writeln!(program, "(declare-rel p{node} ({sorts}))").unwrap();
     }
-    let current = |node| relation(&format!("p{node}"), relevant.iter().copied().map(reg));
+    let current = |node| {
+        relation(
+            &format!("p{node}"),
+            relevant.iter().copied().map(|r| reg(r, isa)),
+        )
+    };
     writeln!(program, "(rule {})", current(0)).unwrap();
-    for &node in &cfg.reverse_postorder {
-        let instr = &func.instrs[node].instr;
-        let rhs = operator(instr).map(|(op, a, b, imm)| {
-            let b = b.map(reg).unwrap_or_else(|| bv(imm));
-            format!("({op} {} {b})", reg(a))
+    for &node in &func.reverse_postorder {
+        let point = &func.points[node];
+        let rhs = operator(&point.op).map(|(op, a, b, imm)| {
+            let b = b.map(|r| reg(r, isa)).unwrap_or_else(|| bv(imm, bits));
+            format!("({op} {} {b})", reg(a, isa))
         });
-        for &next in &cfg.successors[node] {
+        let written = point.op.written_regs();
+        for &next in &func.successors[node] {
             let consequent = relation(
                 &format!("p{next}"),
                 relevant.iter().map(|&r| {
-                    if (crate::flow::call(instr).is_some() || matches!(instr, Instr::Ecall))
-                        && !r.is_preserved()
-                    {
+                    if r == FLAG_LHS {
+                        match point.cmp {
+                            Some(CmpUpdate::Sub { lhs, .. }) => reg(lhs, isa),
+                            Some(CmpUpdate::Clear) => format!("h{}", r.0),
+                            None => reg(r, isa),
+                        }
+                    } else if r == FLAG_RHS {
+                        match point.cmp {
+                            Some(CmpUpdate::Sub {
+                                rhs: CmpRhs::Reg(rhs),
+                                ..
+                            }) => reg(rhs, isa),
+                            Some(CmpUpdate::Sub {
+                                rhs: CmpRhs::Imm(imm),
+                                ..
+                            }) => bv(imm as u64, bits),
+                            Some(CmpUpdate::Clear) => format!("h{}", r.0),
+                            None => reg(r, isa),
+                        }
+                    } else if point.op.is_call() && !isa.is_preserved(r) {
                         format!("h{}", r.0)
-                    } else if instr.rd() == Some(r) {
+                    } else if point.op.rd() == Some(r) {
                         rhs.clone().unwrap_or_else(|| {
-                            if let Instr::Lui { imm, .. } = *instr {
-                                bv(((imm << 12) as i32 as i64) as u64)
+                            if let MachineOp::Const { imm, .. } = point.op {
+                                bv(imm as u64, bits)
                             } else {
                                 format!("h{}", r.0)
                             }
                         })
+                    } else if written.contains(&r) {
+                        format!("h{}", r.0)
                     } else {
-                        reg(r)
+                        reg(r, isa)
                     }
                 }),
             );
@@ -239,7 +280,7 @@ fn solve(program: &str, solver: &Path) -> Option<String> {
     Some(result)
 }
 
-pub fn unreachable(func: &Func, solver: &Path) -> Edges {
+pub fn unreachable(func: &MachineFunc, solver: &Path) -> Edges {
     let Some((program, queries)) = encode(func) else {
         return Edges::new();
     };
@@ -259,4 +300,60 @@ pub fn unreachable(func: &Func, solver: &Path) -> Edges {
         .zip(answers)
         .filter_map(|(edge, answer)| (answer == "unsat").then_some(edge))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encode_generates_horn_clauses_for_a64_and_thumb() {
+        let a64_src = "\
+.text
+.globl f
+.type f,@function
+f:
+    cmp x0, #16
+    b.hs .Ldone
+    cmp x0, #20
+    b.hs .Ldead
+.Ldone:
+    ret
+.Ldead:
+    ret
+.size f, .-f
+";
+        let a64_prog = nocompiler_typed::a64::parse::parse(a64_src).unwrap();
+        let mf = MachineFunc::from_a64(&a64_prog.funcs[0]);
+        let (smt, queries) = encode(&mf).unwrap();
+        assert!(smt.contains("(_ BitVec 64)"));
+        assert!(smt.contains("(_ bv16 64)"));
+        assert!(smt.contains("(_ bv20 64)"));
+        assert_eq!(queries.len(), 4);
+
+        let thumb_src = "\
+.syntax unified
+.thumb
+.text
+.globl g
+.thumb_func
+.type g,%function
+g:
+    cmp r0, #16
+    bhs .Ldone
+    cmp r0, #20
+    bhs .Ldead
+.Ldone:
+    bx lr
+.Ldead:
+    bx lr
+.size g, .-g
+";
+        let thumb_prog = nocompiler_typed::thumb::parse::parse(thumb_src).unwrap();
+        let tf = MachineFunc::from_thumb(&thumb_prog.funcs[0]);
+        let (smt_t, queries_t) = encode(&tf).unwrap();
+        assert!(smt_t.contains("(_ BitVec 32)"));
+        assert!(smt_t.contains("(_ bv16 32)"));
+        assert_eq!(queries_t.len(), 4);
+    }
 }

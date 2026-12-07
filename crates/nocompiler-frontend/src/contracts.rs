@@ -2,14 +2,14 @@ pub use crate::abi::Layout;
 use crate::{
     abi::{Arg, FieldKind, Permission, Ret},
     contract_ir::{Expr, Input, Pointer, Summary, ViewEnd},
-    flow::{State, address, analyze_detailed, entry},
+    flow::{ENTRY_SP, State, address_for, analyze_detailed, entry},
     loops::Slice,
+    machine::{MachineFunc, MachineOp},
     memory::Regions,
     target::Target,
 };
 use nocompiler_typed::{
-    asm::Func,
-    isa::{Instr, Reg, StOp},
+    isa::Reg,
     lin::{Lin, Names, Var},
 };
 use serde_json::{Value, json};
@@ -25,19 +25,27 @@ pub fn pointers(layout: &Layout, target: Target) -> BTreeMap<Reg, Var> {
         .collect()
 }
 
-pub fn discover(funcs: &[Func], layouts: &BTreeMap<String, Layout>) -> Value {
+pub fn discover(
+    funcs: &[MachineFunc],
+    layouts: &BTreeMap<String, Layout>,
+    target: Target,
+) -> Value {
     let mut candidates = Rules::new();
     let mut witnesses = BTreeMap::<String, Vec<String>>::new();
     let mut conflicting = BTreeSet::new();
+    let word_bytes = target.word_bytes();
     for f in funcs {
-        for (_, arg, register) in layouts[&f.name].registers() {
+        let Some(layout) = layouts.get(&f.name) else {
+            continue;
+        };
+        for (_, arg, register) in layout.registers_for(target) {
             if let Arg::Ref {
                 align,
                 permission: Permission::ReadWrite,
                 aggregate: Some(aggregate),
                 ..
             } = arg
-                && *align >= 8
+                && *align >= word_bytes
             {
                 let name = aggregate.type_path.as_str();
                 let (words, arrays): (Vec<_>, Vec<_>) = aggregate
@@ -139,32 +147,39 @@ pub fn mutable_types(layout: &Layout) -> BTreeSet<String> {
         .collect()
 }
 
-fn field_growth_bound(func: &Func, base: Reg, offset: i128) -> Option<u64> {
+fn field_growth_bound(func: &MachineFunc, base: Reg, offset: i128) -> Option<u64> {
+    let isa = func.isa;
     let object = Var(0);
     let field = Var(1);
-    let mut start = entry();
+    let mut start = State {
+        regs: BTreeMap::from([(isa.sp_reg, Lin::var(ENTRY_SP))]),
+        words: BTreeMap::new(),
+    };
     start.regs.insert(base, Lin::var(object));
     start.words.insert((object, offset), Lin::var(field));
     let target = Lin::var(object).add_const(offset);
     let updated = Lin::var(field).add_const(1);
-    func.instrs
+    func.points
         .iter()
         .zip(analyze_detailed(func, start))
         .filter_map(|(point, state)| {
             let (
-                Instr::Store {
-                    op: StOp::Sd,
-                    rs1,
-                    rs2,
-                    off,
+                MachineOp::Store {
+                    rs,
+                    base: store_base,
+                    offset: off,
+                    width,
+                    ..
                 },
                 Some(state),
-            ) = (&point.instr, state)
+            ) = (&point.op, state)
             else {
                 return None;
             };
-            (address(&state.exact, *rs1, *off) == target && state.exact.reg(*rs2) == updated)
-                .then(|| state.unsigned_max(*rs2))
+            (*width == isa.word_bytes
+                && address_for(&state.exact, *store_base, *off, isa) == target
+                && state.exact.reg_for(*rs, isa) == updated)
+                .then(|| state.unsigned_max(*rs))
         })
         .max()
 }
@@ -1034,8 +1049,9 @@ update:
         };
         let layouts = BTreeMap::from([("update".into(), layout)]);
         let program = nocompiler_typed::asm::parse(source).unwrap();
+        let mfs: Vec<_> = program.funcs.iter().map(MachineFunc::from_rv64).collect();
         assert_eq!(
-            discover(&program.funcs, &layouts)["Vector"]["fields"],
+            discover(&mfs, &layouts, Target::Riscv64)["Vector"]["fields"],
             json!({"count": "elements"})
         );
 
@@ -1044,6 +1060,7 @@ update:
             "    bnez a3, .Lupdate\n    ld a1, 0(a0)",
         );
         let program = nocompiler_typed::asm::parse(&unguarded).unwrap();
-        assert_eq!(discover(&program.funcs, &layouts), json!({}));
+        let mfs: Vec<_> = program.funcs.iter().map(MachineFunc::from_rv64).collect();
+        assert_eq!(discover(&mfs, &layouts, Target::Riscv64), json!({}));
     }
 }
