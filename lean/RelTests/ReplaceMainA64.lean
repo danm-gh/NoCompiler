@@ -170,7 +170,7 @@ private theorem regionSegment (b : Bool) (T : Typed.TokEnv) {l r u : Arm64.State
   have vf := frameRun (regionFrame (!b)) rv
   have outPC : u.pc = 0x210128 := by
     have done := Core.Exec.run_all (fun _ _ _ _ h => h) executes u run
-    rcases done with ⟨_, pc, _, _⟩ | ⟨_, exit⟩
+    rcases done with ⟨_, pc, _, _⟩ | ⟨_, _, exit⟩
     · exact pc.trans link
     · have liveU : u.status = .Running := obs.2.1
       rw [exit] at liveU
