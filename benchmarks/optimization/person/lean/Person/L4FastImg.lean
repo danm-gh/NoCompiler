@@ -140,7 +140,8 @@ example : bindB imgR codeL = false := by
 example : bindB imgL codeR = false := by
   rw [bindB_eq, fetchL]; decide +kernel
 
-/-- Inside the region the two images fetch differently (`hfetch` holds only outside it). -/
-example : fetchG getL 0x8341c 0x8dbf4 ≠ fetchG getR 0x8341c 0x8dbf4 := by decide +kernel
+/-- Inside the region the two images fetch differently (`hfetch` holds only outside it): the
+    first words agree (`max a3, a2, zero`), the second do not (`sllw` vs `lui`). -/
+example : fetchG getL 0x8341c 0x8dbf8 ≠ fetchG getR 0x8341c 0x8dbf8 := by decide +kernel
 
 end Person.L4Fast

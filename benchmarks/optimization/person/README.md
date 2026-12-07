@@ -8,7 +8,7 @@ file by a branchless 76-byte candidate (`examples/rel/requant_fast.s`), padded w
 
 ## The theorem
 
-`Person.L4FastFull.person_l4_fast_full` (axioms: standard axioms and `bv_decide`'s native axioms (`Person.RqGoals.<goal>._native.bv_decide.ax_…`: the SAT certificates are checked by compiled code, so the Lean compiler is trusted)): for coupled Linux handoffs of the
+`Person.L4FastFull.person_l4_fast_full` (axioms: see below): for coupled Linux handoffs of the
 original and the patched file (same auxiliary vector and floating-point registers, system calls
 answered by a fixed environment), both code images are loaded, and every run of the original from
 its initial state is matched by the candidate's from its own (`Core.TotalRefine`). The results are
@@ -53,12 +53,28 @@ cd lean && lake build PersonProof
 
 Build one module at a time if memory is short (`lake build Person.RqFastL4Rel`, then the next):
 a `lake build` of a module rebuilds its outdated dependencies in parallel. Times on one core, each
-module under 8 GB: `RqFastL4Rel` ~25 min (the region's path check), `Cfi` ~3 min, `L4FastDead`
-~2 min, `RqFastL4Tab` ~2 min, the rest seconds to a minute.
+module under 8 GB: `Cfi` ~3 min, `L4FastDead` ~2 min, the rest seconds to a minute (the region's
+path check `RqFastL4Rel` ~1 s by `native_decide`; ~25 min in the kernel).
 
 `examples/rel/goals/requant_fast.lean` (the hand goals for `--lemmas … --lean-check`) imports the
 goal module: build it first (`lake build Person.RqGoals`). These goals use `bv_decide`, so
 `--kernel` does not accept them.
+
+## Axioms
+
+Besides the standard ones (`propext`, `Classical.choice`, `Quot.sound`), the theorem trusts the Lean
+compiler. On Lean v4.35 this shows as per-call axioms, which replace `Lean.ofReduceBool`:
+- `bv_decide` in the 12 requant goals (`Person.RqGoals.<goal>._native.bv_decide.ax_…`): the SAT
+  certificates are checked by compiled code;
+- `native_decide` in the region's checks (`Person.RqFastL4.<check>._native.native_decide.ax_…`:
+  the path check `rel_ok`, the table `tab_ok`, the typed checks and the certificate checks of
+  `RqFastL4Region`, under `nocompiler.native`).
+
+`native_decide` runs the compiled definition. Where a definition has `@[implemented_by]` or
+`@[extern]` (or is `opaque`, `partial` or `unsafe`), the compiled code is not the definition: for
+example `refutesSMT` calls an SMT solver. `Person.NativeGuard` (`#native_guard`) walks every
+constant the region's theorems reach and fails if one outside Lean's core is such a definition (it
+finds none of 6,618). It also checks a negative.
 
 ## Checks outside CI
 

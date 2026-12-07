@@ -10,12 +10,14 @@ import NoCompiler.Rel.Replacement.Mixed.DeadHand
 equal but for memory and meeting the original's signature (the ranges, the input precondition
 H-pre at the call), observing every register but a1–a7. It is `regionEqV_typed` with the path
 check `checkVH` (the table and the 12 goals by `bv_decide`, `Person.RqGoals`), through
-`regionEqV_typedH` (Rel/Replacement/Mixed/DeadHand). Axioms: the standard ones and `bv_decide`'s native axioms
-(the 12 goals).
+`regionEqV_typedH` (Rel/Replacement/Mixed/DeadHand). Axioms: the standard ones, `bv_decide`'s native axioms
+(the 12 goals) and `native_decide`'s (the checks here, `rel_ok`, `tab_ok`: `nocompiler.native`;
+guarded by `Person.NativeGuard`).
 -/
 
 set_option maxRecDepth 200000
 set_option maxHeartbeats 0
+set_option nocompiler.native true
 
 namespace Person.RqFastL4
 open NoCompiler NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64 NoCompiler.Rel.ReplaceMixed
@@ -36,21 +38,21 @@ theorem hand_ok : HandOk hand := (HandOk.cons hg_slow_1_ok (HandOk.cons hg_goal_
 
 theorem chkL : fnL.check codeL = true := by nocompiler_check
 theorem chkR : fnR.check codeR = true := by nocompiler_check
-theorem pre_ok : sigPreOk2 fnL.sig fnR.sig cert.pre = true := by decide +kernel
-theorem uni_ok : cert.uniOkWith fnL fnR = true := by decide +kernel
-theorem weaker_ok : sigWeaker fnL.sig fnR.sig = true := by decide +kernel
-theorem memFree_ok : fnR.sig.memFree = true := by decide +kernel
-theorem zone_ok : cert.zone = 0 := by decide +kernel
-theorem calleesL : fnL.callees = [] := by decide +kernel
-theorem calleesR : fnR.callees = [] := by decide +kernel
-theorem totalL : fnL.sig.isPartial = false := by decide +kernel
-theorem dom_ok : regionDR fnR [] = regionDL fnL [] := by decide +kernel
-theorem entry_ok : fnR.entry = fnL.entry := by decide +kernel
-theorem noEcall_ok : noEcallDomB codeR (regionDR fnR []) = true := by decide +kernel
+theorem pre_ok : sigPreOk2 fnL.sig fnR.sig cert.pre = true := by native_decide
+theorem uni_ok : cert.uniOkWith fnL fnR = true := by native_decide
+theorem weaker_ok : sigWeaker fnL.sig fnR.sig = true := by native_decide
+theorem memFree_ok : fnR.sig.memFree = true := by native_decide
+theorem zone_ok : cert.zone = 0 := by native_decide
+theorem calleesL : fnL.callees = [] := by native_decide
+theorem calleesR : fnR.callees = [] := by native_decide
+theorem totalL : fnL.sig.isPartial = false := by native_decide
+theorem dom_ok : regionDR fnR [] = regionDL fnL [] := by native_decide
+theorem entry_ok : fnR.entry = fnL.entry := by native_decide
+theorem noEcall_ok : noEcallDomB codeR (regionDR fnR []) = true := by native_decide
 
 theorem progR : Typed.Prog.check codeR [] [fnR] = true := by
   simp only [Typed.Prog.check, Generic.Typed.checkProgram, chkR, Bool.true_and, Bool.and_true]
-  decide +kernel
+  native_decide
 
 theorem rel_ok' :
     checkVH codeL (regionDL fnL []) fnL.entry codeR (regionDR fnR []) fnR.entry cert hand = true := by
