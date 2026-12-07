@@ -646,6 +646,40 @@ fn thumb_equiv_prove_elf32_and_asm() {
     assert_eq!(res["mode"], "kernel");
 }
 
+/// Native mode on a typed AArch64 pair: the sampled certificate's entry facts (buffer no-wrap
+/// bounds) are not implied by the signatures, so it is minimized before Stage 2 and the total
+/// theorem holds with only the per-part `native_decide` axioms (it failed at `pre_ok` before).
+#[test]
+fn a64_typed_equiv_native_minimizes_entry_facts() {
+    if !lean_ready("a64_typed_equiv_native_minimizes_entry_facts") {
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let res = report(&nc(
+        &[
+            "equiv",
+            "prove",
+            root.join("examples/rel/a64/sum.s").to_str().unwrap(),
+            root.join("examples/rel/a64/sum_idx.s").to_str().unwrap(),
+            "--outs",
+            "x0",
+        ],
+        0,
+    ));
+    assert_eq!(res["target"], "aarch64");
+    assert_eq!(res["mode"], "native");
+    assert_eq!(res["status"], "proved");
+    assert_eq!(res["proof"], "total-left");
+    for ax in res["axioms"].as_array().unwrap() {
+        let ax = ax.as_str().unwrap();
+        assert!(
+            ["propext", "Classical.choice", "Quot.sound"].contains(&ax)
+                || ax.contains("._native.native_decide."),
+            "{ax}"
+        );
+    }
+}
+
 #[test]
 fn checker_ledgers_share_the_result_envelope() {
     let dir = Temp::new("ledger");
