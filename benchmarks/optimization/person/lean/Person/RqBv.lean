@@ -91,11 +91,14 @@ set_option hygiene false in
 /-- A goal of the requant pair: unfold it to words (`goal_unfold_k`: through `Bv.evp`, which the
     kernel checks cheaply; `goal_unfold`'s `Tm.eval` proof exceeds 8 GB in the kernel), split on
     the sign of the shift amount `s` (the original shifts by `max(s, 0)`, so for `s ≥ 0` both
-    products are the same term), abstract the products, `bv_decide`. -/
+    products are the same term), abstract the products, `bv_decide`; where the abstraction is too
+    weak (goals 3, 5, 6, 7), `bv_decide` with the multiplier. -/
 macro "rq_bv" : tactic => `(tactic| (
   goal_unfold_k
   by_cases hc : BitVec.slt (ρ.w 12) 0#64 = true <;>
     simp only [hc, Bool.cond_true, Bool.cond_false, Bool.false_eq_true, BitVec.one_mul] at h <;>
-    rq_prod_gen <;>
-    simp only [Person.RqBv.neg_one_mul, Person.RqBv.two_mul] at * <;>
-    bv_decide))
+    first
+      | (rq_prod_gen
+         simp only [Person.RqBv.neg_one_mul, Person.RqBv.two_mul] at *
+         bv_decide)
+      | bv_decide (config := { timeout := 300 })))

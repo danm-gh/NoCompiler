@@ -8,7 +8,7 @@ file by a branchless 76-byte candidate (`examples/rel/requant_fast.s`), padded w
 
 ## The theorem
 
-`Person.L4FastFull.person_l4_fast_full` (standard axioms only): for coupled Linux handoffs of the
+`Person.L4FastFull.person_l4_fast_full` (axioms: standard axioms and `bv_decide`'s native axioms (`Person.RqGoals.<goal>._native.bv_decide.ax_…`: the SAT certificates are checked by compiled code, so the Lean compiler is trusted)): for coupled Linux handoffs of the
 original and the patched file (same auxiliary vector and floating-point registers, system calls
 answered by a fixed environment), both code images are loaded, and every run of the original from
 its initial state is matched by the candidate's from its own (`Core.TotalRefine`). The results are
@@ -18,8 +18,8 @@ The statement compares the original with the candidate (never with a functional 
 It is built from:
 - the region: `Person.RqFastL4Region.region_equiv`, the standard pipeline (`nocompiler-rel prove
   … --kernel`, Stage2 split into `RqFastL4{Defs,Tab,Rel}`) with the 12 goals the path checker leaves
-  proved by hand (`RqGoals*`, `RqGoal3*`, `RqSlow1*`, toolkit `RqTk`; named in
-  `examples/rel/goals/requant_fast.lem`);
+  proved by `bv_decide` (`RqGoals`, one tactic `rq_bv` in `RqBv` for all twelve, toolkit `RqTk`;
+  named in `examples/rel/goals/requant_fast.lem`);
 - the dead registers: `L4FastDead` (the dead map of `nocompiler equiv l4 … --dead-regs a1,…,a7`,
   scanned by the kernel in the original outside the region and in the candidate's region);
 - the files: `Orig` (person-orig embedded as a tree of 8-byte leaves, read by the kernel only
@@ -57,8 +57,8 @@ module under 8 GB: `RqFastL4Rel` ~25 min (the region's path check), `Cfi` ~3 min
 ~2 min, `RqFastL4Tab` ~2 min, the rest seconds to a minute.
 
 `examples/rel/goals/requant_fast.lean` (the hand goals for `--lemmas … --lean-check`) imports the
-goal modules: build them first (`lake build Person.RqGoals Person.RqGoals2 Person.RqGoal3
-Person.RqSlow1`).
+goal module: build it first (`lake build Person.RqGoals`). These goals use `bv_decide`, so
+`--kernel` does not accept them.
 
 ## Checks outside CI
 

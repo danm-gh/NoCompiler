@@ -8,10 +8,11 @@ The original is `examples/deploy/person-orig.elf` (TFLM person detection, static
 `tflite::micro::MultiplyByQuantizedMultiplier` at `0x8dbf4` replaced by the fast 76-byte requant
 candidate padded with `nop`s (`examples/rel/requant_fast_pad.s`; `Person.L4FastImg`).
 
-Composed, checked by the kernel, standard axioms only:
+Composed, checked by the kernel; axioms: the standard ones and `bv_decide`'s native axioms (the
+region's 12 goals):
 - the region (`Person.RqFastL4.region_equiv`): the original's requant and the candidate agree on
   every register but a1–a7 and on memory, from the original's signature (its argument ranges);
-  path check `checkVH` with the 12 goals proved by hand (`Person.RqGoals*`);
+  path check `checkVH` with the 12 goals proved by `bv_decide` (`Person.RqGoals`);
 - the registers a1–a7 that the two leave different are dead: `deadK` (`Person.L4FastDead`), scanned
   in the original outside the region (`deadOkXE`, with H-deadjump at 22 indirect jumps and
   returns) and in the candidate's region from its entry (`regionInOk`: callers call requant again

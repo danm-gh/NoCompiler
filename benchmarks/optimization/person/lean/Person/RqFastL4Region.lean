@@ -1,9 +1,6 @@
 import Person.RqFastL4Tab
 import Person.RqFastL4Rel
 import Person.RqGoals
-import Person.RqGoals2
-import Person.RqGoal3
-import Person.RqSlow1
 import NoCompiler.Rel.Replacement.Mixed.DeadHand
 
 /-!
@@ -12,8 +9,9 @@ import NoCompiler.Rel.Replacement.Mixed.DeadHand
 `region_equiv`: the region's equivalence on the fixed-width machine (`RegionEqV`), from states
 equal but for memory and meeting the original's signature (the ranges, the input precondition
 H-pre at the call), observing every register but a1–a7. It is `regionEqV_typed` with the path
-check `checkVH` (the table and the 12 goals proved by hand, `Person.RqGoals*`), through
-`regionEqV_typedH` (Rel/Replacement/Mixed/DeadHand). Standard axioms only.
+check `checkVH` (the table and the 12 goals by `bv_decide`, `Person.RqGoals`), through
+`regionEqV_typedH` (Rel/Replacement/Mixed/DeadHand). Axioms: the standard ones and `bv_decide`'s native axioms
+(the 12 goals).
 -/
 
 set_option maxRecDepth 200000
