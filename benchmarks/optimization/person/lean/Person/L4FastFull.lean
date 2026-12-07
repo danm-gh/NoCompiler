@@ -1,15 +1,15 @@
 import Person.L4Fast
-import Person.L4FastChecks
+import PersonScan.Checks
 import NoCompiler.Rel.ReplaceMixedMiss
 
 /-!
 # person L4, fast candidate, with the hypotheses the image checks discharge
 
 `person_l4_fast` (`Person.L4Fast`) with H-cfi, H-entry, H-miss, H-exit and H-sys reduced to what
-the checks over person-orig's image (`Person.Cfi`, `Person.Hyps`, `Person.L4FastChecks`) leave
+the checks over person-orig's image (`PersonScan.Cfi`, `PersonScan.Hyps`, `PersonScan.Checks`) leave
 (docs/implementation/replacement-notes.md §10, §13–16):
-- H-cfi: the strict image scan (`Person.Cfi.scan_strict`, `cfiHyp_of_scan`) leaves H-dyn;
-- H-entry: requant's words, its 18 call sites, the strict scan (`Person.Hyps`,
+- H-cfi: the strict image scan (`PersonScan.Cfi.scan_strict`, `cfiHyp_of_scan`) leaves H-dyn;
+- H-entry: requant's words, its 18 call sites, the strict scan (`PersonScan.Hyps`,
   `entryHyp_of_scanP`) leave H-call, H-callsp and H-pre (the fast candidate's signature has
   argument ranges, so its precondition is not free, `freePre`);
 - H-miss: H-sp (the stack stays above requant's code) and H-miss-rest (`missHypM_of_sp`);
@@ -49,27 +49,27 @@ variable (E : SysEnv) {inL : Linux.Input} {chL : LinuxRV64.Choice} (fp : NoCompi
 
 theorem hcfi_of (hdyn : DynHyp E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry) :
     CfiHyp E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry := by
-  exact cfiHyp_of_scan Person.Cfi.scan (Person.Cfi.atEntry0 inL chL fp) hdyn
+  exact cfiHyp_of_scan PersonScan.Cfi.scan (PersonScan.Cfi.atEntry0 inL chL fp) hdyn
 
 theorem hscan (pc : Word) : cfiOk imgL.fetch (regionDL fnL []) 0 pc = true :=
-  Person.Cfi.scan_strict pc
+  PersonScan.Cfi.scan_strict pc
 
-theorem hzero : ¬ (regionDL fnL []).mem 0 := Person.Hyps.zero_out
+theorem hzero : ¬ (regionDL fnL []).mem 0 := PersonScan.Hyps.zero_out
 
 theorem hreg : ∀ pc, (regionDL fnL []).mem pc → (pc - fnL.entry).toNat % 4 = 0 →
     regionOk imgL.fetch (regionDL fnL []) fnL.entry pc = true :=
-  Person.Hyps.region_ok'
+  PersonScan.Hyps.region_ok'
 
-theorem hcalls : ∀ pc ∈ Person.Hyps.callSites,
+theorem hcalls : ∀ pc ∈ PersonScan.Hyps.callSites,
     callOk imgL.fetch (regionDL fnL []) pc = true :=
-  Person.Hyps.calls_ok
+  PersonScan.Hyps.calls_ok
 
-theorem hent : (regionDL fnL []).mem fnL.entry := Person.Hyps.entry_mem
+theorem hent : (regionDL fnL []).mem fnL.entry := PersonScan.Hyps.entry_mem
 
 theorem h0 : EntInv (regionDL fnL []) fnL.entry (initM elfL inL chL fp) :=
   fun _ hD => absurd hD init_pc
 
-theorem h0r : RaInv (regionDL fnL []) Person.Hyps.callSites (initM elfL inL chL fp) :=
+theorem h0r : RaInv (regionDL fnL []) PersonScan.Hyps.callSites (initM elfL inL chL fp) :=
   fun _ hD => absurd hD init_pc
 
 theorem hexits : ∀ pc, (regionDL fnL []).mem pc → (pc - fnL.entry).toNat % 4 = 0 →
@@ -82,7 +82,7 @@ theorem hexits : ∀ pc, (regionDL fnL []).mem pc → (pc - fnL.entry).toNat % 4
   exact scan4_sound Person.L4Fast.exit_scan pc (by omega) ha
 
 theorem hnoEcall : ∀ pc, (regionDL fnL []).mem pc → noEcall imgL.fetch pc = true :=
-  Person.Hyps.noEcall_ok
+  PersonScan.Hyps.noEcall_ok
 
 end
 
@@ -108,9 +108,9 @@ theorem person_l4_fast_full (E : SysEnv) {inL inR : Linux.Input} {chL chR : Linu
     -- original-program obligation: the original enters requant dynamically only from its 18
     -- call sites
     (hcall : CallHyp E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry
-      Person.Hyps.callSites)
+      PersonScan.Hyps.callSites)
     -- original-program obligation: `sp` is 16-aligned at those call sites
-    (hcallsp : CallSpHyp E imgL fullDom (initM elfL inL chL fp) Person.Hyps.callSites)
+    (hcallsp : CallSpHyp E imgL fullDom (initM elfL inL chL fp) PersonScan.Hyps.callSites)
     -- input precondition (H-pre): at every entry of requant, `x`, `m` in int32, `s` in [−31, 31]
     (hpre : PreHyp E imgL fullDom (initM elfL inL chL fp) fnL T)
     -- original-program obligation: the original's stack stays above requant's code

@@ -1,4 +1,4 @@
-import Person.L4FastDead
+import PersonScan.Dead
 
 /-!
 # person L4: requant replaced in place by the fast candidate (mixed-width RV64, Linux handoff)
@@ -13,7 +13,7 @@ region's 12 goals):
 - the region (`Person.RqFastL4.region_equiv`): the original's requant and the candidate agree on
   every register but a1–a7 and on memory, from the original's signature (its argument ranges);
   path check `checkVH` with the 12 goals proved by `bv_decide` (`Person.RqGoals`);
-- the registers a1–a7 that the two leave different are dead: `deadK` (`Person.L4FastDead`), scanned
+- the registers a1–a7 that the two leave different are dead: `deadK` (`PersonScan.Dead`), scanned
   in the original outside the region (`deadOkXE`, with H-deadjump at 22 indirect jumps and
   returns) and in the candidate's region from its entry (`regionInOk`: callers call requant again
   before overwriting a3–a7, so these may differ when the region is entered again;

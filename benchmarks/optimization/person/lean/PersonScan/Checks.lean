@@ -1,5 +1,5 @@
-import Person.L4FastDead
-import Person.Hyps
+import PersonScan.Dead
+import PersonScan.Hyps
 
 /-!
 # person L4, fast candidate: the checks for H-sys and H-exit
@@ -55,7 +55,7 @@ theorem exit_scan : NoCompiler.Rel.ReplaceMixed.scan4 (exitOk (fetchG Person.Ori
   decide +kernel
 
 /-- The return sites of requant's call sites keep the observed registers. -/
-theorem ret_ok : retOk deadK Person.RqFastL4.obsV Person.Hyps.callSites = true := by
+theorem ret_ok : retOk deadK Person.RqFastL4.obsV PersonScan.Hyps.callSites = true := by
   decide +kernel
 
 end Person.L4Fast

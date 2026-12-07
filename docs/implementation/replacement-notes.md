@@ -738,7 +738,7 @@ instructions) without an agreement table. The certificate observes all 31 regist
 > `PersonMulti`, `Requant`, `RequantRegion`) were removed, superseded by the fast candidate's
 > `Person.L4FastFull.person_l4_fast_full`. The person proofs now live in
 > `benchmarks/optimization/person/lean` (library `PersonProof`, not a default target); the scans
-> below are `Person.Cfi`, `Person.Hyps`, `Person.Addr`, `Person.Parsed`, stated for the fast
+> below are `PersonScan.Cfi`, `PersonScan.Hyps`, `PersonScan.Addr`, `Person.Parsed`, stated for the fast
 > candidate's `fnL` (same region and entry). The text below describes B2's proofs as they were.
 
 Test `RelTests/PersonL4` covers person `MultiplyByQuantizedMultiplier`, **candidate B2**: 140 B at
@@ -876,7 +876,7 @@ Cost of the scan:
   The compressed check would become a structural proof if `decodeCompressed` were not private.
 - `cfiOk_of_walks` assembles walks that cover the text into `cfiOk` at every pc.
 
-Person, `RelTests/PersonCfi` (now `Person.Cfi`):
+Person, `RelTests/PersonCfi` (now `PersonScan.Cfi`):
 - The text of person-orig is scanned in eight chunks of 48 KB; together they take about 5 minutes.
 - `person_l4_dyn` and `person_prefix_dyn` replace H-cfi with H-dyn.
 - The compiled check found no pc of person's text with a static successor strictly inside
@@ -955,12 +955,12 @@ pointers at system calls); deriving them needs data flow along the original's pa
 which again needs control-flow integrity of the whole program (no jump into the middle of
 `li a7, N; ecall` or of a caller's prologue-to-call path).
 
-Test `RelTests/PersonHyps` (now `Person.Hyps`, without `person_entry`/`person_sys`): `person_entry` (requant's 35 words, its 18 `auipc ra`+`jalr ra`
+Test `RelTests/PersonHyps` (now `PersonScan.Hyps`, without `person_entry`/`person_sys`): `person_entry` (requant's 35 words, its 18 `auipc ra`+`jalr ra`
 call sites, `freePre`, initial pc outside the region, the strict whole-image scan
 `PersonCfi.scan_strict`; H-dyn and the input contracts H-call and H-callsp) and `person_sys` (the
 input contract H-sysmiss, environment locality). `RelTests/PersonL4Full.person_l4_full`
 is person L4 under input contracts and environment assumptions only (statement audit).
-`RelTests/PersonAddr` (now `Person.Addr`) is the address-taken scan for person (`addr_scan`, `data_free`).
+`RelTests/PersonAddr` (now `PersonScan.Addr`) is the address-taken scan for person (`addr_scan`, `data_free`).
 
 ## 17. person L4 with everything wired (RelTests/PersonL4Full, removed; see `Person.L4FastFull`)
 

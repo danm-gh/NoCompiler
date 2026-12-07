@@ -1,4 +1,4 @@
-import Person.Cfi
+import PersonScan.Cfi
 import NoCompiler.Rel.ReplaceMixedSys
 
 /-!
@@ -8,15 +8,15 @@ Decided by the kernel through the tree reader, for requant's region (140 bytes a
 - requant's 35 words (`regionOk`), its 18 call sites (`callOk`: each `jalr ra, …(ra)` after an
   `auipc ra`, return address 4-aligned and outside the region), the entry in the region, the
   initial pc outside it, no halfword of the region an `ecall` (`noEcall`).
-With the strict control-flow scan (`Person.Cfi.scan_strict`) they give H-entry
+With the strict control-flow scan (`PersonScan.Cfi.scan_strict`) they give H-entry
 (`entryHyp_of_scanP`) under the input contracts H-call (`CallHyp`: a dynamic jump into requant
-comes from one of the 18 call sites; supported by the address-taken scan, `Person.Addr`), H-callsp
+comes from one of the 18 call sites; supported by the address-taken scan, `PersonScan.Addr`), H-callsp
 (`CallSpHyp`) and H-pre, and H-sys (`sysHyp_of_local`) under environment locality and H-sysmiss
 (`Person.L4FastFull`).
 -/
 set_option maxRecDepth 100000
 
-namespace Person.Hyps
+namespace PersonScan.Hyps
 open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64
 open NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceMixedElf
 open Person.Orig
@@ -25,7 +25,7 @@ open Person.RqFastL4 (fnL)
 /-- requant's call sites in person-orig: the `jalr ra, off(ra)` of every `auipc ra` + `jalr ra`
     pair whose target is `0x8dbf4`, at any 2-aligned pc of the text (found by the generator's scan,
     crates/nocompiler-rel/src/l4gen.rs; a list of 12 read off llvm-objdump missed six, which the
-    address-taken scan `Person.Addr` exposed). -/
+    address-taken scan `PersonScan.Addr` exposed). -/
 def callSites : List Word :=
   [0x8c798, 0x8c964, 0x8ca1c, 0x8cafc, 0x8cb98, 0x8cc3c, 0x8d628, 0x8d808, 0x8d8cc, 0x8d9b8,
     0x8da60, 0x8db10, 0x8f468, 0x8f614, 0x8f71c, 0x8f80c, 0x8f8e8, 0x931c0]
@@ -92,4 +92,4 @@ example : callOk imgL.fetch (regionDL fnL []) 0x8dbf0 = false := by
 example : regionOk imgL.fetch [(0x8c798, 4)] 0x8c798 0x8c798 = false := by
   rw [fetchL]; decide +kernel
 
-end Person.Hyps
+end PersonScan.Hyps

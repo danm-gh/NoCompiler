@@ -144,3 +144,12 @@ name = "PersonProof"
 srcDir = "../benchmarks/optimization/person/lean"
 needs = ["@/deployExamples"]
 globs = ["Person.+"]
+
+# The kernel's scans of person-orig's image (CFI, call sites, region, exits, the dead map; ~10 min)
+# that discharge PersonProof's tool-checked hypotheses. Opt-in, not imported by PersonProof:
+# `lake build PersonScan`.
+[[lean_lib]]
+name = "PersonScan"
+srcDir = "../benchmarks/optimization/person/lean"
+needs = ["@/deployExamples"]
+globs = ["PersonScan.+"]
