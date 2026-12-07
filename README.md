@@ -104,7 +104,7 @@ theorem parity_equiv : PartialEquiv codeL DL eL codeR DR eR
     ...
 ```
 
-### 3. CLI
+## 3. CLI
 
 The CLI is a thin wrapper over a Lean library to automate the verification, along with rich development infrastructure.
 
