@@ -10,7 +10,7 @@
 #:   borrow ρ ↦ bytes[8] ro
 #:   where  8 ∣ ρ
 #:   out a0: int where false
-#:   stack  16
+#:   stack  16 exits
 	.text
 	.globl	main
 	.p2align	2
