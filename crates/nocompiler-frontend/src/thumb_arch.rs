@@ -346,6 +346,10 @@ impl ThumbState {
             | Instr::Cbz { .. }
             | Instr::Bx { .. }
             | Instr::It { .. } => {}
+            Instr::Predicated { instr, .. } => match **instr {
+                Instr::MovImm { rd, .. } | Instr::MovReg { rd, .. } => self.set(rd, None),
+                _ => {}
+            },
         }
     }
 

@@ -1,6 +1,6 @@
 //! Lower the Thumb profile and check it with the shared point walker.
 
-use super::parse::{AddrMode, Cond, Func, Instr};
+use super::parse::{AddrMode, Cond, Func, Instr, it_conditions};
 use crate::cfg::{Step, check_points};
 use crate::diagnostic::{CheckError, Rule};
 use crate::formula::Formula;
@@ -94,6 +94,63 @@ fn condition(state: &Ty, base: &[Formula], cond: Cond) -> Option<(Formula, Formu
         }),
         _ => None,
     }
+}
+
+/// IT blocks: each instruction an `it` covers is a predicated `mov` with the block's condition
+/// for its slot, no predicated instruction stands outside a block, and no edge enters a block
+/// except from its `it`. Then the checker's split of a predicated instruction into a taken and a
+/// skipped edge is the Lean checker's IT tracking (`Ty.it`).
+fn check_it_blocks(func: &Func, successors: &[Vec<usize>]) -> Result<(), CheckError> {
+    let mut slots = BTreeMap::new();
+    for (index, p) in func.instrs.iter().enumerate() {
+        if let Instr::It { it_state, .. } = p.instr {
+            for (k, cond) in it_conditions(it_state).into_iter().enumerate() {
+                slots.insert(index + 1 + k, (index, cond));
+            }
+        }
+    }
+    for (index, p) in func.instrs.iter().enumerate() {
+        let bad = |msg: &str| Err(CheckError::new(Rule::Profile, p.line, msg));
+        match (&p.instr, slots.get(&index)) {
+            (Instr::Predicated { cond, instr }, Some((_, slot))) => {
+                if cond != slot {
+                    return bad("predicated instruction does not match its IT condition");
+                }
+                if !matches!(
+                    **instr,
+                    Instr::MovImm {
+                        set_flags: false,
+                        ..
+                    } | Instr::MovReg {
+                        set_flags: false,
+                        ..
+                    }
+                ) {
+                    return bad("unsupported instruction in an IT block");
+                }
+            }
+            (Instr::Predicated { .. }, None) => {
+                return bad("predicated instruction outside an IT block");
+            }
+            (_, Some(_)) => return bad("unsupported instruction in an IT block"),
+            _ => {}
+        }
+    }
+    for (from, next) in successors.iter().enumerate() {
+        for to in next {
+            if let Some((it, _)) = slots.get(to)
+                && from + 1 != *to
+                && from != *it
+            {
+                return Err(CheckError::new(
+                    Rule::Cfg,
+                    func.instrs[from].line,
+                    "edge enters the middle of an IT block",
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn conditional_edges(
@@ -957,7 +1014,8 @@ pub(super) fn function(
             }
             Ok(next)
         })
-        .collect::<Result<_, CheckError>>()?;
+        .collect::<Result<Vec<_>, CheckError>>()?;
+    check_it_blocks(func, &successors)?;
     let layout = crate::cfg::interval_layout(successors, |_, _| Ok::<_, CheckError>(()))?;
     let spans = crate::cfg::loop_spans(&layout.bodies, |index| index);
     if let Some(head) = crate::cfg::crossing_loop(&spans) {
@@ -1386,6 +1444,38 @@ pub(super) fn function(
                             crate::transfer::branch_guards(zero, !nz)
                         });
                         return Ok(conditional_edges(&state, target, index + 1, guards));
+                    }
+                    Instr::It { .. } => {}
+                    Instr::Predicated { cond, instr } => {
+                        // Taken: the move with the condition's fact; skipped: the state with the
+                        // negated fact. Both continue at the next instruction (flags unchanged).
+                        let (rd, value) = match **instr {
+                            Instr::MovImm { rd, imm, .. } => {
+                                (rd, Some(Lin::konst((imm as i128).rem_euclid(WORD))))
+                            }
+                            Instr::MovReg { rd, rm, .. } if rm < SP => {
+                                (rd, state.regs.get(&rm).cloned())
+                            }
+                            _ => (PC, None),
+                        };
+                        let value = value.filter(|_| rd < SP).ok_or_else(|| {
+                            error(
+                                Rule::Profile,
+                                p.line,
+                                "unsupported predicated instruction or unknown operand",
+                            )
+                        })?;
+                        let guards = condition(&state, &base, *cond);
+                        let (yes, no) =
+                            guards.map_or((None, None), |(yes, no)| (Some(yes), Some(no)));
+                        let mut taken = state.clone();
+                        taken.regs.insert(rd, value);
+                        let mut edges = Vec::new();
+                        for (mut point, fact) in [(taken, yes), (state, no)] {
+                            point.facts.splice(0..0, fact);
+                            edges.push((index + 1, point));
+                        }
+                        return Ok(Step::Edges(edges));
                     }
                     Instr::BCond { cond, target } => {
                         return Ok(conditional_edges(

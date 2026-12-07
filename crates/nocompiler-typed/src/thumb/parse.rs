@@ -229,6 +229,51 @@ pub enum Instr {
         /// Initial 8-bit `ITSTATE` value `(first_cond << 4) | mask`.
         it_state: u8,
     },
+    /// An instruction in an IT block, executed when `cond` holds (`movhi r0, r3`). Only a
+    /// non-flag-setting `mov` (register or immediate) is accepted.
+    Predicated {
+        cond: Cond,
+        instr: Box<Instr>,
+    },
+}
+
+/// The `ITSTATE` before each instruction an IT block covers (the Lean `Ty.it` of that point),
+/// keyed by instruction index; instructions outside IT blocks have `ITSTATE = 0`.
+pub fn it_states(instrs: &[PInstr]) -> std::collections::BTreeMap<usize, u8> {
+    let mut states = std::collections::BTreeMap::new();
+    for (index, p) in instrs.iter().enumerate() {
+        if let Instr::It { it_state, .. } = p.instr {
+            let mut state = it_state;
+            let mut slot = index + 1;
+            while state & 0xF != 0 && slot <= index + 4 {
+                states.insert(slot, state);
+                state = if state & 0x7 == 0 {
+                    0
+                } else {
+                    (state & 0xE0) | ((state << 1) & 0x1F)
+                };
+                slot += 1;
+            }
+        }
+    }
+    states
+}
+
+/// The conditions of the instructions an IT block covers, from its initial `ITSTATE`
+/// (Armv7-M ARM A7.3: the condition is `ITSTATE[7:4]`; the state advances by shifting
+/// `ITSTATE[4:0]` left until `ITSTATE[2:0]` is zero).
+pub fn it_conditions(it_state: u8) -> Vec<Cond> {
+    let mut state = it_state;
+    let mut conds = Vec::new();
+    while state & 0xF != 0 && conds.len() < 4 {
+        conds.extend(Cond::from_u8(state >> 4));
+        state = if state & 0x7 == 0 {
+            0
+        } else {
+            (state & 0xE0) | ((state << 1) & 0x1F)
+        };
+    }
+    conds
 }
 
 impl Instr {
@@ -543,6 +588,20 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
     if mn == "pop" && ops.len() == 1 {
         let (regs, pop_pc) = parse_reg_list(ops[0])?;
         return Ok(Instr::Pop { regs, pop_pc });
+    }
+    if let Some(cond) = mn
+        .strip_prefix("mov")
+        .filter(|suffix| suffix.len() == 2)
+        .and_then(Cond::parse)
+        .filter(|&cond| cond != Cond::Al)
+    {
+        return match parse_instr("mov", rest)? {
+            instr @ (Instr::MovImm { .. } | Instr::MovReg { .. }) => Ok(Instr::Predicated {
+                cond,
+                instr: Box::new(instr),
+            }),
+            _ => Err(format!("unsupported Thumb-2 instruction '{mn_raw} {rest}'")),
+        };
     }
     if (mn == "mov" || mn == "movs") && ops.len() == 2 {
         let rd = parse_reg(ops[0]).ok_or_else(|| format!("bad register '{}'", ops[0]))?;
