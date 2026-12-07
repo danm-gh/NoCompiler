@@ -128,9 +128,14 @@ import NoCompiler.Tactic
 theorem sum_meets (T : TokEnv) : Meets code [(0x1000#64, 36)] 0x1000#64 T sig := by
   nocompiler_safe fn        -- fn: the checker's per-point types (untrusted certificate)
 
--- Equivalence: `mul a0,a0,a0; andi a0,a0,1; ret` and `andi a0,a0,1; ret` return the
--- same a0 and memory. The checker cannot decide "low bit of x·x = low bit of x",
--- so it is left as `residual_0` and proved by hand.
+-- Equivalence of two RV64 functions, given as machine words at 0x11120:
+def codeL : Code := ⟨0x11120#64, #[0x02a50533#32,   -- mul  a0, a0, a0
+                                   0x00157513#32,   -- andi a0, a0, 1
+                                   0x00008067#32]⟩  -- ret
+def codeR : Code := ⟨0x11120#64, #[0x00157513#32,   -- andi a0, a0, 1
+                                   0x00008067#32]⟩  -- ret
+-- Both return the same a0 and memory. The checker cannot decide "low bit of x·x =
+-- low bit of x", so it is left as `residual_0` and proved by hand.
 theorem parity_equiv : PartialEquiv codeL DL eL codeR DR eR
     (fun s => cert.Pre s ∧ cert.Uni codeL DL codeR DR eR s) cert.obs := by
   nocompiler_equiv cert assuming [hg_low_bit]
