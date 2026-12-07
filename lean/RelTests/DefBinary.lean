@@ -27,6 +27,14 @@ def_binary add3At from "../../examples/deploy/rv64-add3_l.elf" at 0x100078 size 
 example : add3At.code = add3.code := rfl
 example : ReplaceMixed.bindB add3At.img add3At.code = true := add3At.binding
 
+-- AArch64 (examples/deploy/a64-inplace_l.elf): the deployment binding (`Image.parse` + `rvBind`).
+def_binary a64add3 from "../../examples/deploy/a64-inplace_l.elf" at 0x100080 size 16
+
+example : a64add3.entry = 0x100080#64 := rfl
+example : a64add3.code.words.size = 4 := rfl
+example : Deployment.Image.parse a64add3.elfBytes = some a64add3.image := a64add3.parsed
+example : Deployment.Image.rvBind a64add3.image 0x100080 a64add3.code = true := a64add3.binding
+
 -- The refusals.
 /-- error: def_binary: no symbol nope in ../../examples/deploy/rv64-add3_l.elf (give `at ADDR size BYTES`) -/
 #guard_msgs (error) in

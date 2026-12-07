@@ -1,4 +1,5 @@
 import NoCompiler.Rel.Replacement.Mixed.Cfi
+import NoCompiler.Deployment.L2
 
 /-!
 # `def_binary`: a function of an ELF file as Lean definitions, bound to the file
@@ -24,7 +25,11 @@ elaborates to the definitions `nocompiler export` writes (docs/specification/rep
 bytes through `fetchG` and compares them with `code`, so a wrong address, size or word makes it
 fail. The symbol lookup is a hint: the theorems are about the stated address and size.
 
-RV64 (`e_machine` 243), ELF64 little-endian, the range inside one executable `PT_LOAD` segment.
+RV64 (`e_machine` 243) and AArch64 (183), ELF64 little-endian, the range inside one executable
+`PT_LOAD` segment. For AArch64 the binding is the deployment one (`Image.parse` + `Image.rvBind`,
+as `nocompiler verify` level 2 writes it): `NAME.parsed : Image.parse NAME.elfBytes = some
+NAME.image` and `NAME.binding : Image.rvBind NAME.image ADDR NAME.code = true` (no mixed-width
+image: `img`, `get`, `fetch_eq` are RV64 only).
 -/
 namespace NoCompiler.Rel.DefBinary
 
@@ -137,37 +142,50 @@ def sha256 (b : ByteArray) : String := Id.run do
 private def hexN (n : Nat) : String := "0x" ++ (Nat.toDigits 16 n).asString
 
 /-- The declarations of `def_binary` (the shape `nocompiler export` writes). -/
-def source (name file sha : String) (fsize lo len : Nat) (s : Seg) (words : List Nat) : String :=
+def source (a64 : Bool) (name file sha : String) (fsize lo len : Nat) (s : Seg) (words : List Nat) :
+    String :=
   let d := (List.range 64).find? (fun d => fsize ≤ 8 * 2 ^ d) |>.getD 63
   let (base, t0, ts) := (hexN s.vaddr, hexN s.off, hexN s.filesz)
   let ws := ", ".intercalate (words.map fun w => s!"{hexN w}#32")
-  s!"namespace {name}
+  let file' := repr file
+  let head := s!"namespace {name}
 open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceMixedElf
 
 /-- The ELF file's bytes, read when `def_binary` elaborates. -/
-noncomputable def elfTree : PTree {d} := file_tree {repr file} {d}
-def elfSize : Nat := file_size {repr file}
+noncomputable def elfTree : PTree {d} := file_tree {file'} {d}
+def elfSize : Nat := file_size {file'}
 theorem elfSize_eq : elfSize = {fsize} := rfl
 noncomputable def elfBytes : ByteArray := treeBytes {d} elfSize elfTree
 /-- The file's SHA-256 when `def_binary` elaborated (provenance; no theorem depends on it). -/
 def elfSha256 : String := {repr sha}
 
+/-- The function's words at {hexN lo} (untrusted until `binding`). -/
+def code : Code := ⟨{hexN lo}#64, #[{ws}]⟩
+def entry : Word := {hexN lo}#64
+def dom : Dom := [({hexN lo}#64, {len})]
+"
+  let rv := s!"
 /-- The executable segment (file offset {t0}, {ts} bytes at {base}) as a code image. -/
 noncomputable def img : RV64Mixed.Image := textImage elfBytes {base} {t0} {ts}
 noncomputable def get : Nat → Option Byte := treeGet {d} elfTree {t0} {ts} elfSize
 theorem fetch_eq : img.fetch = fetchG get {base} :=
   fetch_textImage_tree {d} elfSize elfTree {base} {t0} {ts}
 
-/-- The function's words at {hexN lo} (untrusted until `binding`). -/
-def code : Code := ⟨{hexN lo}#64, #[{ws}]⟩
-def entry : Word := {hexN lo}#64
-def dom : Dom := [({hexN lo}#64, {len})]
-
 /-- **The binding**: the file's executable segment holds `code`'s words at `entry`
     (decoded by the kernel). -/
 theorem binding : bindB img code = true := by
   rw [bindB_eq, fetch_eq]; decide +kernel
+"
+  let arm := s!"
+/-- The parsed ELF image (`Deployment.Image`). -/
+noncomputable def image : Image.Image := (Image.parse elfBytes).getD (Image.decode ByteArray.empty)
+theorem parsed : Image.parse elfBytes = some image := Image.parse_getD (by decide +kernel)
 
+/-- **The binding**: the parsed image's executable bytes at {hexN lo} are `code`'s words
+    (`Image.a64Bind_loaded` turns it into `Code.LoadedA`). -/
+theorem binding : Image.rvBind image {lo} code = true := by decide +kernel
+"
+  head ++ (if a64 then arm else rv) ++ s!"
 end {name}
 "
 
@@ -185,8 +203,9 @@ syntax (name := defBinary) "def_binary " ident " from " str (" at " num " size "
     let b ← IO.FS.readBinFile path
     unless b.size ≥ 64 && le b 0 4 == 0x464c457f && b.get! 4 == 2 && b.get! 5 == 1 do
       throwError "def_binary: {file} is not a little-endian ELF64 file"
-    unless le b 0x12 2 == 243 do
-      throwError "def_binary: {file} is not RV64 (e_machine {le b 0x12 2})"
+    let machine := le b 0x12 2
+    unless machine == 243 || machine == 183 do
+      throwError "def_binary: {file} is neither RV64 nor AArch64 (e_machine {machine})"
     let name := n.getId.toString
     let (lo, len) ← match a, sz with
       | some a, some sz => pure (a.getNat, sz.getNat)
@@ -199,7 +218,7 @@ syntax (name := defBinary) "def_binary " ident " from " str (" at " num " size "
       | throwError "def_binary: [{hexN lo}, {hexN (lo + len)}) is not inside an executable segment of {file}"
     let fo := s.off + (lo - s.vaddr)
     let words := (List.range (len / 4)).map fun k => le b (fo + 4 * k) 4
-    let src := source name file (sha256 b) b.size lo len s words
+    let src := source (machine == 183) name file (sha256 b) b.size lo len s words
     let env ← getEnv
     let mut pos := 0
     let ictx := Parser.mkInputContext src s!"<def_binary {name}>"
