@@ -122,7 +122,7 @@ def eqMod32 (a b : IExpr) : Constr := .dvd (2 ^ 32) (a.sub b)
 def inU32 (e : IExpr) : List Constr := [.le (.lit 0) e, .lt e (.lit (2 ^ 32))]
 
 /-- Entailment `hyps ⊢ goal` via `Typed.Query.decide` with a fast syntactic equality shortcut. -/
-def ent (hyps : List Constr) (goal : Constr) : Bool :=
+def entD (hyps : List Constr) (goal : Constr) : Bool :=
   match goal with
   | .tt => true
   | .eq a b => if IExpr.same a b then true else ({ hyps, goal } : Query).decide
@@ -130,6 +130,10 @@ def ent (hyps : List Constr) (goal : Constr) : Bool :=
   | _ =>
     if hyps.any (· == goal) then true
     else ({ hyps, goal } : Query).decide
+
+/-- Entailment `hyps ⊢ goal`: `entD`, or by a lemma among the hypotheses (`byImp`: the
+    function's residual obligations, `Fn.lemmas`, are hypotheses of every point, `Fn.baseFacts`). -/
+def ent (hyps : List Constr) (goal : Constr) : Bool := entD hyps goal || byImp hyps goal
 
 /-- The variables mentioned by a capability. -/
 def capVars (c : Cap) : List Var :=
@@ -150,6 +154,9 @@ structure Fn where
   callees : List (Addr32 × Typed.Sig) := []
   fresh : Var
   types : List (Nat × Ty)
+  /-- Entailments proved outside the checker (residual obligations; `Fn.assuming`): facts of
+      every point (`Lemma.fact`, in `baseFacts`), used by `byImp`. -/
+  lemmas : List Lemma := []
   deriving DecidableEq, Repr
 
 namespace Fn
@@ -188,7 +195,8 @@ def capFacts (f : Fn) : List Constr :=
     | .token _ => []
 
 /-- Base facts that always hold from `Entry` and `Sig32.Pre`:
-    `stack ≤ sp₀ < 2^32`, `8 ∣ sp₀`, `0 ≤ lr₀ < 2^32`, and unconditional borrow bounds. -/
+    `stack ≤ sp₀ < 2^32`, `8 ∣ sp₀`, `0 ≤ lr₀ < 2^32`, unconditional borrow bounds, and the
+    lemmas (valid under every valuation). -/
 def baseFacts (f : Fn) : List Constr :=
   let spF := match f.spExpr with
     | some sp => [.le (.lit (Int.ofNat f.sig.stack)) sp, .lt sp (.lit (2 ^ 32)), .dvd 8 sp]
@@ -196,7 +204,7 @@ def baseFacts (f : Fn) : List Constr :=
   let lrF := match f.lrExpr with
     | some lr => [.le (.lit 0) lr, .lt lr (.lit (2 ^ 32))]
     | none => []
-  spF ++ lrF ++ f.capFacts
+  spF ++ lrF ++ f.capFacts ++ f.lemmas.map Lemma.fact
 
 def hypsOf (f : Fn) (S : Ty) : List Constr := S.facts ++ f.baseFacts
 
