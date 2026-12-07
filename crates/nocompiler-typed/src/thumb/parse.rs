@@ -790,6 +790,8 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
             | "mvns"
             | "mul"
             | "muls"
+            | "mla"
+            | "mls"
             | "uxtb"
             | "uxth"
             | "sxtb"

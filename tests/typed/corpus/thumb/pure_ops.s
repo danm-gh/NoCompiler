@@ -1,6 +1,7 @@
 #! target thumb
 #! expect hash_step: accept
 #! expect bits_keep_r1: accept
+#! expect mul_acc: accept
 #: fn hash_step [h, b]
 #:   in r0: int(h), r1: int(b)
 #:   out r0: int
@@ -8,6 +9,10 @@
 #: fn bits_keep_r1 [x, y]
 #:   in r0: int(x), r1: int(y)
 #:   out r1: int(y)
+#:   stack 0
+#: fn mul_acc [x, y, z]
+#:   in r0: int(x), r1: int(y), r2: int(z)
+#:   out r2: int(z)
 #:   stack 0
 .syntax unified
 .thumb
@@ -30,4 +35,11 @@ bits_keep_r1:
     mvns r0, r0
     uxtb r0, r0
     ubfx r0, r0, #4, #4
+    bx lr
+.globl mul_acc
+.thumb_func
+.type mul_acc,%function
+mul_acc:
+    mla r0, r0, r1, r2
+    mls r0, r0, r1, r2
     bx lr
