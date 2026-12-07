@@ -342,11 +342,14 @@ fn regty_names(r: &SRegTy, out: &mut Vec<String>) {
 const TWO32: i128 = 1 << 32;
 
 /// A Thumb register pair `rL:rH: τ(e)` (AAPCS: a 64-bit value, the low word in `rL`). An entry
-/// pair is `r0:r1` or `r2:r3` (even-numbered, consecutive, in the argument registers), an exit
-/// pair `r0:r1`. The words are fresh variables `lo`, `hi` in `[0, 2^32)`, and
-/// `e = lo + 2^32·hi` (`int`, `u64`), or for `i64` that minus `2^64` when `hi`'s top bit is
-/// set. So the signature the Lean checker gets is the two word registers and these facts.
-/// Returns the two register bindings, the facts, and the fresh variables.
+/// pair is `r0:r1` or `r2:r3` (even-numbered, consecutive, in the argument registers): the
+/// words are fresh variables `lo`, `hi` assumed in `[0, 2^32)`, and `e = lo + 2^32·hi`
+/// (`int`, `u64`), or for `i64` that minus `2^64` when `hi`'s top bit is set. An exit pair is
+/// `r0:r1: int`, two words the caller knows nothing about: the checkers know a register's exit
+/// value only modulo `2^32` (the Lean `retOk` instantiates exit variables with it), so they
+/// cannot state the 64-bit value. So the signature the Lean checker gets is the two word
+/// registers and these facts. Returns the two register bindings, the facts, and the fresh
+/// variables.
 type PairParts = ([(Reg, Lin); 2], Vec<Formula>, Vec<Var>);
 
 fn register_pair(
@@ -382,6 +385,15 @@ fn register_pair(
     let vl = fresh(lo, names);
     let vh = fresh(hi, names);
     let (l, h) = (Lin::var(vl), Lin::var(vh));
+    if !entry {
+        if e.is_some() {
+            return Err(format!(
+                "an exit pair '{pair}' takes no value ('out {pair}: int'): the exit words are \
+                 known only modulo 2^32"
+            ));
+        }
+        return Ok(([(lo, l), (hi, h)], vec![], vec![vl, vh]));
+    }
     let mut facts: Vec<Formula> = Formula::bounds(&l, 0, TWO32).unwrap().into();
     facts.extend(Formula::bounds(&h, 0, TWO32).unwrap());
     let vars = vec![vl, vh];
@@ -717,7 +729,7 @@ mod pair_tests {
     #[test]
     fn pair_binds_both_words() {
         let s = resolve_text(
-            "fn f [a, x] in r0: int(a), r2:r3: u64(x) out r0:r1: i64(y) stack 0",
+            "fn f [a, x] in r0: int(a), r2:r3: u64(x) out r0:r1: int stack 0",
             Target::Thumb,
         )
         .unwrap();

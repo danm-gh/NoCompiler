@@ -177,6 +177,11 @@ impl Int {
             },
         }
     }
+    /// Wider than the target's word: on Thumb a 64-bit integer in an AAPCS register pair
+    /// (`r0:r1` or `r2:r3`).
+    pub fn is_pair_for(self, target: Target) -> bool {
+        self.bits > target.word_bits()
+    }
     /// The register holds the source value itself. On RV64, a `u32` is held sign-extended.
     pub fn is_register_value(self) -> bool {
         self.is_register_value_for(Target::Riscv64)
@@ -266,12 +271,21 @@ pub enum Arg {
 }
 
 impl Arg {
-    /// Consecutive integer argument registers used by this argument.
+    /// Consecutive integer argument registers used by this argument (RV64).
     pub fn registers(&self) -> u8 {
+        self.registers_for(Target::Riscv64)
+    }
+    /// Consecutive integer argument registers used by this argument on `target`.
+    pub fn registers_for(&self, target: Target) -> u8 {
         match self {
             Self::Slice { .. } => 2,
+            Self::Int(int) if int.is_pair_for(target) => 2,
             _ => 1,
         }
+    }
+    /// An integer passed in a register pair, which AAPCS starts at an even register.
+    pub fn is_pair_for(&self, target: Target) -> bool {
+        self.int().is_some_and(|int| int.is_pair_for(target))
     }
     pub fn int(&self) -> Option<Int> {
         match *self {
@@ -360,14 +374,18 @@ impl Layout {
     pub fn registers(&self) -> impl Iterator<Item = (usize, &Arg, u8)> {
         self.registers_for(Target::Riscv64)
     }
-    /// Each argument with the number of its first integer register for `target`.
+    /// Each argument with the number of its first integer register for `target` (a register
+    /// pair starts at an even register, AAPCS).
     pub fn registers_for(&self, target: Target) -> impl Iterator<Item = (usize, &Arg, u8)> {
         self.args
             .iter()
             .enumerate()
-            .scan(target.first_arg_reg(), |next, (index, arg)| {
+            .scan(target.first_arg_reg(), move |next, (index, arg)| {
+                if arg.is_pair_for(target) {
+                    *next += *next % 2;
+                }
                 let reg = *next;
-                *next += arg.registers();
+                *next += arg.registers_for(target);
                 Some((index, arg, reg))
             })
     }

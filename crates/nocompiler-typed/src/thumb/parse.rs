@@ -661,9 +661,11 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
         let rt = parse_reg(ops[0]).ok_or_else(|| format!("bad register '{}'", ops[0]))?;
         let mode = parse_addr_mode(&ops[1..])?;
         let (width, align, signed) = match mn {
-            "ldr" | "str" => (4, 1, false),
-            "ldrh" | "strh" => (2, 1, false),
-            "ldrsh" => (2, 1, true),
+            // The Armv7-M model (Lean `Lower/Memory`) faults on an unaligned word or halfword
+            // access, so the checker requires natural alignment, as the Lean checker does.
+            "ldr" | "str" => (4, 4, false),
+            "ldrh" | "strh" => (2, 2, false),
+            "ldrsh" => (2, 2, true),
             "ldrb" | "strb" => (1, 1, false),
             "ldrsb" => (1, 1, true),
             _ => unreachable!(),
