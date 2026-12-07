@@ -52,4 +52,16 @@ def_binary low from "../../examples/deploy/rv64-add3_l.elf" at 0x1 size 4
 #guard_msgs (error) in
 def_binary src from "../../examples/deploy/add3_l.s"
 
+-- `size` stays an identifier (a non-reserved token of the syntax): a `where` structure with a
+-- `size` field, as the typed exports write `Typed.Fn`, still parses with `def_binary` in scope.
+structure Sized where
+  entry : Nat
+  size : Nat
+
+def sized : Sized where
+  entry := 1
+  size := 2
+
+example : sized.size = 2 := rfl
+
 end RelTests.DefBinary
