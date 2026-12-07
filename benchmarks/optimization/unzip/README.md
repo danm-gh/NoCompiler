@@ -69,9 +69,10 @@ Files in `lean/` (library `UnzipProof`, not a default target):
 | `Unzip/Steps.lean` | one-step lemmas for each instruction form (fault branches explicit) |
 | `Unzip/Seg.lean`, `Unzip/Norm.lean` | walking a segment; a normal form for the states |
 | `Unzip/Glue.lean` | `TableOk`, `byte_step`, a doubleword load as eight bytes |
-| `Unzip/Equiv.lean` | the relation, the five segments, `RelSim`, determinism of the rewrite, the theorems |
-
+| `Unzip/Equiv.lean` | the relation (for any zone `Z` where the memories may differ), the five segments, `RelSim`, determinism of the rewrite, the theorems |
 | `Unzip/ElfRead.lean`, `Unzip/Elf.lean` | the two linked files read by the kernel: both parse (`Image.parse`), hold `codeL`/`codeR` at `0x21cb0c` (`Image.rvBind`, hence `Code.LoadedA`), and differ only in crc32's 292 bytes; `crc32_elf` |
+| `Unzip/Zone.lean` | two memories equal outside a zone (`MemZ`): reads outside it and every permission check agree |
+| `Unzip/Prog/*.lean`, `gen/ctx.py` | the whole of `.text` (below) |
 
 **In the linked files** (`Unzip/Elf.lean`, `crc32_elf`): both ELF files parse and hold, at `0x21cb0c`, the two
 crc32s the region theorem is about. They are byte-identical except crc32's bytes (file offset `0xcb0c`, 292
@@ -80,10 +81,48 @@ bytes). The patched region refines the original's in the form `Core.RegionRefine
 flattened file at every byte access. `ElfRead.lean` restates `decode`/`valid`/`bindCheck` over a byte reader,
 equal to upstream's by `rfl`, so the reads go through the tree.
 
+**The whole of `.text`** (`Unzip/Prog/Main.lean`, `unzip_text`, standard axioms only): the two
+programs are the instructions of `.text` from `main` to `.init` in each file (25 335 words), on the
+lowered AArch64 step the context checker uses (`Ctx.step`). From `main` entered in both processes
+(the same state, but crc32's bytes), every finished run of the original's `.text` is matched by
+one of the patched program's, and conditional total refinement holds; the two ends are related by
+`Rel`. A run finishes when it leaves `.text` (a call into libc through the PLT, `main`'s tail call
+returning into libc) or the process stops. Outside `.text` the related states are the same but
+x9, x10 and crc32's bytes (`rel_out`).
+
+`gen/ctx.py` builds the table from the two files: for each of the 25 218 shared pcs, which
+registers may differ there (only x9 and x10, after crc32 returns), and for the 406 dynamic jumps
+their targets (return sites from the call graph, the five address-taken functions for `blr` and
+tail `br`, the function's own pcs for a switch `br`). `Ctx.relSim` (`Rel/Replacement/Context.lean`)
+checks every row in the kernel, 99 segments of 256 pcs, one `decide` each. The pcs it does not check
+are region entries with their own proofs (`Unzip/Prog/Region.lean`):
+
+* crc32's first instruction, the `cbz x1` whose target differs, and the null path (`mov x0, xzr;
+  ret`, at a different address in each file);
+* crc32's loop, the region theorem above with the memories differing in crc32's bytes;
+* 52 `ubfx`/`sbfx`/`lsl #imm`-style moves (UBFM/SBFM) whose destination may differ. The lowering
+  reads the destination of every bitfield instruction (only BFM uses it), so the row check would
+  reject them; `bf_agree` proves them from the instruction's semantics instead.
+
+| hypothesis (`Prog.Hyps`, on the states the original reaches from `main`) | class |
+| --- | --- |
+| H-miss: no shared instruction loads a byte of crc32 | obligation on the original (no code read as data) |
+| H-exit: `unzip`'s returns (the 3 declared exits) leave `.text` | calling convention (`main` tail-calls `unzip`; libc's return address) |
+| H-cfi: a `ret`, `blr` or `br` lands on one of its declared targets | control-flow integrity of the original |
+| H-crc-ret: crc32 is entered with x30 one of its 5 call sites | control-flow integrity |
+| H-crc-loop: at the loop (after `get_crc_table`) `TableOk`, the saved return address is a call site, the frame and the buffer miss crc32's bytes | obligation on the original |
+
+Not covered: what libc does between two runs (a run stops at the call; continuing needs libc to
+give related results from states that differ in x9 and x10, which the calling convention leaves
+to the caller), and the binding of the table's words to the files in Lean (`gen/ctx.py` reads
+them; only crc32's bytes are bound, in `Elf.lean`).
+
 Build: `cd lean && lake build Unzip.Equiv` (a few seconds once `NoCompiler` is built; under 1 GB). `Unzip.Elf`
 first needs the two files: `lean/elf.sh` copies them from the build (`build.sh`, `patch.py`) into `lean/elf/`
 (not committed). It takes about 20 s and under 4 GB. The proofs fail on other files; the ones used have
-sha256 `d93ee0b6…cfb490` (original) and `993f83a9…71b340` (patched).
+sha256 `d93ee0b6…cfb490` (original) and `993f83a9…71b340` (patched). `elf.sh` also generates the
+table (`Unzip/Prog/S*.lean`, `Table.lean`, `Check*.lean`, `All.lean`; not committed). `lake build
+Unzip.Prog.Main` checks it: ten modules of about 80 s and 3 GB each.
 
 ## Performance is modeled, not measured
 
