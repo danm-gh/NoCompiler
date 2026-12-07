@@ -97,7 +97,7 @@ from `LinuxRV64` initial states for the same input and coupled layout choices (`
 and the conclusion is
 
 ```lean
-Loaded imgL s0L ∧ Loaded imgR s0R ∧
+ImageLoaded imgL s0L ∧ ImageLoaded imgR s0R ∧
   Core.TotalRefine (stepM E imgL) (stepM E imgR) (inP fullDom) (inP fullDom) (InvV …) s0L s0R
 ```
 
@@ -157,6 +157,14 @@ The ISA comes from the ELF. For one RV64 function the generator
 - finds the call sites and prechecks the kernel scans before running Lean;
 - writes `lean/L4Gen/NAME/{Region, RegionOk, Elf, Parsed, Cfi, Hyps, Addr, Main}.lean` and the
   patched candidate ELF, then builds them (`equiv export` stops before the build).
+
+For use from Lean, `nocompiler export ORIG.elf:FUNC [CAND.s] -o OUT.lean [--namespace NS]` writes
+one file of definitions whatever the checkers say: `NS.codeL` (the region's words), `NS.dom`, with a
+candidate `NS.codeR`, the typed functions `NS.fnL`/`NS.fnR`, the certificate `NS.cert` when the
+relational checker produced one, and `NS.region_obligation`; and the binding to the ELF file — a
+first line `-- nocompiler-export: {…}` recording the files' sha256 and `theorem NS.binding : bindB
+NS.imgL NS.codeL = true` over the file's bytes (read when OUT.lean elaborates, decoded by the
+kernel). `nocompiler proof check OUT.lean --theorem NS.binding` re-checks both.
 
 The JSON report has `status` (`proved`, `generated`, `not-established`, …), `scope`
 (`region`, `program`, `deployment`), `property` (`equivalence`, `refinement`), `route`, and

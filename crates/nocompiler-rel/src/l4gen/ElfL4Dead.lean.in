@@ -35,12 +35,12 @@ theorem l4 (E : SysEnv) {inL inR : Linux.Input} {chL chR : LinuxRV64.Choice}
     (hmiss : MissHypM E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) Z)
     (hexit : ExitHyp E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) deadK obsV)
     (hsys : SysHypV E imgL imgR fullDom (initM elfL inL chL fp) Z deadK) :
-    Loaded imgL (initM elfL inL chL fp) ∧ Loaded imgR (initM elfR inR chR fp) ∧
+    ImageLoaded imgL (initM elfL inL chL fp) ∧ ImageLoaded imgR (initM elfR inR chR fp) ∧
     Core.TotalRefine (stepM E imgL) (stepM E imgR) (inP fullDom) (inP fullDom)
       (InvV E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry Z deadK)
       (initM elfL inL chL fp) (initM elfR inR chR fp) :=
-  ⟨loaded_of (img := imgL) fun i hi => byteL i (imgL_size ▸ hi),
-    loaded_of (img := imgR) fun i hi => byteR i (imgR_size ▸ hi),
+  ⟨imageLoaded_of (img := imgL) fun i hi => byteL i (imgL_size ▸ hi),
+    imageLoaded_of (img := imgR) fun i hi => byteR i (imgR_size ▸ hi),
     refineVE (region_equiv T) bindL bindR hfetch (fun _ _ => fullDom_mem _) dead_ok
       (agm_initial h aux entry_eq same_bytes fp) hsafe hterm hcfi
       (entryHypE_typed hentry @RDARG@) hmiss hexit hsys⟩

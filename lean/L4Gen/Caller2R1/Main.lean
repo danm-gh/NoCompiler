@@ -19,9 +19,7 @@ open NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceMixedElf L4Gen.Caller2R1.
 open NoCompiler.Rel.Replace.Safe (FaultFreeS TermS)
 open L4Gen.Caller2R1.R L4Gen.Caller2R1.Hyps
 
-theorem zone_below (x : Word) (h : Z x) : x.toNat < 0x1000a8 := by
-  simp only [Z, inRegion, decide_eq_true_eq] at h
-  omega
+theorem zone_below (x : Word) (h : Z x) : x.toNat < 0x1000a8 := inRegion_lt h
 
 /-- **L4 under the input contracts and environment locality.** -/
 theorem l4_contracts (E : SysEnv) {inL inR : Linux.Input} {chL chR : LinuxRV64.Choice}
@@ -36,7 +34,7 @@ theorem l4_contracts (E : SysEnv) {inL inR : Linux.Input} {chL chR : LinuxRV64.C
     (hrest : MissRestM E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) Z)
     (hloc : EnvLocal E linuxFoot)
     (hsysmiss : SysMissHyp E imgL fullDom (initM elfL inL chL fp) linuxFoot Z) :
-    Loaded imgL (initM elfL inL chL fp) ∧ Loaded imgR (initM elfR inR chR fp) ∧
+    ImageLoaded imgL (initM elfL inL chL fp) ∧ ImageLoaded imgR (initM elfR inR chR fp) ∧
     Core.TotalRefine (stepM E imgL) (stepM E imgR) (inP fullDom) (inP fullDom)
       (InvM E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry Z)
       (initM elfL inL chL fp) (initM elfR inR chR fp) :=

@@ -149,8 +149,30 @@ theorem patch_get {b : ByteArray} {fo : Nat} {nb : List UInt8} (hs : fo + nb.len
     · rw [if_neg h2, if_neg (by omega)]
       congr 1; omega
 
+/-- A code's words as file bytes, little-endian (what the patch writes into the ELF). -/
+def codeLeBytes (c : Code) : List UInt8 :=
+  c.words.toList.flatMap fun w =>
+    [UInt8.ofNat w.toNat, UInt8.ofNat (w.toNat / 256), UInt8.ofNat (w.toNat / 65536),
+      UInt8.ofNat (w.toNat / 16777216)]
+
+/-- Patching inside the file keeps its size. -/
+theorem patch_size {b : ByteArray} {fo : Nat} {nb : List UInt8} (hs : fo + nb.length ≤ b.size) :
+    (patchBytes b fo nb).size = b.size := by
+  show (b.data.toList.take fo ++ nb ++ b.data.toList.drop (fo + nb.length)).toArray.size = b.size
+  have hl : b.data.toList.length = b.size :=
+    (by simp : b.data.toList.length = b.data.size).trans rfl
+  simp only [List.size_toArray, List.length_append, List.length_take, List.length_drop, hl]
+  omega
+
 /-- The ELF `elf` with its file bytes patched (segments, entry and headers unchanged). -/
 def patchElf (elf : Elf) (fo : Nat) (nb : List UInt8) : Elf := { elf with bytes := patchBytes elf.bytes fo nb }
+
+/-- Patching the file bytes keeps the segments' address mapping. -/
+theorem patchElf_segmentAt (elf : Elf) (fo : Nat) (nb : List UInt8) (x : Word) :
+    (patchElf elf fo nb).segmentAt x = elf.segmentAt x := rfl
+
+theorem patchElf_entry (elf : Elf) (fo : Nat) (nb : List UInt8) :
+    (patchElf elf fo nb).entry = elf.entry := rfl
 
 /-- Each segment's pages read file bytes either away from the patch `[fo, fo + len)`, or with
     the patch exactly at the addresses `[lo, lo + len)`. -/
@@ -280,6 +302,21 @@ theorem bindB_eq (img : RV64Mixed.Image) (c : Code) : ReplaceMixed.bindB img c =
 def initM (elf : Elf) (input : Linux.Input) (choice : LinuxRV64.Choice) (fp : NoCompiler.Reg → Word) :
     RV64Mixed.State :=
   { integer := LinuxRV64.initial elf input choice, fp := fp }
+
+/-- **The code image is loaded**: each byte of `img` is in the process's memory at `img.base + i`
+    (`Rel.LinkedData.LoadedBytes s.integer.mem img.base img.bytes`). -/
+def ImageLoaded (img : RV64Mixed.Image) (s : RV64Mixed.State) : Prop :=
+  ∀ i (h : i < img.bytes.size), s.integer.mem (img.base + BitVec.ofNat 64 i) = img.bytes[i]
+
+/-- The Linux loader loads an image whose bytes are the ELF's at their addresses. -/
+theorem imageLoaded_of {elf : Elf} {img : RV64Mixed.Image} {input : Linux.Input}
+    {ch : LinuxRV64.Choice} {fp : NoCompiler.Reg → Word}
+    (hb : ∀ i, i < img.bytes.size → elf.byte (img.base + BitVec.ofNat 64 i) = img.bytes[i]?) :
+    ImageLoaded img (initM elf input ch fp) := by
+  intro i h
+  show (elf.byte _).getD _ = _
+  rw [hb i h, Array.getElem?_eq_getElem h]
+  rfl
 
 /-- Coupled handoffs of two files with the same bytes outside the zone `Z`, the same entry and the
     same auxiliary vector start in mixed states equal but for memory in `Z`. -/
