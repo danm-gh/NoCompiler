@@ -202,7 +202,7 @@ impl MultiSpec {
         let mut binds = String::new();
         let mut segdefs = String::new();
         let mut patchoks = String::new();
-        let mut prevs = String::new();
+        let mut prevs: Vec<String> = Vec::new();
         let mut samebytes = String::new();
         let mut noecalls = String::new();
         let mut rhyps = String::new();
@@ -256,13 +256,10 @@ impl MultiSpec {
                 hex(r.lo)
             );
             // The fetch that straddles the region's start, unless it lies in a region.
-            let prev = r.lo - 2;
-            if prev >= base && !in_any(prev) {
-                let _ = writeln!(
-                    prevs,
-                    "  by_cases he{k} : pc = {}\n  · subst he{k}; decide +kernel",
-                    hex(prev)
-                );
+            // the fetch straddling the region's start, unless it is inside another region
+            let prev = r.lo.wrapping_sub(2);
+            if !in_any(prev) {
+                prevs.push(hex(prev));
             }
             let _ = writeln!(
                 samebytes,
@@ -418,7 +415,11 @@ impl MultiSpec {
                     .collect::<Vec<_>>()
                     .join(", "),
             ),
-            ("PREVS", prevs),
+            ("PS", prevs.join(", ")),
+            (
+                "WIN",
+                join(&|_, r| format!("({}, {})", hex(r.lo - base), len(r)), ", "),
+            ),
             ("PATCHOKS", patchoks),
             ("SAMEBYTES", samebytes),
             ("HIMAX", hex(himax)),
