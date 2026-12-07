@@ -4,19 +4,13 @@ theorem exit_scan :
 
 theorem exits_ok : ∀ pc, (regionDL fnL []).mem pc → (pc - fnL.entry).toNat % 4 = 0 →
     exitOk imgL.fetch (regionDL fnL []) deadK obsV pc = true := by
-  intro pc hD ha
-  have hm := (region_mem pc).mp hD
-  rw [region_eq, fetchL, fnL_entry] at *
-  exact scan4_sound exit_scan pc (by omega) ha
+  rw [region_eq, fetchL, fnL_entry]; exact scan4_region exit_scan (by decide)
 
 theorem ret_ok : retOk deadK obsV callSites = true := by decide +kernel
 
 theorem ra_init {inL : Linux.Input} {chL : LinuxRV64.Choice} {fp : NoCompiler.Reg → Word} :
-    RaInv (regionDL fnL []) callSites (initM elfL inL chL fp) := by
-  intro _ hD
-  have : (initM elfL inL chL fp).integer.pc = @ENTRY@ := rfl
-  rw [this, region_eq] at hD
-  exact absurd hD (by decide)
+    RaInv (regionDL fnL []) callSites (initM elfL inL chL fp) :=
+  raInv_of_out entry_out
 
 /-- **H-exit**, from the checks (the region's exits land where the dead map allows only the
     observed registers to agree), H-dyn and the input contracts H-call and H-callsp. -/
