@@ -28,6 +28,31 @@ concurrency:
 # Keep package mirror/network stalls bounded, separately from analysis time.
 # apt options below retain retries and fail with the actual download error.
 jobs:
+  # What this run has to check (scripts/ci/changes.sh). A pull request that changes only
+  # documentation skips the Rust and Lean jobs; one that changes nothing the Lake build reads
+  # skips the Lean-only test modules. Pushes to main and runs by hand check everything. The
+  # summary job `ci-ok` (and `core`, `rust-typed`) count a skipped job as passed.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+      lean: ${{ steps.diff.outputs.lean }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            scripts/ci/changes.sh "$BASE" | tee -a "$GITHUB_OUTPUT"
+          else
+            printf 'code=true\nlean=true\n' | tee -a "$GITHUB_OUTPUT"
+          fi
+
   # The Lean library, then everything that needs it, each on its own runner. One `core`
   # job used to do all of it: `lake build` of every default target, then the Rust oracle
   # and regression suites. It ran out of the runner's memory during `lake build` (killed,
@@ -44,6 +69,8 @@ jobs:
   # lake runs under scripts/ci/lake.sh: bounded threads and a memory cgroup, so a build that
   # outgrows the runner fails as a step with an error instead of killing the runner.
   lean:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -86,7 +113,8 @@ jobs:
   # overwritten by the artifact, so only the group's own modules are rebuilt.
   lean-tests:
     name: lean-tests (${{ matrix.group }})
-    needs: lean
+    needs: [changes, lean]
+    if: needs.changes.outputs.lean == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -280,21 +308,26 @@ jobs:
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
           REL_MEM: 4G
 
-  # The required check of the old single job: passes when every part of it passed.
+  # The required check of the old single job: passes when every part of it passed or was
+  # skipped by `changes` (a failed job fails it; a job skipped because the one it needs failed
+  # leaves that failure here too).
   core:
     if: always()
-    needs: [lean, lean-tests, rel-tests, rv-oracles, rel-regressions]
+    needs: [changes, lean, lean-tests, rel-tests, rv-oracles, rel-regressions]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - env:
+          CHANGES: ${{ needs.changes.result }}
           RESULTS: ${{ needs.lean.result }} ${{ needs.lean-tests.result }} ${{ needs.rel-tests.result }} ${{ needs.rv-oracles.result }} ${{ needs.rel-regressions.result }}
         run: |
+          [ "$CHANGES" = success ] || { echo "::error::job changes ended with $CHANGES"; exit 1; }
           for result in $RESULTS; do
-            [ "$result" = success ] || { echo "::error::a core job ended with $result"; exit 1; }
+            case $result in success|skipped) ;; *) echo "::error::a core job ended with $result"; exit 1 ;; esac
           done
 
   thumb-oracles:
+    needs: lean
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -309,12 +342,20 @@ jobs:
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 update -q
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 install -y --no-install-recommends clang lld qemu-user
           qemu-arm --version
-      - uses: ./.github/actions/lean
+      - name: Lean (elan; the build comes from the lean job)
+        uses: ./.github/actions/lean
+        with:
+          restore-build: 'false'
+      - uses: actions/download-artifact@v4
+        with:
+          name: lean-build
+          path: ${{ runner.temp }}/lean-build
+      - run: scripts/ci/lean-build-artifact.sh unpack "$RUNNER_TEMP/lean-build"
       - name: Check Lean and build the Thumb model
         working-directory: lean
         run: |
           lake env lean --version
-          lake build NoCompiler.Armv7em.Machine
+          ../scripts/ci/lake.sh build NoCompiler.Armv7em.Machine
       # elan is installed with --default-toolchain none: `lake` outside lean/ (the test runs in the
       # crate directory) has no toolchain until a default is set.
       - name: Default Lean toolchain for lake outside lean/
@@ -327,6 +368,8 @@ jobs:
   # Tests and lints build the release profile, with overflow checks and debug assertions
   # switched on (CONTRIBUTING.md): an overflowing `-` panics here instead of wrapping quietly.
   check:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -348,6 +391,8 @@ jobs:
   # rather than pass when those are missing, so they run in the Linux `test`
   # job. Not covered by scripts/ci/local.sh, which runs on Linux.
   macos:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: macos-latest
     timeout-minutes: 40
     steps:
@@ -377,6 +422,8 @@ jobs:
   # G2, G3, G4, G6, G7, G9: the whole suite, with the corpus built so the
   # oracle-backed gates actually run. Without fixtures they skip silently.
   test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -431,6 +478,8 @@ jobs:
 
   # G5: the same bytes must produce the same output at any thread count.
   determinism:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -467,6 +516,8 @@ jobs:
   # One run per binary for the same reason: the fastest of three exists to beat
   # down timing noise, and there is no timing to beat down.
   recall:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -674,4 +725,21 @@ jobs:
         run: |
           for result in $RESULTS; do
             case $result in success|skipped) ;; *) echo "::error::a verification job ended with $result"; exit 1 ;; esac
+          done
+
+  # The one check branch protection needs: passes when every job passed or was skipped on
+  # purpose (`changes`, typed-plan), fails when any job failed or was cancelled.
+  ci-ok:
+    if: always()
+    needs: [changes, core, thumb-oracles, check, macos, test, determinism, recall, installer, rust-typed]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          CHANGES: ${{ needs.changes.result }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          [ "$CHANGES" = success ] || { echo "::error::job changes ended with $CHANGES"; exit 1; }
+          for result in $RESULTS; do
+            case $result in success|skipped) ;; *) echo "::error::a job ended with $result"; exit 1 ;; esac
           done
