@@ -148,8 +148,38 @@ fn rel(src: &str) -> String {
         .unwrap_or_else(|_| src.to_string())
 }
 
-/// The exported record on the linked image with `def code`, and the functions in it.
-fn module(src: &str, tmp: &Path) -> Result<(String, Vec<String>), String> {
+/// The library tactic that proves `fn_<f>.check code = true` for a record of this ISA.
+/// RV64: `nocompiler_check` (`NoCompiler.Tactic`: one kernel check per point, joined by
+/// `Fn.check_of_parts_n`); AArch64: `decide +kernel` (no tactic yet).
+fn check_tactic(a64: bool) -> &'static str {
+    if a64 {
+        "decide +kernel"
+    } else {
+        "nocompiler_check"
+    }
+}
+
+/// The record's text with `import NoCompiler.Tactic` after its import line (RV64 only).
+fn with_tactic_import(body: &str, a64: bool) -> String {
+    if a64 {
+        return body.to_string();
+    }
+    let mut out = String::with_capacity(body.len() + 32);
+    let mut done = false;
+    for line in body.lines() {
+        out.push_str(line);
+        out.push('\n');
+        if !done && line.starts_with("import ") {
+            out.push_str("import NoCompiler.Tactic\n");
+            done = true;
+        }
+    }
+    out
+}
+
+/// The exported record on the linked image with `def code`, the functions in it, and the tactic
+/// that proves their checks.
+fn module(src: &str, tmp: &Path) -> Result<(String, Vec<String>, &'static str), String> {
     let text = std::fs::read_to_string(src).map_err(|e| format!("{src}: {e}"))?;
     let stem = ident(
         &Path::new(src)
@@ -182,6 +212,7 @@ fn module(src: &str, tmp: &Path) -> Result<(String, Vec<String>), String> {
         .arg(&elf)
         .output();
     let body = std::fs::read_to_string(&exp).map_err(|_| "no record".to_string())?;
+    let body = with_tactic_import(&body, a64);
     let bytes = std::fs::read(&elf).map_err(|e| e.to_string())?;
     let e = nocompiler_rv::elf::Elf::parse(&bytes).map_err(|_| "no linked .text".to_string())?;
     let sec = e
@@ -222,11 +253,11 @@ fn module(src: &str, tmp: &Path) -> Result<(String, Vec<String>), String> {
             (kw == "offset" && off.starts_with("0x")).then(|| name.to_string())
         })
         .collect();
-    Ok((head, names))
+    Ok((head, names, check_tactic(a64)))
 }
 
 /// Prove one function's verdict in the kernel.
-fn prove(o: &Opts, head: &str, name: &str, tmp: &Path) -> Map<String, Value> {
+fn prove(o: &Opts, head: &str, tactic: &str, name: &str, tmp: &Path) -> Map<String, Value> {
     let id = ident(name);
     let f = tmp.join(format!("chk_{id}.lean"));
     let theorem = format!("chk_{id}");
@@ -235,7 +266,7 @@ fn prove(o: &Opts, head: &str, name: &str, tmp: &Path) -> Map<String, Value> {
         policy: AxiomPolicy::Kernel,
     };
     let text = evidence.module(&format!(
-        "{head}set_option maxRecDepth 100000 in\ntheorem {theorem} : fn_{id}.check code = true := by decide +kernel\n"
+        "{head}set_option maxRecDepth 100000 in\ntheorem {theorem} : fn_{id}.check code = true := by {tactic}\n"
     ));
     let mut row = Map::new();
     row.insert("function".into(), json!(name));
@@ -300,7 +331,8 @@ fn prove(o: &Opts, head: &str, name: &str, tmp: &Path) -> Map<String, Value> {
         "heartbeats"
     } else if err.is_none() && evidence.accepts(&job, ax.as_deref()) {
         "proved"
-    } else if err.is_some_and(|e| e.contains("decide")) {
+    } else if err.is_some_and(|e| e.contains("decide") || e.contains("the checker rejects")) {
+        // `decide +kernel` (AArch64) or `nocompiler_check` (RV64) refuted the check
         "not-proved"
     } else {
         "lean-error"
@@ -448,7 +480,7 @@ fn rows_for(o: &Opts, src: &str, only: &[String]) -> Vec<Map<String, Value>> {
                 m.insert("result".into(), json!(why));
                 m
             }],
-            Ok((_, names)) if names.is_empty() || only.iter().any(|f| !names.contains(f)) => {
+            Ok((_, names, _)) if names.is_empty() || only.iter().any(|f| !names.contains(f)) => {
                 let missing: Vec<_> = only.iter().filter(|f| !names.contains(f)).collect();
                 vec![Map::from_iter([
                     ("function".into(), json!("*")),
@@ -461,10 +493,10 @@ fn rows_for(o: &Opts, src: &str, only: &[String]) -> Vec<Map<String, Value>> {
                     ),
                 ])]
             }
-            Ok((head, names)) => names
+            Ok((head, names, tactic)) => names
                 .iter()
                 .filter(|n| only.is_empty() || only.contains(n))
-                .map(|n| prove(o, &head, n, tmp.path()))
+                .map(|n| prove(o, &head, tactic, n, tmp.path()))
                 .collect(),
         },
     }
@@ -615,6 +647,17 @@ impl Args {
 #[cfg(test)]
 mod memory_tests {
     use super::{mem_bytes, waits_for};
+
+    #[test]
+    fn the_rv64_record_imports_the_tactic_after_its_import() {
+        let body = "-- Generated\nimport NoCompiler.Typed.Prog\n\nnamespace R\nend R\n";
+        let out = super::with_tactic_import(body, false);
+        assert!(out.contains("import NoCompiler.Typed.Prog\nimport NoCompiler.Tactic\n"));
+        assert_eq!(out.matches("import NoCompiler.Tactic").count(), 1);
+        assert_eq!(super::with_tactic_import(body, true), body);
+        assert_eq!(super::check_tactic(false), "nocompiler_check");
+        assert_eq!(super::check_tactic(true), "decide +kernel");
+    }
 
     #[test]
     fn more_than_the_machine_has_is_not_waited_for() {
