@@ -40,6 +40,8 @@ theorem asr32_asr31 : relCheck asr32 asr31 = true := by decide +kernel
 theorem asr32_asr31_equiv : Equiv asr32 asr31 := equiv_of_check asr32_asr31
 
 /-- Rejected: arithmetic and logical shift right by 31 differ when bit 31 is set. -/
-theorem asr31_lsr31 : relCheck asr31 lsr31 = false := by decide +kernel
+theorem asr31_lsr31 : relCheck asr31 lsr31 = false :=
+  -- `r0 = 0x80000000`: `asrs` gives 0xFFFFFFFF, `lsrs` gives 1 (`relCheck_false_of_counter`)
+  relCheck_false_of_counter (entryState 0x80000000#32 0#32) (by decide +kernel)
 
 end RelTests.Armv7emWrap

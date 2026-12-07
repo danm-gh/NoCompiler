@@ -236,9 +236,37 @@ fn regrouped_commands_and_their_aliases() {
     assert_eq!(result["status"], "invalid-input");
 }
 
+/// Whether `lake` runs and the Lean library is built. Tests that ask Lean skip without them
+/// (the Rust-only `test` CI job), unless NOCOMPILER_REQUIRE_LEAN or
+/// NOCOMPILER_REQUIRE_SAFETY_ORACLES is set: a job with Lean must not skip.
+fn lean_ready(test: &str) -> bool {
+    let lean = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean");
+    let lake = Command::new("lake")
+        .current_dir(&lean)
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    let built = lean.join(".lake/build/lib/lean/NoCompiler.olean").is_file();
+    let reason = match (lake, built) {
+        (true, true) => return true,
+        (false, _) => "cannot run lake --version",
+        (true, false) => "the Lean library is not built",
+    };
+    assert!(
+        std::env::var_os("NOCOMPILER_REQUIRE_LEAN").is_none()
+            && std::env::var_os("NOCOMPILER_REQUIRE_SAFETY_ORACLES").is_none(),
+        "{test}: {reason}"
+    );
+    eprintln!("SKIPPED {test}: {reason}");
+    false
+}
+
 /// `proof check` reports `proved` only for a theorem Lean accepts with the standard axioms.
 #[test]
 fn proof_check_audits_axioms() {
+    if !lean_ready("proof_check_audits_axioms") {
+        return;
+    }
     let dir = Temp::new("proof-check");
     let good = dir.path("Good.lean");
     std::fs::write(&good, "theorem good : 1 + 1 = 2 := rfl\n").unwrap();
@@ -310,6 +338,9 @@ fn safe_check_warns_about_an_unsatisfiable_precondition() {
 
 #[test]
 fn thumb_safe_check_accept_reject_and_prove() {
+    if !lean_ready("thumb_safe_check_accept_reject_and_prove") {
+        return;
+    }
     let dir = Temp::new("thumb-safe");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let example = root.join("examples/typed/thumb/copy_pair.lean");
@@ -387,6 +418,9 @@ fn thumb_safe_check_accept_reject_and_prove() {
 
 #[test]
 fn thumb_safe_link_exports_kernel_point_certificates() {
+    if !lean_ready("thumb_safe_link_exports_kernel_point_certificates") {
+        return;
+    }
     let dir = Temp::new("thumb-link");
     let caller = dir.path("caller.s");
     let callee = dir.path("callee.s");
@@ -507,6 +541,9 @@ bx lr
 
 #[test]
 fn thumb_equiv_prove_elf32_and_asm() {
+    if !lean_ready("thumb_equiv_prove_elf32_and_asm") {
+        return;
+    }
     let dir = Temp::new("thumb-equiv");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let m4 = root.join("fixtures/armv7em/kernels-cortex-m4.elf");
