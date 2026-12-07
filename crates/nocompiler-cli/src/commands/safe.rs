@@ -50,6 +50,10 @@ pub struct CheckerOptions {
     /// The Lean project (default: the installed or source-tree lean/).
     #[arg(long, value_name = "DIR")]
     pub lean_dir: Option<String>,
+    /// Also export the functions the checker rejected (definitions only), for hand-written
+    /// region proofs (`proof export`, `l4 --region-proof`, which call `safe check` with it).
+    #[arg(long, hide = true, requires = "export_lean")]
+    pub export_rejected: bool,
 }
 
 /// Options that only the single-file checker has.
@@ -129,6 +133,7 @@ impl CheckerOptions {
         opt(argv, "export-lean", &self.export_lean);
         flag(argv, "certs", self.certs);
         opt(argv, "lean-dir", &self.lean_dir);
+        flag(argv, "export-rejected", self.export_rejected);
     }
 }
 
