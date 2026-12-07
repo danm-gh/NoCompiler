@@ -580,14 +580,14 @@ theorem Holds.afterCallG {f : Fn} {E : Env} {P : Perm} {S : Ty} {s s2 : Arm64.St
     obtain ⟨hp, hc⟩ := hp
     obtain ⟨a, b, -, c⟩ := h.slots p hp
     replace c := slotVal8.mp c
-    refine ⟨a, b, ?_⟩
+    refine ⟨a, b, Int.emod_one _, slotVal8.mpr ?_⟩
     rw [hsl p hp hc]
     exact c.of_eq (hle _ (Ty.le_maxVar_slot hp)).symm
   · simp only [Fn.afterCallAt, List.mem_filter, decide_eq_true_eq] at hp
     obtain ⟨hp, hc⟩ := hp
     obtain ⟨a, b, -, c⟩ := h.slots4 p hp
     replace c := slotVal4.mp c
-    refine ⟨a, b, ?_⟩
+    refine ⟨a, b, Int.emod_one _, slotVal4.mpr ?_⟩
     rw [hsl4 p hp hc, c, hle _ (Ty.le_maxVar_slot4 hp)]
 
 theorem Holds.afterCall {f : Fn} {E : Env} {P : Perm} {S : Ty} {s s2 : Arm64.State} {ι ι' : Val}

@@ -219,6 +219,18 @@ theorem SlotsHold.after {k align stack : Nat} (hkw : 8 * k ≤ w) {sp0 : BitVec 
         exact h.set_writeN hkw hst hc1 hc2 (hca rfl) (hv e rfl rfl)
       · exact h.keep_write hst hc1 hc2
 
+/-- Memory unchanged on the frame keeps every slot. -/
+theorem SlotsHold.frame_congr {k align stack : Nat} {sp0 : BitVec w} {m m' : BitVec w → Byte}
+    {slots : Slots Int} {ι : Val} (h : SlotsHold w k align stack sp0 m slots ι)
+    (hst : stack ≤ sp0.toNat) (hm : ∀ x, (Region.below sp0 stack).mem x → m' x = m x) :
+    SlotsHold w k align stack sp0 m' slots ι := by
+  intro p hp
+  obtain ⟨hp1, hp2, hp4, hval⟩ := h p hp
+  refine ⟨hp1, hp2, hp4, ?_⟩
+  unfold SlotVal at hval ⊢
+  rw [readLE_congr (m' := m) (fun i hi => hm _ (frame_byte_mem hst hp1 (by omega)))]
+  exact hval
+
 /-- The slots hold under any valuation that agrees on their values. -/
 theorem SlotsHold.congr {k align stack : Nat} {sp0 : BitVec w} {m : BitVec w → Byte}
     {slots : Slots Int} {ι ι' : Val} (h : SlotsHold w k align stack sp0 m slots ι)

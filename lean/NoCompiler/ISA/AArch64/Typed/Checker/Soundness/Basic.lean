@@ -99,6 +99,17 @@ theorem slotVal4 {m : Arm64.Memory} {a : Word} {e : IExpr} {ι : Val} :
   unfold Generic.Typed.SlotVal
   rw [show Shared.readLE (fun x => m.read8 x) a 4 = (m.read32 a).toNat from Rel.readLE_view4 m a]
 
+theorem SlotsOk.of {f : Fn} {E : Env} {ι : Val} {m : Arm64.Memory} {sl : List (Int × IExpr)}
+    (h : ∀ p ∈ sl, -(f.sig.stack : Int) ≤ p.1 ∧ p.1 + 8 ≤ 0 ∧
+      HasInt ι (m.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)) p.2) : SlotsOk f E ι m sl :=
+  fun p hp => ⟨(h p hp).1, (h p hp).2.1, Int.emod_one _, slotVal8.mpr (h p hp).2.2⟩
+
+theorem Slots4Ok.of {f : Fn} {E : Env} {ι : Val} {m : Arm64.Memory} {sl : List (Int × IExpr)}
+    (h : ∀ p ∈ sl, -(f.sig.stack : Int) ≤ p.1 ∧ p.1 + 4 ≤ 0 ∧
+      ((m.read32 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)).toNat : Int) % 2 ^ 32 = p.2.eval ι % 2 ^ 32) :
+    Slots4Ok f E ι m sl :=
+  fun p hp => ⟨(h p hp).1, (h p hp).2.1, Int.emod_one _, slotVal4.mpr (h p hp).2.2⟩
+
 /-- The type `S` describes state `s` under valuation `ι`. -/
 structure Holds (f : Fn) (E : Env) (S : Ty) (s : Arm64.State) (ι : Val) : Prop where
   regs : Generic.Typed.RegsHold S.regs (reg s) ι
