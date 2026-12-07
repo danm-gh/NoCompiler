@@ -1,6 +1,9 @@
 # Documentation
 
-NoCompiler checks machine code, not source. For RV64 (RV64IM + Zba + Zbb), AArch64 and
+NoCompiler is a Lean 4 library for verifying machine code, with a command-line front end
+([guides/lean-library.md](guides/lean-library.md)): everything the `nocompiler` command proves
+is a Lean theorem you can also state and prove against the library directly. It checks machine
+code, not source. For RV64 (RV64IM + Zba + Zbb), AArch64 and
 Thumb-2 (Armv7E-M, Cortex-M4/M7; experimental) it proves, in Lean 4 against a formal model of
 each instruction set:
 
@@ -40,6 +43,7 @@ docs/
   - [replacement.md](specification/replacement.md): whole-program replacement
   - [environment.md](specification/environment.md): the Linux system-call model
 - [guides/](guides/README.md): how to use it
+  - [lean-library.md](guides/lean-library.md): NoCompiler as a Lean library: checkers, tactics, residual goals, export
   - [typed-assembly.md](guides/typed-assembly.md): writing and checking typed assembly
   - [compile.md](guides/compile.md): `nocompiler compile` for C, C++ and Rust
   - [handwritten-proofs.md](guides/handwritten-proofs.md): proving more by hand in Lean
@@ -78,7 +82,7 @@ docs/
 | `crates/nocompiler-cli` | the `nocompiler` binary |
 | `crates/nocompiler-*` (the rest) | the binary analysis toolkit: loaders, decoders, SLEIGH, IR, analysis, decompiler, differ |
 | `tests/typed/corpus/`, `tests/negative/` | typed programs with expected verdicts; negative tests |
-| `examples/` | typed, relational, compiled and deployment examples |
+| `examples/` | command-line and Lean examples ([README](../examples/README.md)) |
 | `benchmarks/` | memory safety, equivalence, optimization and reverse-engineering benchmarks ([README](../benchmarks/README.md)) |
 | `fixtures/` | the toolkit's test corpus |
 | `scripts/` | CI (`scripts/ci/local.sh`), compile helpers, toolkit tooling |

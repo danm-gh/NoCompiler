@@ -57,7 +57,7 @@ ends.
 
 `[x, y, …]` are the index variables. Names used on the entry side (`in`, `borrow`, `take`, entry
 `where`) must be listed there. Names that first appear on the exit side are results. Prefix with
-`unsafe`, `extern` or `partial` as needed.
+`unsafe`, `extern`, `partial` or `exits` as needed.
 
 | Clause | Meaning |
 | --- | --- |
@@ -70,6 +70,7 @@ ends.
 | `stack K` | bytes below the entry `sp` the function and its callees may use (default 0) |
 | `frame F slots k, … addr [o, o+l), …` | the prologue `addi sp, sp, -F` (F a multiple of 16, F ≤ K), its 8-byte save slots, and stack ranges whose address is taken |
 | `partial` | loops need no `decreases`; termination is not proved |
+| `exits` | the function may end the process (`exit`/`exit_group`) instead of returning. Without it every run returns, and an exit system call is rejected (rule `syscall`); a function that calls an `exits` function must itself be `exits` (rule `call-exits`) |
 
 ### Register types
 
@@ -131,15 +132,15 @@ TOKEN
 | `∧` `∨` `¬` `⇒` | `&&` `\|\|` `!` `=>` |
 | `−` `·` | `-` `*` |
 
-Reserved words: `in out borrow take give where stack frame partial decreases fn unsafe extern
+Reserved words: `in out borrow take give where stack frame partial exits decreases fn unsafe extern
 inv join with`, and in their positions `bytes ro rw heap int u64 i64 u8 slots addr true false`.
 
 ## Grammar
 
 ```
-sig      ::= ('unsafe' | 'extern' | 'partial')* 'fn' NAME [ '[' names ']' ] clause*
+sig      ::= ('unsafe' | 'extern' | 'partial' | 'exits')* 'fn' NAME [ '[' names ']' ] clause*
 clause   ::= 'in' regty,+ | 'out' regty,+ | 'borrow' cap,+ | 'take' cap,+ | 'give' gcap,+
-           | 'where' formula,+ | 'stack' NUM | 'partial'
+           | 'where' formula,+ | 'stack' NUM | 'partial' | 'exits'
            | 'frame' NUM ['slots' NUM,+] ['addr' '[' NUM ',' NUM ')' ,+]
 regty    ::= REG ':' ( 'int' | 'int' '(' expr ')' | 'u64' '(' expr ')' | 'i64' '(' expr ')' )
 cap      ::= TOKEN | expr '↦' 'bytes' '[' expr ']' ('ro' | 'rw') ['heap'] [fields ['->' fields]]
