@@ -1683,14 +1683,14 @@ caller:
     bl my_alloc
     ret
 .size caller, .-caller
-.globl _RNvCs0_7___rustc12__rust_alloc
-.type _RNvCs0_7___rustc12__rust_alloc,@function
-_RNvCs0_7___rustc12__rust_alloc:
+.globl _RNvCs0_7___rustc12___rust_alloc
+.type _RNvCs0_7___rustc12___rust_alloc,@function
+_RNvCs0_7___rustc12___rust_alloc:
     mov x2, x1
     mov x1, x0
     mov x0, x2
     b my_alloc
-.size _RNvCs0_7___rustc12__rust_alloc, .-_RNvCs0_7___rustc12__rust_alloc
+.size _RNvCs0_7___rustc12___rust_alloc, .-_RNvCs0_7___rustc12___rust_alloc
 ";
         let prog = nocompiler_typed::a64::parse::parse(asm).unwrap();
         let caller = &prog.funcs[0..1];
@@ -1698,7 +1698,7 @@ _RNvCs0_7___rustc12__rust_alloc:
         let linked = BTreeMap::from([
             ("caller".to_owned(), (0u64, 8u64)),
             ("my_alloc".to_owned(), (8, 8)),
-            ("_RNvCs0_7___rustc12__rust_alloc".to_owned(), (16, 16)),
+            ("_RNvCs0_7___rustc12___rust_alloc".to_owned(), (16, 16)),
         ]);
         let specs = discover_allocators(caller, shim, linked.keys(), 4096);
         assert_eq!(specs["my_alloc"]["operation"], "rust_alloc");

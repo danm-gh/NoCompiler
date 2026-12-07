@@ -735,7 +735,7 @@ pub fn build(
             region = format!("{size}*{length}");
         }
         let mut cap = format!("{base} |-> bytes[{region}] {permission}");
-        if let Some(aggregate) = aggregate {
+        if let Some(aggregate) = aggregate.filter(|_| target.supports_borrow_fields()) {
             let mut entry_fields = vec![];
             let mut exit_fields = vec![];
             if let Some(aggregate) = aggregate

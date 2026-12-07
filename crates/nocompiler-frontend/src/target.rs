@@ -166,6 +166,11 @@ impl Target {
         matches!(self, Self::Thumb)
     }
 
+    /// Whether the target's checker and Lean proof support borrow field clauses (`{...} -> {...}`).
+    pub fn supports_borrow_fields(self) -> bool {
+        !matches!(self, Self::Thumb)
+    }
+
     /// Minimum instruction address step for DWARF line/inline symbolization.
     pub fn trace_step(self) -> usize {
         match self {

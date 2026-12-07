@@ -455,13 +455,25 @@ impl ThumbState {
 }
 
 fn mem_access(instr: &Instr) -> Option<(&AddrMode, i128, i128, bool)> {
+    // Lean's Armv7em lowering (`Lower.Memory`) checks natural alignment (`size.bytes`) on
+    // single loads/stores and 4-byte alignment on `ldrd`/`strd`.
     match instr {
         Instr::Load {
             width, align, mode, ..
-        } => Some((mode, i128::from(*width), i128::from(*align), false)),
+        } => Some((
+            mode,
+            i128::from(*width),
+            i128::from(*align).max(i128::from(*width)),
+            false,
+        )),
         Instr::Store {
             width, align, mode, ..
-        } => Some((mode, i128::from(*width), i128::from(*align), true)),
+        } => Some((
+            mode,
+            i128::from(*width),
+            i128::from(*align).max(i128::from(*width)),
+            true,
+        )),
         Instr::Ldrd { mode, .. } => Some((mode, 8, 4, false)),
         Instr::Strd { mode, .. } => Some((mode, 8, 4, true)),
         _ => None,
@@ -1088,6 +1100,9 @@ pub fn annotate_loops(
         let mut bindings = Vec::new();
         let mut has_progress = false;
         for (&reg, start) in &entry_at_head.regs {
+            if start.vars().any(|v| v == crate::flow::ENTRY_SP) {
+                continue;
+            }
             if let Some(post_val) = latch_post.regs.get(&reg)
                 && let Some(step) = post_val
                     .sub(&Lin::var(Var(u32::from(reg))))

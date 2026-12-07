@@ -410,6 +410,7 @@ fn refine_invariants(
     dir: &Path,
     checker: &Checker,
     image: &Path,
+    lean_dir: &Path,
     target: Target,
 ) -> Result<(contracts::Rules, Value)> {
     const ROUNDS: usize = 6;
@@ -434,6 +435,7 @@ fn refine_invariants(
         }
         if target.requires_image_for_ledger() {
             command.arg("--image").arg(image);
+            command.arg("--lean-dir").arg(lean_dir);
         }
         let (output, attempt) = checker_attempt(command.stdout(Stdio::null()), dir, false)?;
         let ledger = attempt.path().join("ledger.json");
@@ -1155,6 +1157,10 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
         }
         text
     };
+    let lean = args
+        .lean_dir
+        .clone()
+        .unwrap_or_else(nocompiler_typed::prove::default_lean_dir);
     let (rules, invariant_report) = refine_invariants(
         &declared,
         candidates,
@@ -1165,6 +1171,7 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
         dir,
         &args.checker(),
         &image.image,
+        &lean,
         target,
     )?;
     let Generated {
@@ -1225,10 +1232,6 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
     if should_check {
         let annotated = dir.join("annotated.s");
         let checker = args.checker();
-        let lean = args
-            .lean_dir
-            .clone()
-            .unwrap_or_else(nocompiler_typed::prove::default_lean_dir);
         loop {
             fs::write(&annotated, assemble(&signatures, &annotations))?;
             let checker_started = std::time::Instant::now();
@@ -1243,6 +1246,8 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
                 if target.prove_uses_certs() {
                     command.arg("--certs");
                 }
+            }
+            if mode.prove || target.requires_image_for_ledger() {
                 command.arg("--lean-dir").arg(&lean);
             }
             let stderr_cfg = if target == Target::Thumb {
