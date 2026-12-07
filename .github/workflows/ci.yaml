@@ -58,9 +58,12 @@ jobs:
   # and regression suites. It ran out of the runner's memory during `lake build` (killed,
   # exit 143, 18-24 min in), so its "Save the Lean build" never ran and every run started
   # Lean from scratch again. Now:
-  #   lean           lake build NoCompiler; saves it (on main) and hands it on as an artifact
-  #   lean-tests     the other default Lake targets (TypedTests; GuideExamples and
-  #                  NoCompilerCompat), each with its own build cache
+  #   lean           lake build NoCompiler NoCompilerCompat; saves it (on main) and hands it on
+  #                  as an artifact. NoCompilerCompat too: the Rust generators and tests still
+  #                  import the old module names (NoCompiler.Typed.Sound.Prog, ...), which are
+  #                  its shims; unbuilt, a restored older cache would serve stale .oleans for them
+  #   lean-tests     the other default Lake targets (TypedTests; GuideExamples), each with its
+  #                  own build cache
   #   rel-tests      RelTests, and the checks that read its modules (statement audit,
   #                  negative tests)
   #   rv-oracles     machine-model and typed-checker oracle tests, safety proof oracles
@@ -80,10 +83,10 @@ jobs:
       - name: Lean (elan and cached build; the version comes from lean/lean-toolchain)
         id: lean
         uses: ./.github/actions/lean
-      - name: Lean library
+      - name: Lean library and the old module names
         id: lake
         working-directory: lean
-        run: ../scripts/ci/lake.sh build NoCompiler
+        run: ../scripts/ci/lake.sh build NoCompiler NoCompilerCompat
       # Saved as soon as the library builds, before anything that uses it: a failing test
       # does not lose it. Only runs on main save (a push to main, or a run started by hand
       # on main), so the 10 GB quota holds main's caches, which every pull request restores
@@ -108,9 +111,9 @@ jobs:
           retention-days: 1
           compression-level: 1
 
-  # The default Lake targets other than NoCompiler and RelTests, on top of the `lean` job's
-  # build. Each group keeps its own build cache (saved on main), restored first and then
-  # overwritten by the artifact, so only the group's own modules are rebuilt.
+  # The default Lake targets other than NoCompiler, NoCompilerCompat and RelTests, on top of
+  # the `lean` job's build. Each group keeps its own build cache (saved on main), restored
+  # first and then overwritten by the artifact, so only the group's own modules are rebuilt.
   lean-tests:
     name: lean-tests (${{ matrix.group }})
     needs: [changes, lean]
@@ -124,7 +127,7 @@ jobs:
           - group: typed
             targets: TypedTests
           - group: examples
-            targets: GuideExamples NoCompilerCompat
+            targets: GuideExamples
     steps:
       - uses: actions/checkout@v4
       - name: Lean (elan and this group's cached build)
