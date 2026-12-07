@@ -5,7 +5,8 @@ import NoCompiler.Shared.MOp
 /-!
 M6 (docs/implementation/layered-soundness.md): the stack slots of the shared typed state, for
 every address width `w`. A slot `(c, e)` says the `k`-byte word at `sp₀ + c`, inside the frame
-`[sp₀ − stack, sp₀)`, is `e` modulo `2^w` (`SlotsHold`). A store of `n` bytes at `sp₀ + c`
+`[sp₀ − stack, sp₀)`, is `e` modulo `2^(8k)` (`SlotsHold`; `k` need not be the machine
+word: AArch64 has 8- and 4-byte slots). A store of `n` bytes at `sp₀ + c`
 keeps the slots it misses and, for a `k`-byte store of a known value, adds that slot
 (`SlotsHold.after`); a store outside the frame keeps them all (`SlotsHold.write_far`).
 -/
@@ -14,12 +15,38 @@ open NoCompiler.Typed NoCompiler.Shared
 
 variable {w : Nat}
 
+/-- The `k` bytes at `a` are `e` modulo `2^(8k)`. -/
+abbrev SlotVal (k : Nat) (m : BitVec w → Byte) (a : BitVec w) (e : IExpr) (ι : Val) : Prop :=
+  ((readLE m a k : Nat) : Int) % 2 ^ (8 * k) = e.eval ι % 2 ^ (8 * k)
+
 /-- The slots hold: each is a `k`-byte word inside the frame of `stack` bytes below `sp0`, at an
-    offset divisible by `align`, with the slot's value. -/
+    offset divisible by `align`, with the slot's value modulo `2^(8k)`. -/
 abbrev SlotsHold (w k align stack : Nat) (sp0 : BitVec w) (m : BitVec w → Byte)
     (slots : Slots Int) (ι : Val) : Prop :=
   ∀ p ∈ slots, -(Int.ofNat stack) ≤ p.1 ∧ p.1 + k ≤ 0 ∧ p.1 % align = 0 ∧
-    HasIntW w ι (readW w k m (sp0 + BitVec.ofInt w p.1)) p.2
+    SlotVal k m (sp0 + BitVec.ofInt w p.1) p.2 ι
+
+/-- A slot word of the machine width as a machine word: `HasIntW`. -/
+theorem SlotVal.hasIntW {k : Nat} (hkw : 8 * k = w) {m : BitVec w → Byte} {a : BitVec w}
+    {e : IExpr} {ι : Val} (h : SlotVal k m a e ι) : HasIntW w ι (readW w k m a) e := by
+  have hp : (2 : Nat) ^ w = 2 ^ (8 * k) := by rw [hkw]
+  have hpi : (2 : Int) ^ w = 2 ^ (8 * k) := by rw [hkw]
+  have hlt : readLE m a k < 2 ^ w := by
+    have := readLE_lt m a k; rw [hp, Nat.pow_mul]; simpa using this
+  unfold HasIntW readW
+  rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt, hpi]
+  exact h
+
+/-- And back. -/
+theorem SlotVal.of_hasIntW {k : Nat} (hkw : 8 * k = w) {m : BitVec w → Byte} {a : BitVec w}
+    {e : IExpr} {ι : Val} (h : HasIntW w ι (readW w k m a) e) : SlotVal k m a e ι := by
+  have hp : (2 : Nat) ^ w = 2 ^ (8 * k) := by rw [hkw]
+  have hpi : (2 : Int) ^ w = 2 ^ (8 * k) := by rw [hkw]
+  have hlt : readLE m a k < 2 ^ w := by
+    have := readLE_lt m a k; rw [hp, Nat.pow_mul]; simpa using this
+  unfold HasIntW readW at h
+  rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt, hpi] at h
+  exact h
 
 /-- An address `d` bytes from `sp0`, inside the address space, as a number. -/
 theorem toNat_add_ofInt {sp0 : BitVec w} {d : Int} (h0 : 0 ≤ (sp0.toNat : Int) + d)
@@ -75,9 +102,8 @@ theorem SlotsHold.keep_write {k align stack : Nat} {sp0 : BitVec w} {m : BitVec 
   obtain ⟨hm, hsep⟩ := Slots.mem_keep.mp hp
   obtain ⟨hp1, hp2, hp4, hval⟩ := h p hm
   refine ⟨hp1, hp2, hp4, ?_⟩
-  have : readW w k (writeLE m (sp0 + BitVec.ofInt w c) v n) (sp0 + BitVec.ofInt w p.1) =
-      readW w k m (sp0 + BitVec.ofInt w p.1) := by
-    unfold readW; congr 1
+  have : readLE (writeLE m (sp0 + BitVec.ofInt w c) v n) (sp0 + BitVec.ofInt w p.1) k =
+      readLE m (sp0 + BitVec.ofInt w p.1) k := by
     apply readLE_congr
     intro i hi
     apply writeLE_other
@@ -88,7 +114,7 @@ theorem SlotsHold.keep_write {k align stack : Nat} {sp0 : BitVec w} {m : BitVec 
       (by omega) (by omega) (by omega) (by omega) (by omega) ?_
     rw [BitVec.ofNat_toNat, BitVec.setWidth_eq, BitVec.add_comm (sp0 + BitVec.ofInt w c),
       BitVec.sub_add_cancel]
-  rw [this]; exact hval
+  unfold SlotVal; rw [this]; exact hval
 
 /-- `x = a + (x − a)`. -/
 theorem eq_add_ofNat_sub (a x : BitVec w) : x = a + BitVec.ofNat w (x - a).toNat := by
@@ -119,9 +145,8 @@ theorem SlotsHold.write_far {k align stack : Nat} {sp0 : BitVec w} {m : BitVec w
   intro p hp
   obtain ⟨hp1, hp2, hp4, hval⟩ := h p hp
   refine ⟨hp1, hp2, hp4, ?_⟩
-  have : readW w k (writeLE m addr v n) (sp0 + BitVec.ofInt w p.1) =
-      readW w k m (sp0 + BitVec.ofInt w p.1) := by
-    unfold readW; congr 1
+  have : readLE (writeLE m addr v n) (sp0 + BitVec.ofInt w p.1) k =
+      readLE m (sp0 + BitVec.ofInt w p.1) k := by
     apply readLE_congr
     intro i hi
     apply writeLE_other
@@ -130,28 +155,42 @@ theorem SlotsHold.write_far {k align stack : Nat} {sp0 : BitVec w} {m : BitVec w
     apply hfar _ hlt
     rw [← eq_add_ofNat_sub]
     exact frame_byte_mem hst hp1 (by omega)
-  rw [this]; exact hval
+  unfold SlotVal; rw [this]; exact hval
 
-/-- A word store of a known value at an aligned frame offset sets that slot and keeps the
-    slots it misses (`8 * k = w`: a slot word is a machine word). -/
+/-- A `k`-byte store of a value `V` (a number, `e` modulo `2^(8k)`) at an aligned frame offset
+    sets that slot and keeps the slots it misses. -/
+theorem SlotsHold.set_writeN {k align stack : Nat} (hkw : 8 * k ≤ w) {sp0 : BitVec w}
+    {m : BitVec w → Byte} {slots : Slots Int} {ι : Val}
+    (h : SlotsHold w k align stack sp0 m slots ι) (hst : stack ≤ sp0.toNat) {c : Int}
+    {V : Nat} {e : IExpr} (hc1 : -(Int.ofNat stack) ≤ c) (hc2 : c + k ≤ 0)
+    (hca : c % align = 0) (hv : (V : Int) % 2 ^ (8 * k) = e.eval ι % 2 ^ (8 * k)) :
+    SlotsHold w k align stack sp0 (writeLE m (sp0 + BitVec.ofInt w c) V k)
+      ((c, e) :: Slots.keep slots k c (c + k)) ι := by
+  intro p hp
+  rcases List.mem_cons.mp hp with rfl | hkept
+  · refine ⟨hc1, hc2, hca, ?_⟩
+    have hpow : (256 : Nat) ^ k = 2 ^ (8 * k) := by rw [Nat.pow_mul]
+    have hnle : k ≤ 2 ^ w := by
+      have := Nat.lt_two_pow_self (n := w); omega
+    unfold SlotVal
+    rw [readLE_writeLE_same _ _ _ hnle, hpow]
+    have h2 : ((2 ^ (8 * k) : Nat) : Int) = 2 ^ (8 * k) := by simp
+    rw [Int.natCast_emod, h2, Int.emod_emod_of_dvd _ (Int.dvd_refl _)]
+    exact hv
+  · exact h.keep_write hst hc1 hc2 p hkept
+
+/-- A word store of a known machine word at an aligned frame offset sets that slot and keeps
+    the slots it misses (`8 * k = w`). -/
 theorem SlotsHold.set_write {k align stack : Nat} (hkw : 8 * k = w) {sp0 : BitVec w}
     {m : BitVec w → Byte} {slots : Slots Int} {ι : Val}
     (h : SlotsHold w k align stack sp0 m slots ι) (hst : stack ≤ sp0.toNat) {c : Int}
     {V : BitVec w} {e : IExpr} (hc1 : -(Int.ofNat stack) ≤ c) (hc2 : c + k ≤ 0)
     (hca : c % align = 0) (hv : HasIntW w ι V e) :
     SlotsHold w k align stack sp0 (writeLE m (sp0 + BitVec.ofInt w c) V.toNat k)
-      ((c, e) :: Slots.keep slots k c (c + k)) ι := by
-  intro p hp
-  rcases List.mem_cons.mp hp with rfl | hkept
-  · refine ⟨hc1, hc2, hca, ?_⟩
-    have hVlt := V.isLt
-    have hpow : (256 : Nat) ^ k = 2 ^ w := by rw [← hkw, Nat.pow_mul]
-    have hnle : k ≤ 2 ^ w := by have := Nat.lt_two_pow_self (n := w); omega
-    unfold readW
-    rw [readLE_writeLE_same _ _ _ hnle, hpow, Nat.mod_eq_of_lt hVlt, BitVec.ofNat_toNat,
-      BitVec.setWidth_eq]
-    exact hv
-  · exact h.keep_write hst hc1 hc2 p hkept
+      ((c, e) :: Slots.keep slots k c (c + k)) ι :=
+  h.set_writeN (by omega) hst hc1 hc2 hca (by
+    have hpi : (2 : Int) ^ w = 2 ^ (8 * k) := by rw [hkw]
+    unfold HasIntW at hv; rw [← hpi]; exact hv)
 
 /-- The slots hold under any valuation that agrees on their values. -/
 theorem SlotsHold.congr {k align stack : Nat} {sp0 : BitVec w} {m : BitVec w → Byte}
@@ -160,7 +199,7 @@ theorem SlotsHold.congr {k align stack : Nat} {sp0 : BitVec w} {m : BitVec w →
   intro p hp
   obtain ⟨h1, h2, h3, h4⟩ := h p hp
   refine ⟨h1, h2, h3, ?_⟩
-  unfold HasIntW at h4 ⊢; rw [he p hp]; exact h4
+  unfold SlotVal at h4 ⊢; rw [he p hp]; exact h4
 
 /-- A word load of a slot reads the slot's value (signed or not: the slot is a machine word). -/
 theorem SlotsHold.load {k align stack : Nat} (hkw : 8 * k = w) {sp0 : BitVec w}
@@ -168,7 +207,7 @@ theorem SlotsHold.load {k align stack : Nat} (hkw : 8 * k = w) {sp0 : BitVec w}
     (h : SlotsHold w k align stack sp0 m slots ι) {c : Int} {e : IExpr} (hp : (c, e) ∈ slots)
     {acc : Shared.Access} (hn : acc.bytes = k) :
     HasIntW w ι (Shared.loadVal m acc (sp0 + BitVec.ofInt w c)) e := by
-  have h3 := (h _ hp).2.2.2
+  have h3 := ((h _ hp).2.2.2).hasIntW hkw
   unfold readW at h3
   unfold Shared.loadVal
   simp only [hn]
