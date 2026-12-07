@@ -326,11 +326,13 @@ pub fn to_lean(
         }
         for f in &fns {
             let id = ident(&f.name);
-            // one kernel check for the structure and one per point (`nocompiler_check`; a
-            // whole-function `decide` of a large -O0 function needs > 12 GB)
+            // `nocompiler_check`: one guarded `native_decide` by default; under kernel-only one
+            // kernel check for the structure and one per point (a whole-function `decide` of a
+            // large -O0 function needs > 12 GB)
+            let native = crate::prove::native_option_in();
             let _ = writeln!(
                 s,
-                "set_option maxRecDepth 100000 in\ntheorem chk_{id} : fn_{id}.check code = true := by\n  nocompiler_check\n"
+                "set_option maxRecDepth 100000 in\n{native}theorem chk_{id} : fn_{id}.check code = true := by\n  nocompiler_check\n"
             );
             let partial = f.sig.as_ref().is_some_and(|g| g.partial);
             if f.callees.is_empty() && partial {
@@ -352,8 +354,9 @@ pub fn to_lean(
                 .collect();
             let _ = writeln!(
                 s,
-                "set_option maxRecDepth 100000 in\ntheorem prog_checked : Prog.check code ext prog = true := by\n  simp only [prog, Prog.check, NoCompiler.Generic.Typed.checkProgram, {}, Bool.true_and]\n  decide +kernel\n",
-                chks.join(", ")
+                "set_option maxRecDepth 100000 in\ntheorem prog_checked : Prog.check code ext prog = true := by\n  simp only [prog, Prog.check, NoCompiler.Generic.Typed.checkProgram, {}, Bool.true_and]\n  {}\n",
+                chks.join(", "),
+                crate::prove::decide_tactic()
             );
             let hyp = if ext.is_empty() {
                 ("", "(Lib.ok_nil code T)")

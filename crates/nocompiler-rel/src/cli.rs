@@ -502,6 +502,8 @@ struct Cli {
 }
 
 pub fn run(args: Vec<String>) -> ExitCode {
+    // `--kernel-only`: kernel-only proof mode (docs/trust.md "Proof modes"), for any subcommand
+    let args = nocompiler_proof::axioms::take_kernel_only_flag(args);
     match Cli::try_parse_from(std::iter::once("nocompiler-rel".to_owned()).chain(args)) {
         Ok(cli) => cli.command.run(),
         Err(err) => {

@@ -490,7 +490,8 @@ pub(crate) const SEARCH_CHECK_START: &str = "set_option maxRecDepth 100000 in\nt
 pub(crate) fn write_search_check(out: &mut String, id: &str) {
     let _ = writeln!(
         out,
-        "{SEARCH_CHECK_START}{id} : fn_{id}.check code = true := by decide +kernel\n"
+        "{SEARCH_CHECK_START}{id} : fn_{id}.check code = true := by {}\n",
+        crate::prove::decide_tactic()
     );
 }
 
@@ -1052,7 +1053,8 @@ pub fn to_lean_text(
                     entries.join(", ")
                 );
             }
-            // one kernel check per function (each needs a few GB), then the program's
+            // one check per function (`native_decide`; in the kernel under kernel-only each
+            // needs a few GB), then the program's
             for n in &names {
                 write_search_check(&mut o, n.trim_start_matches("fn_"));
             }
@@ -1071,8 +1073,9 @@ pub fn to_lean_text(
                 .collect();
             let _ = writeln!(
                 o,
-                "set_option maxRecDepth 100000 in\n/-- Theorem D's check, by the kernel. -/\ntheorem prog_checked : Prog.check code {env} prog = true := by\n  simp only [prog, Prog.check, NoCompiler.Generic.Typed.checkProgram, {}, Bool.true_and]\n  decide +kernel\n",
-                chks.join(", ")
+                "set_option maxRecDepth 100000 in\n/-- Theorem D's check (`native_decide`, or the kernel under kernel-only). -/\ntheorem prog_checked : Prog.check code {env} prog = true := by\n  simp only [prog, Prog.check, NoCompiler.Generic.Typed.checkProgram, {}, Bool.true_and]\n  {}\n",
+                chks.join(", "),
+                crate::prove::decide_tactic()
             );
             if !ext.is_empty() {
                 let _ = writeln!(

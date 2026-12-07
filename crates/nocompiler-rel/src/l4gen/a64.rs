@@ -343,11 +343,22 @@ impl L4Isa for A64Isa {
         (sites, problems)
     }
 
+    fn dead_regs(
+        &self,
+        spec: Option<&str>,
+        _outs: Option<&[u8]>,
+    ) -> Result<Option<BTreeSet<u8>>, String> {
+        if spec.is_some() {
+            return Err("--dead-regs is not yet supported for AArch64".into());
+        }
+        Ok(None)
+    }
+
     fn dead_map(
         &self,
         _text: &Text,
         _rets: &[u64],
-        _outs: Option<&[u8]>,
+        _k0: &BTreeSet<u8>,
         _lo: u64,
         _hi: u64,
     ) -> Option<Vec<(u64, Vec<u8>)>> {
@@ -359,10 +370,10 @@ impl L4Isa for A64Isa {
         _text: &Text,
         _elf_bytes: &[u8],
         _rets: &[u64],
-        _outs: Option<&[u8]>,
+        _k0: &BTreeSet<u8>,
         _lo: u64,
         _hi: u64,
-    ) -> Option<Vec<String>> {
+    ) -> Option<(Vec<(u64, Vec<u8>)>, Vec<u64>)> {
         None
     }
 

@@ -57,6 +57,8 @@ import NoCompiler.Rel.Replacement.Mixed.Addr
 import NoCompiler.Rel.Replacement.Mixed.Cfi
 import NoCompiler.Rel.Replacement.Mixed.Dead
 import NoCompiler.Rel.Replacement.Mixed.DeadX
+import NoCompiler.Rel.Replacement.Mixed.DeadEntry
+import NoCompiler.Rel.Replacement.Mixed.DeadHand
 import NoCompiler.Rel.Replacement.Mixed.Instance
 import NoCompiler.Rel.Replacement.Mixed.DefBinary
 import NoCompiler.Rel.Replacement.Mixed.DeadStack

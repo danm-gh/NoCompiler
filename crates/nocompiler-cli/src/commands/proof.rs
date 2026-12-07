@@ -126,8 +126,9 @@ pub struct CheckArgs {
     /// With --for: the candidate replacement (`CAND.s[:FUNCTION]`).
     #[arg(long, value_name = "CAND", requires = "for_")]
     pub candidate: Option<PathBuf>,
-    /// Also trust the Lean compiler (`native_decide`, `bv_decide`); default: kernel only.
-    #[arg(long)]
+    /// Trust the Lean compiler (`native_decide`, `bv_decide`): the default; kept for old
+    /// command lines. `--kernel-only` accepts the standard axioms only.
+    #[arg(long, hide = true)]
     pub native: bool,
     /// The Lean project (default: the installed or source-tree lean/).
     #[arg(long, value_name = "DIR")]
@@ -254,11 +255,8 @@ impl CheckArgs {
             lean_dir,
             file: self.file,
             theorem: self.theorem,
-            trust: if self.native {
-                Trust::Native
-            } else {
-                Trust::Kernel
-            },
+            // the proof mode (docs/trust.md): native unless `--kernel-only`
+            trust: Trust::configured(),
             expected,
             timeout_secs: self.timeout,
             memory: self.mem,

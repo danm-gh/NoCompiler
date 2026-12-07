@@ -269,7 +269,7 @@ pub fn check(req: &CheckRequest) -> ProofReport {
     };
     let policy = match req.trust {
         Trust::Kernel => AxiomPolicy::Kernel,
-        Trust::Native => AxiomPolicy::Native(&["native_decide", "bv_decide"]),
+        Trust::Native => AxiomPolicy::Native(&crate::axioms::NATIVE_KINDS),
     };
     let audit = run_audit_with(&req.lean_dir, &spec, policy, Some(out));
     if let Some(r) = &audit.report {

@@ -83,12 +83,18 @@ pub(crate) trait L4Isa: Sync {
     /// Scan the text segment for call sites and precheck failures (CFI static entries,
     /// fall-throughs, call-site alignment, address materialization).
     fn precheck_text(&self, text: &Text, lo: u64, hi: u64) -> (BTreeSet<u64>, Vec<String>);
+    /// Parse `--dead-regs` or compute default caller-saved dead registers from `outs`.
+    fn dead_regs(
+        &self,
+        spec: Option<&str>,
+        outs: Option<&[u8]>,
+    ) -> Result<Option<BTreeSet<u8>>, String>;
     /// Forward dead-register map from return sites (if supported and closed).
     fn dead_map(
         &self,
         text: &Text,
         rets: &[u64],
-        outs: Option<&[u8]>,
+        k0: &BTreeSet<u8>,
         lo: u64,
         hi: u64,
     ) -> Option<Vec<(u64, Vec<u8>)>>;
@@ -98,10 +104,10 @@ pub(crate) trait L4Isa: Sync {
         text: &Text,
         elf_bytes: &[u8],
         rets: &[u64],
-        outs: Option<&[u8]>,
+        k0: &BTreeSet<u8>,
         lo: u64,
         hi: u64,
-    ) -> Option<Vec<String>>;
+    ) -> Option<(Vec<(u64, Vec<u8>)>, Vec<u64>)>;
     /// Dead stack-zone map when `--stack-zone > 0`.
     #[allow(clippy::too_many_arguments)]
     fn stack_map(

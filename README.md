@@ -125,7 +125,8 @@ nocompiler compile --manifest-path examples/rust-typed/fixtures/word_ops/Cargo.t
     --bin word_ops --function word_ops::read_word -o out/ --prove
 
 ########## Memory Safety Verification ###################
-# `check`: checker-accepted (Rust checker). `prove`: kernel-checked Lean theorem.
+# `check`: checker-accepted (Rust checker). `prove`: Lean theorem (native_decide by default;
+# --kernel-only on any command: kernel checking, standard axioms only; docs/trust.md).
 nocompiler safe check examples/typed/sum.s
 nocompiler safe prove examples/typed/sum.s
 nocompiler safe link A.s B.s
@@ -135,7 +136,7 @@ nocompiler safe verify-text foo.s foo.o
 
 ########## Functional Equivalence Verification ##########
 # Request a Lean equivalence proof for two functions.
-nocompiler equiv prove examples/rel/sum.s examples/rel/sum_endptr.s --prove --kernel
+nocompiler equiv prove examples/rel/sum.s examples/rel/sum_endptr.s --prove --kernel-only
 # Prove a linked program with FUNC replaced by a candidate (program scope).
 nocompiler equiv prove ORIG.elf CAND.s --function FUNC
 

@@ -473,21 +473,38 @@ impl L4Isa for Rv64Isa {
         (sites, problems)
     }
 
+    fn dead_regs(
+        &self,
+        spec: Option<&str>,
+        outs: Option<&[u8]>,
+    ) -> Result<Option<BTreeSet<u8>>, String> {
+        match spec {
+            Some(list) => Ok(Some(
+                list.split(',')
+                    .map(|r| {
+                        crate::prove::reg(r.trim())
+                            .map_err(|_| format!("--dead-regs: unknown register `{r}`"))
+                    })
+                    .collect::<Result<_, _>>()?,
+            )),
+            None => Ok(outs.map(|o| {
+                CALLER_SAVED
+                    .into_iter()
+                    .filter(|r| !o.contains(r))
+                    .collect()
+            })),
+        }
+    }
+
     fn dead_map(
         &self,
         text: &Text,
         rets: &[u64],
-        outs: Option<&[u8]>,
+        k0: &BTreeSet<u8>,
         lo: u64,
         hi: u64,
     ) -> Option<Vec<(u64, Vec<u8>)>> {
-        outs.and_then(|o| {
-            let k0: BTreeSet<u8> = CALLER_SAVED
-                .into_iter()
-                .filter(|r| !o.contains(r))
-                .collect();
-            dead_map_inner(text, rets, &k0, lo, hi)
-        })
+        dead_map_inner(text, rets, k0, lo, hi)
     }
 
     fn dead_map_x(
@@ -495,18 +512,11 @@ impl L4Isa for Rv64Isa {
         text: &Text,
         elf_bytes: &[u8],
         rets: &[u64],
-        outs: Option<&[u8]>,
+        k0: &BTreeSet<u8>,
         lo: u64,
         hi: u64,
-    ) -> Option<Vec<String>> {
-        outs.and_then(|o| {
-            let k0: BTreeSet<u8> = CALLER_SAVED
-                .into_iter()
-                .filter(|r| !o.contains(r))
-                .collect();
-            deadx::dead_map_x(text, &deadx::functions(elf_bytes), rets, &k0, lo, hi)
-                .map(|(_, xs)| xs.iter().map(|x| hex(*x)).collect())
-        })
+    ) -> Option<(Vec<(u64, Vec<u8>)>, Vec<u64>)> {
+        deadx::dead_map_x(text, &deadx::functions(elf_bytes), rets, k0, lo, hi)
     }
 
     fn stack_map(

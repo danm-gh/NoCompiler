@@ -473,6 +473,8 @@ fn section(l: &Image, r: &Image, equiv: &str, linux: bool, region: Option<(u64, 
     let a64 = l.machine == EM_AARCH64;
     let thumb = l.machine == EM_ARM;
     let d = "NoCompiler.Deployment";
+    // the binding checks: `native_decide` by default, `decide +kernel` under kernel-only
+    let dk = nocompiler_typed::prove::decide_tactic();
     let bind_fn = if thumb { "thumbBind" } else { "rvBind" };
     let mut s = String::from("\n-- Level 2: the code images are what the ELF files deliver.\n");
     for (x, img) in [("L", l), ("R", r)] {
@@ -480,8 +482,8 @@ fn section(l: &Image, r: &Image, equiv: &str, linux: bool, region: Option<(u64, 
             "-- {x}: {} (sha256 {})\n\
              def bytes{x} : ByteArray := elf_file \"{}\"\n\
              def img{x} : {d}.Image.Image := ({d}.Image.parse bytes{x}).getD ({d}.Image.decode ByteArray.empty)\n\
-             theorem parsed{x} : {d}.Image.parse bytes{x} = some img{x} := {d}.Image.parse_getD (by decide +kernel)\n\
-             theorem bound{x} : {d}.Image.{bind_fn} img{x} {:#x} code{x} = true := by decide +kernel\n",
+             theorem parsed{x} : {d}.Image.parse bytes{x} = some img{x} := {d}.Image.parse_getD (by {dk})\n\
+             theorem bound{x} : {d}.Image.{bind_fn} img{x} {:#x} code{x} = true := by {dk}\n",
             img.path, img.sha256, img.path, img.base
         );
     }
@@ -527,20 +529,20 @@ fn section(l: &Image, r: &Image, equiv: &str, linux: bool, region: Option<(u64, 
             if a64 {
                 s += &format!(
                     "def elf{x} : {d}.Elf := ({d}.parseElfWith {d}.LinuxA64.pageRules 183 bytes{x}).getD ⟨ByteArray.empty, {d}.linux4K, 0, 0, 0, 0, []⟩\n\
-                     theorem linuxParsed{x} : {d}.parseElfWith {d}.LinuxA64.pageRules 183 bytes{x} = some elf{x} :=\n  {d}.Image.eq_some_getD (by decide +kernel)\n\
+                     theorem linuxParsed{x} : {d}.parseElfWith {d}.LinuxA64.pageRules 183 bytes{x} = some elf{x} :=\n  {d}.Image.eq_some_getD (by {dk})\n\
                      /-- `ET_EXEC` under the Linux loader model: no loader hypothesis. -/\n\
                      theorem linux_loaded{x} (input : {d}.Linux.Input) (layout : {d}.Linux.Layout) :\n    \
                      code{x}.LoadedA ({d}.LinuxA64.memory elf{x} input layout) :=\n  \
-                     {d}.Image.a64Linux_loaded (by decide +kernel) (by decide) input layout\n"
+                     {d}.Image.a64Linux_loaded (by {dk}) (by decide) input layout\n"
                 );
             } else {
                 s += &format!(
                     "def elf{x} : {d}.Elf := ({d}.parseElf 243 bytes{x}).getD ⟨ByteArray.empty, {d}.linux4K, 0, 0, 0, 0, []⟩\n\
-                     theorem linuxParsed{x} : {d}.parseElf 243 bytes{x} = some elf{x} :=\n  {d}.Image.eq_some_getD (by decide +kernel)\n\
+                     theorem linuxParsed{x} : {d}.parseElf 243 bytes{x} = some elf{x} :=\n  {d}.Image.eq_some_getD (by {dk})\n\
                      /-- `ET_EXEC` under the Linux loader model: no loader hypothesis. -/\n\
                      theorem linux_loaded{x} (input : {d}.Linux.Input) (layout : {d}.Linux.Layout) :\n    \
                      code{x}.Loaded ({d}.Linux.memory elf{x} input layout) :=\n  \
-                     {d}.Image.rvLinux_loaded (by decide +kernel) input layout\n"
+                     {d}.Image.rvLinux_loaded (by {dk}) input layout\n"
                 );
             }
         }
@@ -553,7 +555,7 @@ fn section(l: &Image, r: &Image, equiv: &str, linux: bool, region: Option<(u64, 
              ∀ x : BitVec 64, {d}.inRegion {lo:#x} {hi:#x} x.toNat = false →\n      \
              elfL.byte x = elfR.byte x ∧ elfL.readable x = elfR.readable x ∧\n        \
              elfL.writable x = elfR.writable x ∧ elfL.executable x = elfR.executable x :=\n  \
-             {d}.Elf.sameOutside_sound (by decide +kernel)\n\
+             {d}.Elf.sameOutside_sound (by {dk})\n\
              #print axioms in_place\n"
         );
     }
@@ -602,9 +604,15 @@ fn axioms(out: &str, theorem: &str) -> Option<Vec<String>> {
     )
 }
 
-/// Kernel-mode evidence: a report, and only the standard axioms.
+/// Evidence in the selected proof mode (docs/trust.md "Proof modes"): a report, and only the
+/// axioms the mode accepts (kernel-only: the standard ones; native, the default: also the
+/// compiler's). Never `sorryAx` or a user axiom.
 fn kernel_axioms(axs: Option<&Vec<String>>) -> bool {
-    axs.is_some_and(|a| nocompiler_typed::prove::AxiomPolicy::Kernel.accepts(a))
+    mode_axioms(axs, nocompiler_typed::prove::AxiomPolicy::configured())
+}
+
+fn mode_axioms(axs: Option<&Vec<String>>, policy: nocompiler_typed::prove::AxiomPolicy) -> bool {
+    axs.is_some_and(|a| policy.accepts(a))
 }
 
 /// A user-supplied certificate module may not change how the checking file elaborates (no
@@ -738,7 +746,12 @@ pub(crate) fn verify_thumb_l4(
     result.insert("axioms".into(), json!(used));
     if !kernel_axioms(Some(&used)) {
         result.insert("reason".into(), json!("audit-failed"));
-        return fail(result, "not-established", "nonstandard axioms".into(), 1);
+        return fail(
+            result,
+            "not-established",
+            "axioms not accepted by the proof mode".into(),
+            1,
+        );
     }
     for (path, bytes) in [(left, &left_bytes), (right, &right_bytes)] {
         if !fs::read(path).is_ok_and(|current| &current == bytes) {
@@ -841,12 +854,8 @@ pub fn verify(
             Err(e) => return fail(res, "tool-error", format!("proof workspace: {e}"), 6),
         },
     };
-    let mut args: Vec<String> = vec![
-        left.into(),
-        right.into(),
-        "--prove".into(),
-        "--kernel".into(),
-    ];
+    // level 1 in the selected proof mode (`parse_args` reads it)
+    let mut args: Vec<String> = vec![left.into(), right.into(), "--prove".into()];
     args.extend(["--keep".into(), dir.to_string_lossy().into_owned()]);
     if l.machine == EM_AARCH64 {
         args.extend(["--outs".into(), "x0".into()]);
@@ -865,7 +874,7 @@ pub fn verify(
     let field = |k: &str| l1.get(k).and_then(Value::as_str);
     if code != 0
         || field("verdict") != Some("accept")
-        || field("mode") != Some("kernel")
+        || field("mode") != Some(if o.kernel { "kernel" } else { "native" })
         || !matches!(field("proof"), Some("partial" | "total"))
     {
         return fail(
@@ -969,7 +978,7 @@ pub fn verify(
         return fail(
             res,
             "not-established",
-            "nonstandard or missing axiom report".into(),
+            "axioms not accepted by the proof mode, or no axiom report".into(),
             1,
         );
     }
@@ -1179,7 +1188,12 @@ end RelCheck
         );
     };
     if !kernel_axioms(Some(&used)) || !kernel_axioms(Some(&hardware_used)) {
-        return fail(result, "not-established", "nonstandard axioms".into(), 1);
+        return fail(
+            result,
+            "not-established",
+            "axioms not accepted by the proof mode".into(),
+            1,
+        );
     }
     for (path, expected) in [(left, &left_bytes), (right, &right_bytes)] {
         if !fs::read(path).is_ok_and(|now| &now == expected) {
@@ -1251,10 +1265,15 @@ mod tests {
         assert!(!kernel_axioms(None));
         // two reports (one could be printed by an imported module): fail closed
         assert!(axioms(&format!("{out}\n{out}"), "deployed_equiv").is_none());
-        // sorry, a custom axiom, a native axiom: rejected in kernel mode
+        // sorry, a custom axiom, a native axiom: rejected in kernel mode; native mode refuses
+        // only the first two
+        use nocompiler_typed::prove::{AxiomPolicy, NATIVE_KINDS};
         for bad in ["sorryAx", "Cert.myAxiom", "Lean.ofReduceBool"] {
             let o = format!("'RelCheck.deployed_l4' depends on axioms: [propext, {bad}]");
-            assert!(!kernel_axioms(axioms(&o, "deployed_l4").as_ref()), "{bad}");
+            let axs = axioms(&o, "deployed_l4");
+            assert!(!mode_axioms(axs.as_ref(), AxiomPolicy::Kernel), "{bad}");
+            let native = mode_axioms(axs.as_ref(), AxiomPolicy::Native(&NATIVE_KINDS));
+            assert_eq!(native, bad == "Lean.ofReduceBool", "{bad}");
         }
         let none = "'RelCheck.deployed_l4' does not depend on any axioms";
         assert_eq!(axioms(none, "deployed_l4"), Some(vec![]));
