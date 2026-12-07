@@ -108,8 +108,8 @@ theorem parity_equiv : PartialEquiv codeL DL eL codeR DR eR
 
 ## 3. CLI
 
-The CLI drives the same Lean library: it finds the certificates, writes the Lean files and runs the
-proofs for you, and adds tools around them (compiling from C, C++ and Rust, binary analysis).
+The `nocompiler` CLI produces these Lean proofs automatically. It also compiles C, C++ and Rust
+and includes a binary analysis toolkit.
 
 ```sh
 ########## From Source Code (RV64) ######################
