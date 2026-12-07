@@ -76,6 +76,17 @@ end
 
 /-! ## Segment E: `cmp x19, #8; mvn w8, w21; b.lo T` against `mvn; cmp; b.lo T` -/
 
+theorem innerD {l s : Arm64.State} (p : Word) (hp : s.pc = p) (hI : IL p)
+    (hs : s.status = .Running) : Seg l IL s := Seg.inner (hp ▸ hI) hs
+theorem innerDR {l s : Arm64.State} (p : Word) (hp : s.pc = p) (hI : IR p)
+    (hs : s.status = .Running) : Seg l IR s := Seg.inner (hp ▸ hI) hs
+
+/-- Normalize states to `St`. -/
+macro "nrm" loc:(Lean.Parser.Tactic.location)? : tactic => `(tactic|
+  simp only [St_advancePC, St_setFl, St_setPC, St_setR8, St_setR9, St_setR10, St_setR19,
+    St_setR20, St_rg8, St_rg9, St_rg10, St_rg19, St_rg20, St_rg0, St_rg21, St_mem, St_pstate,
+    St_sp, BitVec.reduceAdd, BitVec.reduceSetWidth] $[$loc]?)
+
 theorem seg_E {l r : Arm64.State} (h : Cut 0x21cb30#64 0x21cb30#64 l r) : SegOk l r := by
   obtain ⟨b, fl, x8, x9, x10, x19, x20, a, c, hb, rfl, rfl⟩ := h
   intro l' run
@@ -104,5 +115,203 @@ theorem seg_E {l r : Arm64.State} (h : Cut 0x21cb30#64 0x21cb30#64 l r) : SegOk 
     refine fwd_end (outR (by decide)) (fun h => by have := (St_inj h).1; simp at this) ?_
     exact .inr (.inl ⟨b, _, _, _, _, _, _, _, _, hb, rfl, rfl⟩)
 
-end NoCompiler.Unzip.Code
+theorem seg_H8 {l r : Arm64.State} (h : Cut 0x21cb3c#64 0x21cb3c#64 l r) : SegOk l r := by
+  obtain ⟨b, fl, x8, x9, x10, x19, x20, a, c, hb, rfl, rfl⟩ := h
+  intro l' run
+  have hs := hb.live
+  have tb := hb.table
+  obtain ⟨hr0, w⟩ := walk_if run Seg.start (sL12 _ rfl hs)
+  nrm at w hr0
+  have w := walk w (inL (by decide) hs) (sL13 _ rfl hs)
+  nrm at w
+  have w := walk w (inL (by decide) hs) (sL14 _ rfl hs)
+  nrm at w
+  have w := walk w (inL (by decide) hs) (sL15 _ rfl hs)
+  nrm at w
+  have w := walk w (inL (by decide) hs) (sL16 _ rfl hs)
+  nrm at w
+  obtain ⟨-, w⟩ := walk_if w (inL (by decide) hs) (sL17 _ rfl hs)
+  nrm at w
+  have w := walk w (inL (by decide) hs) (sL18 _ rfl hs)
+  nrm at w
+  simp only [byte_step tb] at w
+  obtain ⟨hr1, w⟩ := walk_if w (inL (by decide) hs) (sL19 _ rfl hs)
+  nrm at w hr1
+  have w := walk w (inL (by decide) hs) (sL20 _ rfl hs)
+  nrm at w
+  have w := walk w (inL (by decide) hs) (sL21 _ rfl hs)
+  nrm at w
+  obtain ⟨-, w⟩ := walk_if w (inL (by decide) hs) (sL22 _ rfl hs)
+  nrm at w
+  have w := walk w (inL (by decide) hs) (sL23 _ rfl hs)
+  nrm at w
+  simp only [byte_step tb] at w
+  obtain ⟨hr2, w⟩ := walk_if w (inL (by decide) hs) (sL24 _ rfl hs)
+  nrm at w hr2
+  have w := walk w (inL (by decide) hs) (sL25 _ rfl hs)
+  nrm at w
+  have w := walk w (inL (by decide) hs) (sL26 _ rfl hs)
+  nrm at w
+  obtain ⟨-, w⟩ := walk_if w (inL (by decide) hs) (sL27 _ rfl hs)
+  nrm at w
+  have w := walk w (inL (by decide) hs) (sL28 _ rfl hs)
+  nrm at w
+  simp only [byte_step tb] at w
+  obtain ⟨hr3, w⟩ := walk_if w (inL (by decide) hs) (sL29 _ rfl hs)
+  nrm at w hr3
+  have w := walk w (inL (by decide) hs) (sL30 _ rfl hs)
+  nrm at w
+  have w := walk w (inL (by decide) hs) (sL31 _ rfl hs)
+  nrm at w
+  obtain ⟨-, w⟩ := walk_if w (inL (by decide) hs) (sL32 _ rfl hs)
+  nrm at w
+  have w := walk w (inL (by decide) hs) (sL33 _ rfl hs)
+  nrm at w
+  simp only [byte_step tb] at w
+  obtain ⟨hr4, w⟩ := walk_if w (inL (by decide) hs) (sL34 _ rfl hs)
+  nrm at w hr4
+  have w := walk w (inL (by decide) hs) (sL35 _ rfl hs)
+  nrm at w
+  have w := walk w (inL (by decide) hs) (sL36 _ rfl hs)
+  nrm at w
+  obtain ⟨-, w⟩ := walk_if w (inL (by decide) hs) (sL37 _ rfl hs)
+  nrm at w
+  have w := walk w (inL (by decide) hs) (sL38 _ rfl hs)
+  nrm at w
+  simp only [byte_step tb] at w
+  obtain ⟨hr5, w⟩ := walk_if w (inL (by decide) hs) (sL39 _ rfl hs)
+  nrm at w hr5
+  have w := walk w (inL (by decide) hs) (sL40 _ rfl hs)
+  nrm at w
+  have w := walk w (inL (by decide) hs) (sL41 _ rfl hs)
+  nrm at w
+  obtain ⟨-, w⟩ := walk_if w (inL (by decide) hs) (sL42 _ rfl hs)
+  nrm at w
+  have w := walk w (inL (by decide) hs) (sL43 _ rfl hs)
+  nrm at w
+  simp only [byte_step tb] at w
+  obtain ⟨hr6, w⟩ := walk_if w (inL (by decide) hs) (sL44 _ rfl hs)
+  nrm at w hr6
+  have w := walk w (inL (by decide) hs) (sL45 _ rfl hs)
+  nrm at w
+  have w := walk w (inL (by decide) hs) (sL46 _ rfl hs)
+  nrm at w
+  obtain ⟨-, w⟩ := walk_if w (inL (by decide) hs) (sL47 _ rfl hs)
+  nrm at w
+  have w := walk w (inL (by decide) hs) (sL48 _ rfl hs)
+  nrm at w
+  simp only [byte_step tb] at w
+  obtain ⟨hr7, w⟩ := walk_if w (inL (by decide) hs) (sL49 _ rfl hs)
+  nrm at w hr7
+  have w := walk w (inL (by decide) hs) (sL50 _ rfl hs)
+  nrm at w
+  have w := walk w (inL (by decide) hs) (sL51 _ rfl hs)
+  nrm at w
+  obtain ⟨-, w⟩ := walk_if w (inL (by decide) hs) (sL52 _ rfl hs)
+  nrm at w
+  have w := walk w (inL (by decide) hs) (sL53 _ rfl hs)
+  nrm at w
+  have w := walk w (inL (by decide) hs) (sL54 _ rfl hs)
+  nrm at w
+  have w := walk w (inL (by decide) hs) (sL55 _ rfl hs)
+  nrm at w
+  simp only [byte_step tb] at w
+  have hr8 := canRead8 hr0 hr1 hr2 hr3 hr4 hr5 hr6 hr7
+  refine fwd_if (by simpa using hr8) Seg.start (sR12 _ rfl hs) ?_
+  nrm
+  refine fwd (inR (by decide) hs) (sR13 _ rfl hs) ?_
+  nrm
+  refine fwd (inR (by decide) hs) (sR14 _ rfl hs) ?_
+  nrm
+  refine fwd (inR (by decide) hs) (sR15 _ rfl hs) ?_
+  nrm
+  simp only [sw_sw, BitVec.add_zero] at w
+  simp only [crc32x_eq, read64_bytes, crcBytes, List.foldl_cons, List.foldl_nil]
+  rcases walk_ite w (inL (by decide) hs) (sL56 _ rfl hs) with ⟨hc, w⟩ | ⟨hc, w⟩
+  · nrm at w hc
+    have e := walk_end w (outL (by decide))
+      (fun h => by have := (St_inj h).2.2.2.2.2.2; simp at this)
+    subst e
+    refine fwd_pos (by simpa using hc) (inR (by decide) hs) (sR16 _ rfl hs) ?_
+    nrm
+    refine fwd_end (outR (by decide))
+      (fun h => by have := (St_inj h).2.2.2.2.2.2; simp at this) ?_
+    exact .inr (.inl ⟨b, _, _, _, _, _, _, _, _, hb, rfl, rfl⟩)
+  · nrm at w hc
+    have w := walk w (inL (by decide) hs) (sL57 _ rfl hs)
+    nrm at w
+    have e := walk_end w (outL (by decide)) (fun h => by have := (St_inj h).1; simp at this)
+    subst e
+    refine fwd_neg (by simpa using hc) (inR (by decide) hs) (sR16 _ rfl hs) ?_
+    nrm
+    refine fwd_end (outR (by decide)) (fun h => by have := (St_inj h).1; simp at this) ?_
+    exact .inr (.inr (.inl ⟨b, _, _, _, _, _, _, _, _, hb, rfl, rfl⟩))
 
+/-! ## Segment T: `cbz x19, D` on both sides -/
+
+theorem seg_T {l r : Arm64.State} (h : Cut 0x21cbf4#64 0x21cb50#64 l r) : SegOk l r := by
+  obtain ⟨b, fl, x8, x9, x10, x19, x20, a, c, hb, rfl, rfl⟩ := h
+  intro l' run
+  have hs := hb.live
+  rcases walk_ite run Seg.start (sL58 _ rfl hs) with ⟨hc, w⟩ | ⟨hc, w⟩
+  · nrm at w hc
+    have e := walk_end w (outL (by decide)) (fun h => by have := (St_inj h).1; simp at this)
+    subst e
+    refine fwd_pos (by simpa using hc) Seg.start (sR17 _ rfl hs) ?_
+    nrm
+    refine fwd_end (outR (by decide)) (fun h => by have := (St_inj h).1; simp at this) ?_
+    exact .inr (.inr (.inr (.inr (.inl ⟨b, _, _, _, _, _, _, _, _, hb, rfl, rfl⟩))))
+  · nrm at w hc
+    have e := walk_end w (outL (by decide)) (fun h => by have := (St_inj h).1; simp at this)
+    subst e
+    refine fwd_neg (by simpa using hc) Seg.start (sR17 _ rfl hs) ?_
+    nrm
+    refine fwd_end (outR (by decide)) (fun h => by have := (St_inj h).1; simp at this) ?_
+    exact .inr (.inr (.inr (.inl ⟨b, _, _, _, _, _, _, _, _, hb, rfl, rfl⟩)))
+
+/-! ## Segment H1: one byte through the table against one `crc32b` -/
+
+theorem seg_H1 {l r : Arm64.State} (h : Cut 0x21cbf8#64 0x21cb54#64 l r) : SegOk l r := by
+  obtain ⟨b, fl, x8, x9, x10, x19, x20, a, c, hb, rfl, rfl⟩ := h
+  intro l' run
+  have hs := hb.live
+  have tb := hb.table
+  obtain ⟨hr, w⟩ := walk_if run Seg.start (sL59 _ rfl hs)
+  nrm at w hr
+  have w := walk w (inL (by decide) hs) (sL60 _ rfl hs)
+  nrm at w
+  have w := walk w (inL (by decide) hs) (sL61 _ rfl hs)
+  nrm at w
+  have w := walk w (inL (by decide) hs) (sL62 _ rfl hs)
+  nrm at w
+  obtain ⟨-, w⟩ := walk_if w (inL (by decide) hs) (sL63 _ rfl hs)
+  nrm at w
+  have w := walk w (inL (by decide) hs) (sL64 _ rfl hs)
+  nrm at w
+  simp only [byte_step tb] at w
+  refine fwd_if (by simpa using hr) Seg.start (sR18 _ rfl hs) ?_
+  nrm
+  refine fwd (inR (by decide) hs) (sR19 _ rfl hs) ?_
+  nrm
+  refine fwd (inR (by decide) hs) (sR20 _ rfl hs) ?_
+  nrm
+  simp only [crc32b_eq, sw_sw8]
+  rcases walk_ite w (inL (by decide) hs) (sL65 _ rfl hs) with ⟨hc, w⟩ | ⟨hc, w⟩
+  · nrm at w hc
+    have e := walk_end w (outL (by decide))
+      (fun h => by have := (St_inj h).2.2.2.2.2.2; simp at this)
+    subst e
+    refine fwd_pos (by simpa using hc) (inR (by decide) hs) (sR21 _ rfl hs) ?_
+    nrm
+    refine fwd_end (outR (by decide))
+      (fun h => by have := (St_inj h).2.2.2.2.2.2; simp at this) ?_
+    exact .inr (.inr (.inr (.inl ⟨b, _, _, _, _, _, _, _, _, hb, rfl, rfl⟩)))
+  · nrm at w hc
+    have e := walk_end w (outL (by decide)) (fun h => by have := (St_inj h).1; simp at this)
+    subst e
+    refine fwd_neg (by simpa using hc) (inR (by decide) hs) (sR21 _ rfl hs) ?_
+    nrm
+    refine fwd_end (outR (by decide)) (fun h => by have := (St_inj h).1; simp at this) ?_
+    exact .inr (.inr (.inr (.inr (.inl ⟨b, _, _, _, _, _, _, _, _, hb, rfl, rfl⟩))))
+
+end NoCompiler.Unzip.Code

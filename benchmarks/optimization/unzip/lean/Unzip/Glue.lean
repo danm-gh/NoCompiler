@@ -44,6 +44,18 @@ theorem byte_step {m : Memory} {x0 : BitVec 64} (tok : TableOk m x0) (x8 : BitVe
   rw [tok _ hlt, ← crcByte_table, BitVec.toNat_setWidth,
     Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le (BitVec.isLt _) (by decide))]
 
+@[simp] theorem sw_sw (x : BitVec 32) : (x.setWidth 64).setWidth 32 = x := by
+  apply BitVec.eq_of_toNat_eq
+  simp only [BitVec.toNat_setWidth]
+  have := x.isLt
+  omega
+
+@[simp] theorem sw_sw8 (x : BitVec 8) : (x.setWidth 64).setWidth 8 = x := by
+  apply BitVec.eq_of_toNat_eq
+  simp only [BitVec.toNat_setWidth]
+  have := x.isLt
+  omega
+
 /-- A 64-bit load is its eight bytes, least significant first. -/
 theorem read64_bytes (m : Memory) (a : BitVec 64) :
     (List.range 8).map (fun i => (m.read64 a >>> (8 * i)).setWidth 8) =
