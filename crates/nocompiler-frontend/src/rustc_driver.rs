@@ -22,7 +22,7 @@ use rustc_interface::interface::Compiler;
 use rustc_middle::mir::TerminatorKind;
 use rustc_middle::mono::MonoItem;
 use rustc_middle::ty::{self, Instance, Ty, TyCtxt, TypingEnv};
-use rustc_target::callconv::PassMode;
+use rustc_target::callconv::{ArgAttributes, ArgExtension, PassMode};
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::process::ExitCode;
@@ -213,8 +213,29 @@ fn capture_abi<'tcx>(
     for (index, arg) in abi.args.iter().enumerate() {
         let arg_ty = arg.layout.ty;
         let arg_desc = match (&arg.mode, arg_ty.kind()) {
-            (PassMode::Direct(_), _) if register_integer(arg_ty).is_some() => {
-                abi::Arg::Int(register_integer(arg_ty).unwrap())
+            (PassMode::Direct(attrs), _) if register_integer(arg_ty).is_some() => {
+                let mut int = register_integer(arg_ty).unwrap();
+                if target != abi::Target::Riscv64 && int.bits < target.word_bits() {
+                    int = match attrs {
+                        ArgAttributes {
+                            arg_ext: ArgExtension::Zext,
+                            ..
+                        } => abi::Int {
+                            bits: int.bits,
+                            signed: false,
+                        },
+                        ArgAttributes {
+                            arg_ext: ArgExtension::Sext,
+                            ..
+                        } => abi::Int {
+                            bits: int.bits,
+                            signed: true,
+                        },
+                        // Upper register bits are unspecified without an ABI extension.
+                        _ => abi::Int::signed_word(target),
+                    };
+                }
+                abi::Arg::Int(int)
             }
             (PassMode::Direct(_), ty::RawPtr(..)) => abi::Arg::Ptr,
             (PassMode::Direct(_), _) if arg_ty.is_box() => {

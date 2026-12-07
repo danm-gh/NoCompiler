@@ -83,6 +83,7 @@ pub fn compile(args: &ClangArgs, debug: bool, dir: &Path, target: Target) -> Res
         llvm_hints: llvm::capture(&sysroot, &llvm_bin, &ir, dir, target)?,
         image,
         version: version.lines().next().unwrap_or_default().into(),
+        target_triple: target.clang_target().into(),
     })
 }
 

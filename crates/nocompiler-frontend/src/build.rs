@@ -32,6 +32,8 @@ pub struct Build {
     pub image: PathBuf,
     pub symbols: Symbols,
     pub version: String,
+    /// Resolved target triple used by the build.
+    pub target_triple: String,
     pub llvm_hints: crate::llvm::Hints,
     /// Functions the compiler marks as never returning to their caller.
     pub noreturn: std::collections::BTreeSet<String>,
@@ -113,6 +115,22 @@ pub fn toolchain() -> Result<(String, PathBuf, PathBuf)> {
     Ok((version, sysroot, bin))
 }
 
+/// Pick an installed rustup target triple matching `target`, or report how to install it.
+pub fn resolve_rust_target(sysroot: &Path, target: Target) -> Result<&'static str> {
+    let rustlib = sysroot.join("lib/rustlib");
+    for &candidate in target.rust_target_candidates() {
+        if rustlib.join(candidate).is_dir() {
+            return Ok(candidate);
+        }
+    }
+    let primary = target.rust_target();
+    Err(format!(
+        "Rust target {primary} is not installed for {TOOLCHAIN}; \
+         install it with `rustup +{TOOLCHAIN} target add {primary}`"
+    )
+    .into())
+}
+
 /// `order`: a file of symbols that the linker places first and in this order.
 pub fn compile(
     args: &RustArgs,
@@ -122,9 +140,9 @@ pub fn compile(
     order: Option<&Path>,
     target: Target,
 ) -> Result<Build> {
-    let rust_target = target.rust_target();
     let pin = format!("+{TOOLCHAIN}");
     let (version, sysroot, llvm_bin) = toolchain()?;
+    let rust_target = resolve_rust_target(&sysroot, target)?;
     let driver_source = dir.join("capture.rs");
     fs::write(&driver_source, include_str!("rustc_driver.rs"))?;
     fs::write(dir.join("capture_mir.rs"), include_str!("capture_mir.rs"))?;
@@ -263,6 +281,7 @@ pub fn compile(
         image,
         symbols,
         version: version.lines().next().unwrap_or_default().into(),
+        target_triple: rust_target.into(),
     })
 }
 

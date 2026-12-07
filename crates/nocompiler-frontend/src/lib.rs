@@ -624,7 +624,7 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
                 .ok_or("malformed MIR contract record")?;
                 let unsupported = unsupported_records(&dir.join("unsupported.tsv"))?;
                 let report = json!({
-                    "frontend":"rust", "target":target.rust_target(), "profile":rust.profile,
+                    "frontend":"rust", "target":image.target_triple, "profile":rust.profile,
                     "rustc_flags":build::flags(target, !args.no_source_trace),
                     "cargo":{"artifacts_file":"cargo-build.json","package":rust.package,"binary":rust.bin,
                              "features":rust.features,"default_features":!rust.no_default_features,

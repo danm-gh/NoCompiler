@@ -85,12 +85,17 @@ impl Target {
         }
     }
 
-    /// Rust target triple for Cargo builds.
+    /// Default Rust target triple for Cargo builds.
     pub fn rust_target(self) -> &'static str {
+        self.rust_target_candidates()[0]
+    }
+
+    /// Rust target triples accepted for this ISA, in preference order.
+    pub fn rust_target_candidates(self) -> &'static [&'static str] {
         match self {
-            Self::Riscv64 => "riscv64imac-unknown-none-elf",
-            Self::Aarch64 => "aarch64-unknown-none-softfloat",
-            Self::Thumb => "thumbv7em-none-eabihf",
+            Self::Riscv64 => &["riscv64imac-unknown-none-elf"],
+            Self::Aarch64 => &["aarch64-unknown-none-softfloat", "aarch64-unknown-none"],
+            Self::Thumb => &["thumbv7em-none-eabihf", "thumbv7em-none-eabi"],
         }
     }
 
