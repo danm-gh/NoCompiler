@@ -1,4 +1,5 @@
 import NoCompiler.Shared.Access
+import NoCompiler.Generic.TypedSlots
 import NoCompiler.Shared.BV
 import NoCompiler.Shared.Flags
 import NoCompiler.ISA.Armv7EM.Typed.Checker
@@ -272,9 +273,7 @@ structure Holds (f : Fn) (E : Env32) (S : Ty) (s : State) (ι : Val) : Prop wher
   regs : Generic.Typed.RegsHold S.regs s.reg ι
   facts : Generic.Typed.FactsHold S.facts ι
   flags : ∀ fl, S.flags = some fl → FlagsHold fl s ι
-  slots4 : ∀ p ∈ S.slots4,
-    -(Int.ofNat f.sig.stack) ≤ p.1 ∧ p.1 + 4 ≤ 0 ∧ p.1 % 4 = 0 ∧
-    HasInt32 ι (read32 s.mem (E.s0.reg Reg4.sp + BitVec.ofInt 32 p.1)) p.2
+  slots4 : Generic.Typed.SlotsHold 32 4 4 f.sig.stack (E.s0.reg Reg4.sp) s.mem S.slots4 ι
   frame : Frame ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) E.s0.mem s.mem
   fld : ∀ g ∈ S.fld, FieldOk f.sig ι s.mem g
 
@@ -661,7 +660,8 @@ theorem sub_sound {f : Fn} {E : Env32} {S S' : Ty} {θ : Subst} {s : State} {ι 
       obtain ⟨h1, h2, h3, h4⟩ := h.slots4 (c, e) (lookup_mem hlook)
       have h4' := hasInt32_of_eqMod32 h4 (ent_sound hs ι hH)
       refine ⟨h1, h2, h3, ?_⟩
-      unfold HasInt32 at h4' ⊢
+      unfold HasInt32 at h4'
+      unfold Shared.HasIntW
       simpa [IExpr.eval_subst] using h4'
   · intro g' hg'
     obtain ⟨g, hg, hgm⟩ := List.any_eq_true.1 (hfld g' hg')
@@ -1132,43 +1132,6 @@ theorem stackOffset_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
 
 /-! ## Memory read/write roundtrip and slot preservation lemmas -/
 
-theorem read32_writeLE4 (m : Addr32 → Byte) (a : Addr32) (v : Word32) :
-    read32 (writeLE m a v.toNat 4) a = v := by
-  apply BitVec.eq_of_toNat_eq
-  unfold read32
-  rw [readLE_writeLE_same m a v.toNat (n := 4) (by decide)]
-  simp only [BitVec.toNat_ofNat]
-  have hlt : v.toNat < 2 ^ 32 := v.isLt
-  have hpow : 256 ^ 4 = 2 ^ 32 := by decide
-  rw [hpow, Nat.mod_eq_of_lt hlt, Nat.mod_eq_of_lt hlt]
-
-theorem read32_writeLE_disj {m : Addr32 → Byte} {a b : Addr32} {v : Nat} {w : Nat}
-    (hdisj : ∀ i < 4, ∀ j < w, b + BitVec.ofNat 32 i ≠ a + BitVec.ofNat 32 j) :
-    read32 (writeLE m a v w) b = read32 m b := by
-  have hbyte : ∀ x, (∀ j < w, x ≠ a + BitVec.ofNat 32 j) → writeLE m a v w x = m x := by
-    intro x hne
-    apply writeLE_other
-    apply Nat.le_of_not_lt
-    intro hlt
-    have hxa : x = a + BitVec.ofNat 32 (x - a).toNat := by
-      rw [BitVec.ofNat_toNat]; bv_omega
-    exact hne (x - a).toNat hlt hxa
-  have go : ∀ k (c : Addr32), (∀ i < k, ∀ j < w, c + BitVec.ofNat 32 i ≠ a + BitVec.ofNat 32 j) →
-      readLE (writeLE m a v w) c k = readLE m c k := by
-    intro k
-    induction k with
-    | zero => intro _ _; rfl
-    | succ k ih =>
-      intro c hc
-      have h0 : writeLE m a v w c = m c := hbyte c fun j hj => by simpa using hc 0 (Nat.zero_lt_succ k) j hj
-      have h1 := ih (c + 1#32) fun i hi j hj => by
-        have := hc (i + 1) (Nat.succ_lt_succ hi) j hj
-        have heq : c + BitVec.ofNat 32 (i + 1) = (c + 1#32) + BitVec.ofNat 32 i := by bv_omega
-        rwa [heq] at this
-      simp [readLE, h0, h1]
-  unfold read32
-  rw [go 4 b hdisj]
-
 theorem cap_write_disj_slot {f : Fn} {E : Env32} {a : Addr32} {w : Nat} {c : Int}
     (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
     (hb : ∃ b ∈ f.sig.borrow, ∀ j < w, Shared.CapW.fp E.ιp E.F b.cap (a + BitVec.ofNat 32 j))
@@ -1201,45 +1164,6 @@ theorem cap_write_disj_slot {f : Fn} {E : Env32} {a : Addr32} {w : Nat} {c : Int
   have hdisj := hpre.2.2.2.2.1 b.cap (List.mem_append_left _ (List.mem_map.2 ⟨b, hbm, rfl⟩))
     (a + BitVec.ofNat 32 j) (hfp j hj)
   exact hdisj (heq ▸ hmemStack)
-
-theorem stack_off_disj {f : Fn} {E : Env32} {c d : Int} {w : Nat}
-    (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
-    (hc1 : -(Int.ofNat f.sig.stack) ≤ c) (hc2 : c + 4 ≤ 0)
-    (hd1 : -(Int.ofNat f.sig.stack) ≤ d) (hd2 : d + Int.ofNat w ≤ 0)
-    (hsep : c + 4 ≤ d ∨ d + Int.ofNat w ≤ c) :
-    ∀ i < 4, ∀ j < w,
-      (E.s0.reg Reg4.sp + BitVec.ofInt 32 c) + BitVec.ofNat 32 i ≠
-      (E.s0.reg Reg4.sp + BitVec.ofInt 32 d) + BitVec.ofNat 32 j := by
-  intro i hi j hj heq
-  have hst := hpre.2.2.2.2.2
-  have hspLt := (E.s0.reg Reg4.sp).isLt
-  simp only [Int.ofNat_eq_natCast] at hc1 hd1 hd2 hsep
-  have hci : BitVec.ofInt 32 c + BitVec.ofNat 32 i = BitVec.ofInt 32 (c + (i : Int)) := by
-    apply BitVec.eq_of_toNat_eq
-    simp only [BitVec.toNat_add, BitVec.toNat_ofInt, BitVec.toNat_ofNat]
-    have ha : ((c % (2 ^ 32 : Int)).toNat : Int) = c % (2 ^ 32 : Int) :=
-      Int.toNat_of_nonneg (Int.emod_nonneg _ (by decide))
-    have hb : (((c + (i : Int)) % (2 ^ 32 : Int)).toNat : Int) = (c + (i : Int)) % (2 ^ 32 : Int) :=
-      Int.toNat_of_nonneg (Int.emod_nonneg _ (by decide))
-    omega
-  have hdj : BitVec.ofInt 32 d + BitVec.ofNat 32 j = BitVec.ofInt 32 (d + (j : Int)) := by
-    apply BitVec.eq_of_toNat_eq
-    simp only [BitVec.toNat_add, BitVec.toNat_ofInt, BitVec.toNat_ofNat]
-    have ha : ((d % (2 ^ 32 : Int)).toNat : Int) = d % (2 ^ 32 : Int) :=
-      Int.toNat_of_nonneg (Int.emod_nonneg _ (by decide))
-    have hb : (((d + (j : Int)) % (2 ^ 32 : Int)).toNat : Int) = (d + (j : Int)) % (2 ^ 32 : Int) :=
-      Int.toNat_of_nonneg (Int.emod_nonneg _ (by decide))
-    omega
-  have hdiff : BitVec.ofInt 32 (c + (i : Int)) = BitVec.ofInt 32 (d + (j : Int)) := by
-    rw [← hci, ← hdj]
-    bv_omega
-  have htonat := congrArg BitVec.toNat hdiff
-  simp only [BitVec.toNat_ofInt] at htonat
-  have h1 : (((c + (i : Int)) % (2 ^ 32 : Int)).toNat : Int) = (c + (i : Int)) % (2 ^ 32 : Int) :=
-    Int.toNat_of_nonneg (Int.emod_nonneg _ (by decide))
-  have h2 : (((d + (j : Int)) % (2 ^ 32 : Int)).toNat : Int) = (d + (j : Int)) % (2 ^ 32 : Int) :=
-    Int.toNat_of_nonneg (Int.emod_nonneg _ (by decide))
-  omega
 
 /-! ## Edge + rank soundness -/
 

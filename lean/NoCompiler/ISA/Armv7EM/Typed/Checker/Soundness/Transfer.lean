@@ -125,11 +125,8 @@ theorem loadSlot_sound {f : Fn} {E : Env32} {S : Ty} {ι : Val}
     | some c =>
       simp [Fn.loadSlot, hw, hs] at hc
       have heq := (stackOffset_sound sf h ha hs).1
-      have hslot := h.slots4 (c, e) (lookup_mem hc)
-      obtain ⟨n, al, sign⟩ := acc
-      change n = 4 at hw
-      subst n
-      cases sign <;> simpa [heq, Shared.loadVal, read32, unview] using hslot.2.2.2
+      rw [heq]
+      exact Generic.Typed.SlotsHold.load (by decide) h.slots4 (lookup_mem hc) hw
   · simp [Fn.loadSlot, hw] at hc
 
 /-- A field-backed load reads the tracked field value. -/

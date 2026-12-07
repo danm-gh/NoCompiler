@@ -1,5 +1,6 @@
 import NoCompiler.Generic.TypedMemory
 import NoCompiler.Shared.Cap
+import NoCompiler.Shared.MOp
 
 /-!
 M6 (docs/implementation/layered-soundness.md): the stack slots of the shared typed state, for
@@ -151,5 +152,29 @@ theorem SlotsHold.set_write {k align stack : Nat} (hkw : 8 * k = w) {sp0 : BitVe
       BitVec.setWidth_eq]
     exact hv
   · exact h.keep_write hst hc1 hc2 p hkept
+
+/-- The slots hold under any valuation that agrees on their values. -/
+theorem SlotsHold.congr {k align stack : Nat} {sp0 : BitVec w} {m : BitVec w → Byte}
+    {slots : Slots Int} {ι ι' : Val} (h : SlotsHold w k align stack sp0 m slots ι)
+    (he : ∀ p ∈ slots, p.2.eval ι' = p.2.eval ι) : SlotsHold w k align stack sp0 m slots ι' := by
+  intro p hp
+  obtain ⟨h1, h2, h3, h4⟩ := h p hp
+  refine ⟨h1, h2, h3, ?_⟩
+  unfold HasIntW at h4 ⊢; rw [he p hp]; exact h4
+
+/-- A word load of a slot reads the slot's value (signed or not: the slot is a machine word). -/
+theorem SlotsHold.load {k align stack : Nat} (hkw : 8 * k = w) {sp0 : BitVec w}
+    {m : BitVec w → Byte} {slots : Slots Int} {ι : Val}
+    (h : SlotsHold w k align stack sp0 m slots ι) {c : Int} {e : IExpr} (hp : (c, e) ∈ slots)
+    {acc : Shared.Access} (hn : acc.bytes = k) :
+    HasIntW w ι (Shared.loadVal m acc (sp0 + BitVec.ofInt w c)) e := by
+  have h3 := (h _ hp).2.2.2
+  unfold readW at h3
+  unfold Shared.loadVal
+  simp only [hn]
+  split
+  · subst hkw
+    rw [hn, BitVec.signExtend_eq]; exact h3
+  · exact h3
 
 end NoCompiler.Generic.Typed

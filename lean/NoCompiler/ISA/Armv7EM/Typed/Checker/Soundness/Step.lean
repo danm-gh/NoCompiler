@@ -328,10 +328,8 @@ theorem Holds.reval {f : Fn} {E : Env32} {S : Ty} {s : State} {ι ι' : Val}
     have eb := IExpr.eval_congr_vars fl.b (fun v hv => hge1 v ((hmv.2.2.1 fl hfl).2 v hv))
     exact ⟨va, vb, by unfold HasInt32 at hva ⊢; rwa [ea],
       by unfold HasInt32 at hvb ⊢; rwa [eb], hN, hZ, hC, hV⟩
-  · intro p hp
-    obtain ⟨h1, h2, h3, h4⟩ := h.slots4 p hp
-    have heq := IExpr.eval_congr_vars p.2 (fun v hv => hge1 v (hmv.2.2.2.1 p hp v hv))
-    exact ⟨h1, h2, h3, by unfold HasInt32 at h4 ⊢; rwa [heq]⟩
+  · exact h.slots4.congr fun p hp =>
+      IExpr.eval_congr_vars p.2 (fun v hv => hge1 v (hmv.2.2.2.1 p hp v hv))
   · intro g hg
     refine FieldOk.transfer (g := g) (fun b hb x hx => hgeF x (sf.paramsFresh x (sf.sigF.borrowVars b hb x hx)))
       rfl rfl rfl ?_ (h.fld g hg)
@@ -700,12 +698,10 @@ theorem Holds.writeMem_cap {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
   regs := h.regs
   facts := h.facts
   flags := h.flags
-  slots4 := fun p hp => by
-    obtain ⟨hc1, hc2, hc4, hval⟩ := h.slots4 p hp
-    refine ⟨hc1, hc2, hc4, ?_⟩
-    have hneq := cap_write_disj_slot hpre hdisj hc1 hc2
-    have heq := read32_writeLE_disj (m := s.mem) (v := val) hneq
-    simpa [State.setMem, heq] using hval
+  slots4 := by
+    obtain ⟨b, hbm, hfp⟩ := hdisj
+    exact h.slots4.write_far hpre.2.2.2.2.2 fun j hj => hpre.2.2.2.2.1 b.cap
+      (List.mem_append_left _ (List.mem_map.2 ⟨b, hbm, rfl⟩)) _ (hfp j hj)
   frame := fun x hnw => by
     simp only [State.setMem]
     rw [writeLE_other_of_ne s.mem a val w x (fun j hj heq => hnw (heq ▸ hperm j hj))]
@@ -745,13 +741,7 @@ theorem Holds.writeMem_killSlots {f : Fn} {E : Env32} {S : Ty} {s : State} {ι :
   regs := h.regs
   facts := h.facts
   flags := h.flags
-  slots4 := fun p hp => by
-    obtain ⟨hm, hsep⟩ := Generic.Typed.Slots.mem_keep.mp hp
-    obtain ⟨hp1, hp2, hp4, hval⟩ := h.slots4 p hm
-    refine ⟨hp1, hp2, hp4, ?_⟩
-    have hneq := stack_off_disj hpre hp1 hp2 hc1 hc2 hsep
-    have heq := read32_writeLE_disj (m := s.mem) (v := val) hneq
-    simpa [State.setMem, heq] using hval
+  slots4 := h.slots4.keep_write hpre.2.2.2.2.2 hc1 hc2
   frame := fun x hnw => by
     simp only [State.setMem]
     rw [writeLE_other_of_ne s.mem _ val w x (fun j hj heq => hnw (heq ▸ hperm j hj))]
@@ -775,18 +765,7 @@ theorem Holds.writeMem_setSlot4 {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : 
   regs := h.regs
   facts := h.facts
   flags := h.flags
-  slots4 := fun p hp => by
-    change p ∈ (c, e) :: Generic.Typed.Slots.keep S.slots4 4 c (c + 4) at hp
-    rcases List.mem_cons.mp hp with rfl | hkept
-    · refine ⟨hc1, hc2, hc4, ?_⟩
-      have hread := read32_writeLE4 s.mem (E.s0.reg Reg4.sp + BitVec.ofInt 32 c) v
-      simpa [State.setMem, hread] using hv
-    · obtain ⟨hm, hsep⟩ := Generic.Typed.Slots.mem_keep.mp hkept
-      obtain ⟨hp1, hp2, hp4, hval⟩ := h.slots4 p hm
-      refine ⟨hp1, hp2, hp4, ?_⟩
-      have hneq := stack_off_disj hpre hp1 hp2 hc1 hc2 hsep
-      have heq := read32_writeLE_disj (m := s.mem) (v := v.toNat) hneq
-      simpa [State.setMem, heq] using hval
+  slots4 := h.slots4.set_write (by decide) hpre.2.2.2.2.2 hc1 hc2 hc4 hv
   frame := fun x hnw => by
     simp only [State.setMem]
     rw [writeLE_other_of_ne s.mem _ v.toNat 4 x (fun j hj heq => hnw (heq ▸ hperm j hj))]
@@ -1680,9 +1659,9 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
           rw [BitVec.toNat_sub, BitVec.toNat_sub, BitVec.toNat_ofNat,
             Nat.mod_eq_of_lt hσgLt, hltAddr] at hxr
           omega
-      have hreadEq : read32 s2.mem (E.s0.reg Reg4.sp + BitVec.ofInt 32 p.1) =
-          read32 s.mem (E.s0.reg Reg4.sp + BitVec.ofInt 32 p.1) := by
-        unfold read32
+      have hreadEq : Shared.readW 32 4 s2.mem (E.s0.reg Reg4.sp + BitVec.ofInt 32 p.1) =
+          Shared.readW 32 4 s.mem (E.s0.reg Reg4.sp + BitVec.ofInt 32 p.1) := by
+        unfold Shared.readW
         congr 1
         apply readLE_congr (n := 4)
         intro j hj
@@ -1690,7 +1669,7 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
       rw [hreadEq]
       have heq := IExpr.eval_congr_vars p.2 (fun w hw =>
         hlow2 w (Nat.lt_of_lt_of_le (Nat.lt_succ_of_le (S.maxVar_bound.2.2.2.1 p hpm w hw)) hx0S))
-      unfold HasInt32 at hval ⊢; rwa [heq]
+      unfold Shared.HasIntW at hval ⊢; rwa [heq]
     · intro x hnw
       have hnwG : ¬ ((Sig32.spec σg E.T).perm (ιg, E.F) s1).writable x := fun hw => hnw (hPermLe.2 x hw)
       rw [hFrameG x hnwG, hs1_mem]
