@@ -396,10 +396,12 @@ pub enum Unsupported {
     StackArguments,
     /// The optimized assembly gives the function internal linkage.
     InternalLinkage,
+    /// The compiled function uses an instruction outside the target checker's grammar.
+    Instruction,
 }
 
 impl Unsupported {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::NotFound,
         Self::Ambiguous,
         Self::Symbol,
@@ -408,6 +410,7 @@ impl Unsupported {
         Self::Result,
         Self::StackArguments,
         Self::InternalLinkage,
+        Self::Instruction,
     ];
     pub fn code(self) -> &'static str {
         match self {
@@ -419,6 +422,7 @@ impl Unsupported {
             Self::Result => "result",
             Self::StackArguments => "stack_arguments",
             Self::InternalLinkage => "internal_linkage",
+            Self::Instruction => "unsupported_instruction",
         }
     }
     pub fn parse(code: &str) -> Option<Self> {

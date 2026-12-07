@@ -543,13 +543,25 @@ fn refine_invariants(
             command.arg("--image").arg(image);
             command.arg("--lean-dir").arg(lean_dir);
         }
-        let (output, attempt) = checker_attempt(command.stdout(Stdio::null()), dir, false)?;
+        let (output, attempt) = checker_attempt(
+            command.stdout(Stdio::null()).stderr(Stdio::piped()),
+            dir,
+            false,
+        )?;
         let ledger = attempt.path().join("ledger.json");
+        let stderr_text = String::from_utf8_lossy(&output.stderr);
+        if target == Target::Thumb
+            && output.status.code() == Some(1)
+            && !ledger.is_file()
+            && let Some((synthesized, _)) = parse_thumb_rejection(&stderr_text, &source)
+        {
+            write_json(&ledger, &synthesized)?;
+        }
         if !matches!(output.status.code(), Some(0 | 1)) || !ledger.is_file() {
             return Err(format!(
                 "checker failed during invariant refinement ({}): {}",
                 output.status,
-                String::from_utf8_lossy(&output.stderr).trim()
+                stderr_text.trim()
             )
             .into());
         }
@@ -701,7 +713,7 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
     }
     let build_started = std::time::Instant::now();
     let mut source_requirements = BTreeMap::new();
-    let (image, targets, mut layouts, mir, unsupported, frontend_report, no_mir_hints) =
+    let (image, targets, mut layouts, mir, mut unsupported, frontend_report, no_mir_hints) =
         match frontend {
             Frontend::Rust(rust) => {
                 let mut image = build::compile(
@@ -905,6 +917,29 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
                 .join(", ")
         )
         .into());
+    }
+    if target == Target::Thumb {
+        // `thumb::parse` rejects the whole file on any unsupported instruction (such as `umull`
+        // or predicated `IT`-block mnemonics). Filter out unparseable selected functions here so
+        // sibling functions in the same run are still analyzed and checked.
+        let mut unparseable = BTreeMap::new();
+        for sym in selected.clone() {
+            let single = BTreeSet::from([sym.clone()]);
+            let (snippet, _) = select(&image.assembly, &single, target);
+            if let Err(err) = nocompiler_typed::thumb::parse::parse(&snippet) {
+                unparseable.insert(sym, err.msg);
+            }
+        }
+        if !unparseable.is_empty() {
+            for (path, sym) in &targets {
+                if let Some(msg) = unparseable.get(sym) {
+                    unsupported.insert(path.clone(), (abi::Unsupported::Instruction, msg.clone()));
+                }
+            }
+            selected.retain(|sym| !unparseable.contains_key(sym));
+            let (filtered, _) = select(&image.assembly, &selected, target);
+            body = filtered;
+        }
     }
     let mut funcs = arch::Program::parse_selected(&body, &selected, target);
     let declared_externs = match &args.extern_contracts {
@@ -1240,9 +1275,11 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
     let render_contracts = |selected_only: bool, signatures: &TextMap| -> String {
         let mut text = String::from(target.header_directive());
         for name in &contract_symbols {
-            if !selected_only || selected.contains(name) {
+            if (!selected_only || selected.contains(name))
+                && let Some(sig) = signatures.get(name)
+            {
                 let frame = stack.get(name).map(String::as_str).unwrap_or("stack 0");
-                text.push_str(&format!("{} {frame}\n", signatures[name]));
+                text.push_str(&format!("{sig} {frame}\n"));
             }
         }
         text.extend(external.values().map(String::as_str));
@@ -1386,6 +1423,69 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
                 );
             }
             report = serde_json::from_str(&fs::read_to_string(&attempt_ledger)?)?;
+            if target == Target::Thumb
+                && status == 1
+                && selected.len() > 1
+                && report["functions"]
+                    .as_array()
+                    .is_some_and(|fns| fns.len() < selected.len())
+            {
+                // `thumb/cli.rs` exits on the first rejected function without checking remaining
+                // functions in the file. Check independent remaining functions individually so
+                // every selected function receives its own verdict.
+                let checked_names: BTreeSet<String> = report["functions"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|item| item["name"].as_str().map(str::to_owned))
+                    .collect();
+                let mut merged = report["functions"].as_array().cloned().unwrap_or_default();
+                for sym in &selected {
+                    if checked_names.contains(sym) {
+                        continue;
+                    }
+                    let mut single_sigs = TextMap::new();
+                    if let Some(sig) = signatures.get(sym) {
+                        single_sigs.insert(sym.clone(), sig.clone());
+                    } else {
+                        continue;
+                    }
+                    let single_file = dir.join(format!("single-{sym}.s"));
+                    fs::write(&single_file, assemble(&single_sigs, &annotations))?;
+                    let mut sub = checker.command();
+                    sub.arg("check")
+                        .arg(&single_file)
+                        .args(["--target", target.as_str()])
+                        .arg("--image")
+                        .arg(&image.image)
+                        .arg("--lean-dir")
+                        .arg(&lean)
+                        .stderr(Stdio::piped());
+                    let (sub_out, sub_attempt) = checker_attempt(&mut sub, dir, false)?;
+                    let sub_ledger = sub_attempt.path().join("ledger.json");
+                    let sub_stdout = String::from_utf8_lossy(&sub_out.stdout);
+                    let sub_stderr = String::from_utf8_lossy(&sub_out.stderr);
+                    if !sub_stdout.is_empty() {
+                        checker_stdout.push_str(&sub_stdout);
+                    }
+                    if sub_out.status.code() == Some(1)
+                        && !sub_ledger.is_file()
+                        && let Some((syn, line)) = parse_thumb_rejection(&sub_stderr, &single_file)
+                    {
+                        write_json(&sub_ledger, &syn)?;
+                        checker_stdout.push_str(&line);
+                    }
+                    if sub_ledger.is_file()
+                        && let Ok(sub_rep) =
+                            serde_json::from_str::<Value>(&fs::read_to_string(&sub_ledger)?)
+                        && let Some(arr) = sub_rep["functions"].as_array()
+                    {
+                        merged.extend(arr.iter().cloned());
+                    }
+                    let _ = fs::remove_file(&single_file);
+                }
+                report["functions"] = json!(merged);
+            }
             if llvm_fallbacks.is_empty()
                 || report["global_errors"]
                     .as_array()

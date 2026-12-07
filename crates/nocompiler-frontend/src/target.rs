@@ -81,8 +81,15 @@ impl Target {
     /// Extra target-specific `llc` flags (after `-O3 --asm-verbose=false`).
     pub fn llc_flags(self) -> &'static [&'static str] {
         match self {
-            // Avoid 2-byte alignment padding NOPs in `.o` that `thumb::parse` ignores in `.s`.
-            Self::Thumb => &["-align-loops=1"],
+            // Avoid 2-byte alignment padding NOPs in `.o` that `thumb::parse` ignores in `.s`,
+            // suppress branch if-conversion (`IT` blocks with predicated mnemonics), and keep
+            // explicit `cmp` before conditional branches (the Thumb checker tracks flags on `cmp`).
+            Self::Thumb => &[
+                "-align-loops=1",
+                "-ifcvt-limit=0",
+                "-disable-early-ifcvt",
+                "-disable-peephole",
+            ],
             Self::Riscv64 | Self::Aarch64 => &[],
         }
     }
@@ -120,6 +127,12 @@ impl Target {
                 "force-frame-pointers=no",
                 "-C",
                 "llvm-args=-align-loops=1",
+                "-C",
+                "llvm-args=-ifcvt-limit=0",
+                "-C",
+                "llvm-args=-disable-early-ifcvt",
+                "-C",
+                "llvm-args=-disable-peephole",
             ]),
         }
         flags.extend([
