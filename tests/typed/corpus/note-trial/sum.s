@@ -16,7 +16,7 @@
 #:   out    a0: int
 #:   frame  32 slots 0, 8, 16, 24
 #:   stack  32
-#: fn _start [] borrow @data ↦ bytes[40] rw frame 32 slots 8, 16, 24 stack 32
+#: fn _start [] borrow @data ↦ bytes[40] rw frame 32 slots 8, 16, 24 stack 32 exits
 	.text
 	.attribute	4, 16
 	.file	"sum.c"
