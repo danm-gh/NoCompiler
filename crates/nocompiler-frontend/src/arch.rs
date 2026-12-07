@@ -5,7 +5,7 @@
 //! operations dispatch to the target's parser and analysis module.
 use crate::{
     a64_arch, abi::Layout, contract_ir::Summary, contracts, flow, heap, llvm, loops, memory,
-    target::Target,
+    target::Target, thumb_arch,
 };
 use nocompiler_typed::{
     a64, asm,
@@ -244,18 +244,7 @@ impl Program {
         match self {
             Self::Riscv64(funcs) => funcs.iter().flat_map(flow::calls).collect(),
             Self::Aarch64(funcs) => funcs.iter().flat_map(a64_arch::calls).collect(),
-            Self::Thumb(funcs) => funcs
-                .iter()
-                .flat_map(|f| {
-                    f.instrs.iter().filter_map(move |p| match &p.instr {
-                        thumb::parse::Instr::Bl { target } => Some((target.as_str(), false)),
-                        thumb::parse::Instr::B { target } if !f.labels.contains_key(target) => {
-                            Some((target.as_str(), true))
-                        }
-                        _ => None,
-                    })
-                })
-                .collect(),
+            Self::Thumb(funcs) => funcs.iter().flat_map(thumb_arch::calls).collect(),
         }
     }
 
@@ -282,18 +271,7 @@ impl Program {
             Self::Thumb(funcs) => funcs
                 .iter()
                 .find(|f| f.name == name)
-                .map(|f| {
-                    f.instrs
-                        .iter()
-                        .filter_map(|p| match &p.instr {
-                            thumb::parse::Instr::Bl { target } => Some((target.as_str(), false)),
-                            thumb::parse::Instr::B { target } if !f.labels.contains_key(target) => {
-                                Some((target.as_str(), true))
-                            }
-                            _ => None,
-                        })
-                        .collect()
-                })
+                .map(thumb_arch::calls)
                 .unwrap_or_default(),
         }
     }
@@ -326,20 +304,7 @@ impl Program {
             Self::Thumb(funcs) => funcs
                 .iter()
                 .find(|f| f.name == name)
-                .map(|f| {
-                    f.instrs
-                        .iter()
-                        .filter_map(|p| {
-                            if let thumb::parse::Instr::Bx { rm, .. } = p.instr
-                                && rm != 14
-                            {
-                                Some((p.line, Target::Thumb.reg_name(Reg(rm)), 0))
-                            } else {
-                                None
-                            }
-                        })
-                        .collect()
-                })
+                .map(thumb_arch::indirect_calls)
                 .unwrap_or_default(),
         }
     }
@@ -360,7 +325,7 @@ impl Program {
         match self {
             Self::Riscv64(funcs) => memory::requirements(funcs, raw, chc_solver),
             Self::Aarch64(funcs) => (a64_arch::requirements(funcs, raw), BTreeMap::new()),
-            Self::Thumb(_) => (BTreeMap::new(), BTreeMap::new()),
+            Self::Thumb(funcs) => (thumb_arch::requirements(funcs, raw), BTreeMap::new()),
         }
     }
 
@@ -371,7 +336,7 @@ impl Program {
         match self {
             Self::Riscv64(funcs) => memory::symbolic_requirements(funcs, layouts),
             Self::Aarch64(funcs) => a64_arch::symbolic_requirements(funcs, layouts),
-            Self::Thumb(_) => BTreeMap::new(),
+            Self::Thumb(funcs) => thumb_arch::symbolic_requirements(funcs, layouts),
         }
     }
 
@@ -384,7 +349,7 @@ impl Program {
         match self {
             Self::Riscv64(funcs) => memory::stack(funcs, requirements, budgets, target),
             Self::Aarch64(funcs) => a64_arch::stack(funcs, budgets),
-            Self::Thumb(_) => BTreeMap::new(),
+            Self::Thumb(funcs) => thumb_arch::stack(funcs, budgets),
         }
     }
 
@@ -400,6 +365,9 @@ impl Program {
             }
             (Self::Aarch64(funcs), Self::Aarch64(shims)) => {
                 a64_arch::discover_allocators(funcs, shims, linked, stack)
+            }
+            (Self::Thumb(funcs), Self::Thumb(shims)) => {
+                thumb_arch::discover_allocators(funcs, shims, linked, stack)
             }
             _ => heap::Specs::new(),
         }
@@ -429,7 +397,10 @@ impl Program {
                 .iter()
                 .find(|f| f.name == name)
                 .map(|func| a64_arch::affine_locations(func, entry, values)),
-            Self::Thumb(_) => None,
+            Self::Thumb(funcs) => funcs
+                .iter()
+                .find(|f| f.name == name)
+                .map(|func| thumb_arch::affine_locations(func, entry, values)),
         }
     }
 
@@ -450,7 +421,10 @@ impl Program {
                 .iter()
                 .find(|f| f.name == name)
                 .map(|func| a64_arch::annotate_loops(func, state, names, slices)),
-            Self::Thumb(_) => None,
+            Self::Thumb(funcs) => funcs
+                .iter()
+                .find(|f| f.name == name)
+                .map(|func| thumb_arch::annotate_loops(func, state, names, slices)),
         }
     }
 }

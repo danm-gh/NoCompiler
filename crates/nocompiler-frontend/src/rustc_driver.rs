@@ -555,7 +555,17 @@ fn main() -> ExitCode {
             abi::Target::Aarch64 => {
                 args.extend(["-C", "target-feature=-neon,-fp-armv8"].map(String::from));
             }
-            abi::Target::Thumb => {}
+            abi::Target::Thumb => {
+                args.extend(
+                    [
+                        "-C",
+                        "force-frame-pointers=no",
+                        "-C",
+                        "llvm-args=-align-loops=1",
+                    ]
+                    .map(String::from),
+                );
+            }
         }
         args.extend(["-C", "codegen-units=1", "--sysroot"].map(String::from));
         args.push(env::var("NOCOMPILER_RUST_SYSROOT").expect("rustc sysroot"));

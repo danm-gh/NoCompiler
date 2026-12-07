@@ -69,11 +69,21 @@ impl Target {
                 "-mcpu=cortex-m4",
                 "-mthumb",
                 "-mfloat-abi=soft",
+                "-fomit-frame-pointer",
                 "-fno-vectorize",
                 "-fno-slp-vectorize",
                 "-fno-unroll-loops",
                 "-fno-builtin",
             ],
+        }
+    }
+
+    /// Extra target-specific `llc` flags (after `-O3 --asm-verbose=false`).
+    pub fn llc_flags(self) -> &'static [&'static str] {
+        match self {
+            // Avoid 2-byte alignment padding NOPs in `.o` that `thumb::parse` ignores in `.s`.
+            Self::Thumb => &["-align-loops=1"],
+            Self::Riscv64 | Self::Aarch64 => &[],
         }
     }
 
@@ -105,7 +115,12 @@ impl Target {
         match self {
             Self::Riscv64 => flags.extend(["-C", "target-feature=-c,-zca"]),
             Self::Aarch64 => flags.extend(["-C", "target-feature=-neon,-fp-armv8"]),
-            Self::Thumb => {}
+            Self::Thumb => flags.extend([
+                "-C",
+                "force-frame-pointers=no",
+                "-C",
+                "llvm-args=-align-loops=1",
+            ]),
         }
         flags.extend([
             "-C",

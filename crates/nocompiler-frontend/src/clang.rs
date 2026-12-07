@@ -58,6 +58,7 @@ pub fn compile(args: &ClangArgs, debug: bool, dir: &Path, target: Target) -> Res
         build::output(
             Command::new(llvm_bin.join("llc"))
                 .args(["-O3", "--asm-verbose=false"])
+                .args(target.llc_flags())
                 .arg(format!("--filetype={kind}"))
                 .arg("-o")
                 .arg(path)
