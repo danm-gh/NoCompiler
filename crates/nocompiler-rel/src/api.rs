@@ -60,6 +60,52 @@ pub fn export(req: &ExportRequest) -> Result<Value, String> {
     args.generate()
 }
 
+/// `nocompiler export ORIG.elf[:FUNC] [CAND.s] -o OUT.lean`.
+#[derive(Clone, Debug)]
+pub struct ExportFileRequest {
+    /// `ORIG.elf:FUNC` or `ORIG.elf:START:END` (RV64, static).
+    pub target: String,
+    /// The candidate (typed assembly, `CAND.s[:FUNCTION]`); without one, the region's code,
+    /// domain and binding only.
+    pub candidate: Option<PathBuf>,
+    /// The Lean file to write.
+    pub out: PathBuf,
+    /// Its namespace (default: from the file's stem).
+    pub namespace: Option<String>,
+    /// The Lean project the checkers use.
+    pub lean_dir: PathBuf,
+    /// Work directory for the checkers' artifacts.
+    pub keep: Option<PathBuf>,
+}
+
+/// `nocompiler export`: one Lean file of definitions and the ELF binding
+/// (`l4gen/export.rs`), whatever the checkers say; the report names its constants.
+pub fn export_file(req: &ExportFileRequest) -> Result<Value, String> {
+    use crate::l4gen::export;
+    let ns = match &req.namespace {
+        Some(n) => {
+            export::check_namespace(n)?;
+            n.clone()
+        }
+        None => export::default_namespace(&req.out)?,
+    };
+    let Some(cand) = &req.candidate else {
+        return export::export_code(&req.target, &req.out, Some(&ns));
+    };
+    let args = crate::l4gen::L4Args {
+        region: req.target.clone(),
+        cand: cand.display().to_string(),
+        name: "Export".into(),
+        lean: req.lean_dir.clone(),
+        keep: req.keep.clone(),
+        export_only: true,
+        export_file: Some(req.out.clone()),
+        export_ns: ns,
+        ..Default::default()
+    };
+    args.generate()
+}
+
 /// The statement for `proof check … --for ORIG.elf:FUNC CAND.s`: exports the instance (as
 /// [`export`], name `Check<…>`, overwriting) and states its region obligation.
 pub fn expected_for(

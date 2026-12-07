@@ -32,10 +32,7 @@ theorem region_scan : scan4 (regionOk (fetchG getL 0x100000) [(0x100094, 12)] 0x
 
 theorem region_ok' : ∀ pc, (regionDL fnL []).mem pc → (pc - fnL.entry).toNat % 4 = 0 →
     regionOk imgL.fetch (regionDL fnL []) fnL.entry pc = true := by
-  intro pc hD ha
-  have hm := (region_mem pc).mp hD
-  rw [region_eq, fetchL, fnL_entry] at *
-  exact scan4_sound region_scan pc (by omega) ha
+  rw [region_eq, fetchL, fnL_entry]; exact scan4_region region_scan (by decide)
 
 theorem free_ok : freePre fnL.sig = true := by decide +kernel
 
@@ -43,12 +40,12 @@ theorem entry_mem : (regionDL fnL []).mem fnL.entry := by rw [region_eq, fnL_ent
 
 theorem zero_out : ¬ (regionDL fnL []).mem 0 := by rw [region_eq]; decide
 
+theorem entry_out : ¬ (regionDL fnL []).mem elfL.entry := by
+  rw [region_eq, show elfL.entry = 0x100078 from rfl]; decide
+
 theorem init_out {inL : Linux.Input} {chL : LinuxRV64.Choice} {fp : NoCompiler.Reg → Word} :
-    EntInv (regionDL fnL []) fnL.entry (initM elfL inL chL fp) := by
-  intro _ hD
-  have : (initM elfL inL chL fp).integer.pc = 0x100078 := rfl
-  rw [this, region_eq] at hD
-  exact absurd hD (by decide)
+    EntInv (regionDL fnL []) fnL.entry (initM elfL inL chL fp) :=
+  entInv_of_out entry_out
 
 /-- **H-entry**, from the checks, the strict scan, H-dyn and the input contracts H-call and
     H-callsp. -/
@@ -65,13 +62,8 @@ theorem noEcall_scan : scan2 (noEcall (fetchG getL 0x100000)) 0x100094 6 = true 
   decide +kernel
 
 theorem noEcall_ok : ∀ pc, (regionDL fnL []).mem pc → noEcall imgL.fetch pc = true := by
-  intro pc hD
-  have hm := (region_mem pc).mp hD
-  rw [fetchL]
-  by_cases ha : aligned pc 2
-  · refine scan2_sound noEcall_scan pc (by omega) ?_
-    simp only [aligned] at ha; bv_omega
-  · simp [noEcall, fetchG, ha]
+  rw [region_eq, fetchL]
+  exact scan2_region noEcall_scan (by decide) (by decide) fun _ => noEcall_fetchG_odd
 
 /-- **H-sys**, from environment locality (environment assumption) and the input contract
     H-sysmiss. -/

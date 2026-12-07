@@ -47,6 +47,7 @@ fn top_level_help_contains_only_top_level_commands() {
         [
             "safe",
             "equiv",
+            "export",
             "proof",
             "typed",
             "compile",

@@ -182,6 +182,12 @@ fn regrouped_commands_and_their_aliases() {
     assert_eq!(result["status"], "not-established");
     let result = report(&nc(&["proof", "export", "missing.elf:f", "c.s"], 3));
     assert_eq!(result["reason"], "invalid-input");
+    // `export` writes one Lean file: it needs `-o`, and a readable ELF.
+    nc(&["export", "a.elf:f"], 2);
+    let result = report(&nc(&["export", "missing.elf:f", "-o", "Gen.lean"], 3));
+    assert_eq!(result["reason"], "invalid-input");
+    let result = report(&nc(&["export", "missing.elf:f", "-o", "1x.lean"], 3));
+    assert_eq!(result["reason"], "invalid-input");
     nc(
         &[
             "proof",
@@ -1103,4 +1109,50 @@ fn safety_oracles_aarch64() {
     let report = oracle.prove(false, 0);
     assert_eq!(report["proof_attempt"]["status"], "proved");
     safety_evidence(&report, "answer", "total", "meets_answer", "Meets code");
+}
+
+/// T3: `nocompiler export` writes one Lean file with the ELF binding, without any checker.
+#[test]
+fn export_writes_definitions_and_the_binding() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let elf = root.join("examples/deploy/rv64-add3_l.elf");
+    let temp = Temp::new("export");
+    let one = temp.0.join("Add3.lean");
+    let r = report(&nc(
+        &[
+            "export",
+            &format!("{}:add3", elf.display()),
+            "-o",
+            one.to_str().unwrap(),
+        ],
+        0,
+    ));
+    assert_eq!(r["status"], "exported");
+    assert_eq!(r["binding"], "Add3.binding");
+    let text = std::fs::read_to_string(&one).unwrap();
+    assert!(text.starts_with("-- nocompiler-export: {"), "{text}");
+    assert!(
+        text.contains("def codeL : Code := ⟨0x100078#64, #["),
+        "{text}"
+    );
+    assert!(
+        text.contains("theorem binding : bindB imgL codeL = true"),
+        "{text}"
+    );
+    // Without `:FUNC`: every function symbol, in its own namespace.
+    let all = temp.0.join("All.lean");
+    let r = report(&nc(
+        &[
+            "export",
+            elf.to_str().unwrap(),
+            "-o",
+            all.to_str().unwrap(),
+            "--namespace",
+            "Add3All",
+        ],
+        0,
+    ));
+    assert_eq!(r["functions"][0]["namespace"], "Add3All.add3");
+    let text = std::fs::read_to_string(&all).unwrap();
+    assert!(text.contains("namespace add3"), "{text}");
 }
