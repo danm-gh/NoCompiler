@@ -149,6 +149,12 @@ theorem patch_get {b : ByteArray} {fo : Nat} {nb : List UInt8} (hs : fo + nb.len
     · rw [if_neg h2, if_neg (by omega)]
       congr 1; omega
 
+/-- A code's words as file bytes, little-endian (what the patch writes into the ELF). -/
+def codeLeBytes (c : Code) : List UInt8 :=
+  c.words.toList.flatMap fun w =>
+    [UInt8.ofNat w.toNat, UInt8.ofNat (w.toNat / 256), UInt8.ofNat (w.toNat / 65536),
+      UInt8.ofNat (w.toNat / 16777216)]
+
 /-- The ELF `elf` with its file bytes patched (segments, entry and headers unchanged). -/
 def patchElf (elf : Elf) (fo : Nat) (nb : List UInt8) : Elf := { elf with bytes := patchBytes elf.bytes fo nb }
 

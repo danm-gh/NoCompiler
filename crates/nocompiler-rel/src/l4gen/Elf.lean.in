@@ -39,10 +39,7 @@ def textSeg : Segment := @TEXTSEG@
 noncomputable def elfL : Elf := ⟨bytesL, linux4K, 243, @ENTRY@, @PHDR@, @PHNUM@, segs⟩
 
 /-- The candidate's bytes: `codeR`'s words, little-endian. -/
-def candBytes : List UInt8 :=
-  codeR.words.toList.flatMap fun w =>
-    [UInt8.ofNat w.toNat, UInt8.ofNat (w.toNat / 256), UInt8.ofNat (w.toNat / 65536),
-      UInt8.ofNat (w.toNat / 16777216)]
+def candBytes : List UInt8 := codeLeBytes codeR
 
 theorem candBytes_length : candBytes.length = @LEN@ := by decide
 
