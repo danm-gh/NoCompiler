@@ -28,6 +28,8 @@ mod memory;
 mod noreturn;
 mod scope;
 mod source_annotations;
+#[allow(dead_code)]
+mod target;
 
 use nocompiler_typed::{asm, formula::Formula, lin::Names, presburger, sig};
 use serde_json::{Value, json};

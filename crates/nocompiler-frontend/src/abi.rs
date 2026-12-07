@@ -1,4 +1,4 @@
-//! Register-level entry layouts shared by the compiler adapters and the RV64 lowering.
+//! Register-level entry layouts shared by the compiler adapters and the target lowerings.
 //!
 //! The rustc adapter is built separately and has no dependencies, so this module
 //! uses only `std`. Compiler adapters construct these values and the frontend
@@ -7,6 +7,79 @@ use std::fmt;
 
 /// First LP64 integer argument register (`a0`).
 pub const FIRST_ARGUMENT_REGISTER: u8 = 10;
+
+/// Target architecture supported by `nocompiler compile`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Target {
+    #[default]
+    Riscv64,
+    Aarch64,
+    Thumb,
+}
+
+impl Target {
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "riscv64" => Some(Self::Riscv64),
+            "aarch64" => Some(Self::Aarch64),
+            "thumb" => Some(Self::Thumb),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Riscv64 => "riscv64",
+            Self::Aarch64 => "aarch64",
+            Self::Thumb => "thumb",
+        }
+    }
+
+    /// Width of a general-purpose machine word, in bits.
+    pub fn word_bits(self) -> u8 {
+        match self {
+            Self::Riscv64 | Self::Aarch64 => 64,
+            Self::Thumb => 32,
+        }
+    }
+
+    /// Width of a general-purpose machine word, in bytes.
+    pub fn word_bytes(self) -> u64 {
+        u64::from(self.word_bits() / 8)
+    }
+
+    /// Number of the first integer argument register in `nocompiler-typed`'s numbering.
+    pub fn first_arg_reg(self) -> u8 {
+        match self {
+            Self::Riscv64 => FIRST_ARGUMENT_REGISTER,
+            Self::Aarch64 | Self::Thumb => 0,
+        }
+    }
+
+    /// Number of integer argument registers before arguments spill to the stack.
+    pub fn max_arg_regs(self) -> u8 {
+        match self {
+            Self::Riscv64 | Self::Aarch64 => 8,
+            Self::Thumb => 4,
+        }
+    }
+
+    /// Required stack pointer alignment at function boundaries, in bytes.
+    pub fn stack_align(self) -> i128 {
+        match self {
+            Self::Riscv64 | Self::Aarch64 => 16,
+            Self::Thumb => 8,
+        }
+    }
+
+    /// Exclusive upper bound of the target address space in contract formulas.
+    pub fn addr_limit_expr(self) -> &'static str {
+        match self {
+            Self::Riscv64 | Self::Aarch64 => "2^64",
+            Self::Thumb => "4294967296",
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Permission {
@@ -38,6 +111,14 @@ pub struct Int {
 }
 
 impl Int {
+    pub const I32: Self = Self {
+        bits: 32,
+        signed: true,
+    };
+    pub const U32: Self = Self {
+        bits: 32,
+        signed: false,
+    };
     pub const I64: Self = Self {
         bits: 64,
         signed: true,
@@ -46,27 +127,73 @@ impl Int {
         bits: 64,
         signed: false,
     };
+    pub fn signed_word(target: Target) -> Self {
+        match target.word_bits() {
+            32 => Self::I32,
+            _ => Self::I64,
+        }
+    }
+    pub fn unsigned_word(target: Target) -> Self {
+        match target.word_bits() {
+            32 => Self::U32,
+            _ => Self::U64,
+        }
+    }
     /// LP64 widens a narrower scalar by its own signedness to 32 bits and then
     /// sign-extends to 64 bits. This is the register's contract type, `int`,
     /// `u64` or `i64`, and the bounds `[lower, upper)` the register value meets.
     pub fn register(self) -> (&'static str, Option<(i128, i128)>) {
-        match (self.bits, self.signed) {
-            (64, true) => ("int", None),
-            (64, false) => ("u64", None),
-            (32, false) | (_, true) => {
-                let half = 1i128 << 31.min(self.bits - 1);
-                ("i64", Some((-half, half)))
-            }
-            (bits, false) => ("u64", Some((0, 1i128 << bits))),
+        self.register_for(Target::Riscv64)
+    }
+    /// Target-specific register contract type and entry value bounds `[lower, upper)`.
+    pub fn register_for(self, target: Target) -> (&'static str, Option<(i128, i128)>) {
+        match target {
+            Target::Riscv64 => match (self.bits, self.signed) {
+                (64, true) => ("int", None),
+                (64, false) => ("u64", None),
+                (32, false) | (_, true) => {
+                    let half = 1i128 << 31.min(self.bits - 1);
+                    ("i64", Some((-half, half)))
+                }
+                (bits, false) => ("u64", Some((0, 1i128 << bits))),
+            },
+            Target::Aarch64 => match (self.bits, self.signed) {
+                (64, true) => ("int", None),
+                (64, false) => ("u64", None),
+                (bits, true) => {
+                    let half = 1i128 << 31.min(bits - 1);
+                    ("i64", Some((-half, half)))
+                }
+                (bits, false) => ("u64", Some((0, 1i128 << bits))),
+            },
+            Target::Thumb => match (self.bits, self.signed) {
+                (32, true) | (64, _) => ("int", None),
+                (32, false) => ("int", Some((0, 1i128 << 32))),
+                (bits, true) => {
+                    let half = 1i128 << (bits - 1);
+                    ("int", Some((-half, half)))
+                }
+                (bits, false) => ("int", Some((0, 1i128 << bits))),
+            },
         }
     }
-    /// The register holds the source value itself. A `u32` is held sign-extended.
+    /// The register holds the source value itself. On RV64, a `u32` is held sign-extended.
     pub fn is_register_value(self) -> bool {
-        !(self.bits == 32 && !self.signed)
+        self.is_register_value_for(Target::Riscv64)
+    }
+    pub fn is_register_value_for(self, target: Target) -> bool {
+        match target {
+            Target::Riscv64 => !(self.bits == 32 && !self.signed),
+            Target::Aarch64 => true,
+            Target::Thumb => self.bits <= 32,
+        }
     }
     /// The register value is a nonnegative integer.
     pub fn is_nonnegative(self) -> bool {
-        !self.signed && self.is_register_value()
+        self.is_nonnegative_for(Target::Riscv64)
+    }
+    pub fn is_nonnegative_for(self, target: Target) -> bool {
+        !self.signed && self.is_register_value_for(target)
     }
     fn parse(text: &str) -> Option<Self> {
         let signed = match text.as_bytes().first()? {
@@ -154,11 +281,17 @@ impl Arg {
     }
     /// An integer whose register value is the source value and nonnegative.
     pub fn is_nonnegative_int(&self) -> bool {
-        self.int().is_some_and(Int::is_nonnegative)
+        self.is_nonnegative_int_for(Target::Riscv64)
+    }
+    pub fn is_nonnegative_int_for(&self, target: Target) -> bool {
+        self.int().is_some_and(|i| i.is_nonnegative_for(target))
     }
     /// An integer whose register value is the source value.
     pub fn is_exact_int(&self) -> bool {
-        self.int().is_some_and(Int::is_register_value)
+        self.is_exact_int_for(Target::Riscv64)
+    }
+    pub fn is_exact_int_for(&self, target: Target) -> bool {
+        self.int().is_some_and(|i| i.is_register_value_for(target))
     }
     /// A borrowed region whose base a returned view can be relative to.
     pub fn is_borrowed_region(&self) -> bool {
@@ -174,9 +307,9 @@ impl Arg {
             }
         )
     }
-    pub fn kind(&self) -> &'static str {
+    pub fn kind_for(&self, target: Target) -> &'static str {
         match self {
-            Self::Int(int) if *int == Int::U64 => "uword",
+            Self::Int(int) if *int == Int::unsigned_word(target) => "uword",
             Self::Int(_) => "word",
             Self::Ptr => "ptr",
             Self::Ref {
@@ -186,6 +319,9 @@ impl Arg {
             Self::Slice { .. } => "slice",
             Self::Box { .. } => "box",
         }
+    }
+    pub fn kind(&self) -> &'static str {
+        self.kind_for(Target::Riscv64)
     }
 }
 
@@ -220,12 +356,16 @@ pub struct Layout {
 }
 
 impl Layout {
-    /// Each argument with the number of its first integer register.
+    /// Each argument with the number of its first integer register (RV64).
     pub fn registers(&self) -> impl Iterator<Item = (usize, &Arg, u8)> {
+        self.registers_for(Target::Riscv64)
+    }
+    /// Each argument with the number of its first integer register for `target`.
+    pub fn registers_for(&self, target: Target) -> impl Iterator<Item = (usize, &Arg, u8)> {
         self.args
             .iter()
             .enumerate()
-            .scan(FIRST_ARGUMENT_REGISTER, |next, (index, arg)| {
+            .scan(target.first_arg_reg(), |next, (index, arg)| {
                 let reg = *next;
                 *next += arg.registers();
                 Some((index, arg, reg))
