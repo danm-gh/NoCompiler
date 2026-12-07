@@ -37,7 +37,7 @@ const A64_LEAN: IsaLean = IsaLean {
     region_ok_imports: "import NoCompiler.Rel.Replacement.Mixed.AArch64Scan",
     region_ok_opens: "open NoCompiler NoCompiler.Rel NoCompiler.Rel.ReplaceMixedA64Scan",
     elf_imports: "import NoCompiler.Rel.Replacement.Mixed.AArch64Scan",
-    elf_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceMixedElf\nopen NoCompiler.Rel.ReplaceMixedA64Elf NoCompiler.Rel.ReplaceMixedA64Scan\nopen NoCompiler.Rel.ReplaceMixed (inRegion inRegion_lt dom_mem_single)",
+    elf_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceMixedElf\nopen NoCompiler.Rel.ReplaceMixedA64Elf NoCompiler.Rel.ReplaceMixedA64Scan\nopen NoCompiler.Rel.ReplaceMixed (inRegion inRegion_lt dom_mem_single freePre)",
     cfi_imports: "",
     cfi_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceMixedElf\nopen NoCompiler.Rel.ReplaceMixedA64Elf NoCompiler.Rel.ReplaceMixedA64Scan\nopen NoCompiler.Rel.ReplaceMixed (walkT treeGet)",
     hyps_imports: "",
@@ -45,9 +45,9 @@ const A64_LEAN: IsaLean = IsaLean {
     addr_imports: "",
     addr_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceMixedElf\nopen NoCompiler.Rel.ReplaceMixedA64Elf NoCompiler.Rel.ReplaceMixedA64Scan\nopen NoCompiler.Rel.ReplaceMixed (walkT dataLeaf dataFree_of_walk le32At)",
     main_imports: "",
-    main_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceMixedElf\nopen NoCompiler.Rel.ReplaceMixedA64Elf NoCompiler.Rel.ReplaceMixedA64Scan\nopen NoCompiler.Rel.ReplaceMixed (inRegion_lt)",
+    main_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceMixedElf\nopen NoCompiler.Rel.ReplaceMixedA64Elf NoCompiler.Rel.ReplaceMixedA64Scan\nopen NoCompiler.Rel.ReplaceMixed (inRegion_lt freePre)",
     multi_elf_imports: "import NoCompiler.Rel.Replacement.Mixed.AArch64Scan",
-    multi_elf_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceMixedElf\nopen NoCompiler.Rel.ReplaceMixedA64Elf NoCompiler.Rel.ReplaceMixedA64Scan\nopen NoCompiler.Rel.ReplaceMixed (inRegion inRegion_lt)",
+    multi_elf_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceMixedElf\nopen NoCompiler.Rel.ReplaceMixedA64Elf NoCompiler.Rel.ReplaceMixedA64Scan\nopen NoCompiler.Rel.ReplaceMixed (inRegion inRegion_lt freePre)",
     no_sys_name: "noSvc",
     seg_of_eq_name: "Seg.ofEq",
 };
@@ -290,6 +290,42 @@ impl L4Isa for A64Isa {
                 sites.insert(pc);
             }
             if in_region(pc) {
+                match insn.flow {
+                    Flow::Syscall => problems
+                        .push(format!("{}: svc inside the region (noSvc)", hex(pc))),
+                    Flow::Return => {}
+                    Flow::Next => {
+                        if !in_region(pc + 4) {
+                            problems.push(format!(
+                                "{}: instruction falls through past region end (regionOk)",
+                                hex(pc)
+                            ));
+                        }
+                    }
+                    Flow::Branch(Addr(t)) => {
+                        if !in_region(t) || !(t - lo).is_multiple_of(4) {
+                            problems.push(format!(
+                                "{}: branch target {} leaves region (regionOk)",
+                                hex(pc),
+                                hex(t)
+                            ));
+                        }
+                    }
+                    Flow::CondBranch(Addr(t)) => {
+                        if !in_region(t) || !(t - lo).is_multiple_of(4) || !in_region(pc + 4) {
+                            problems.push(format!(
+                                "{}: conditional branch leaves region (regionOk)",
+                                hex(pc)
+                            ));
+                        }
+                    }
+                    Flow::Call(_) | Flow::IndirectCall | Flow::IndirectBranch | Flow::Trap => {
+                        problems.push(format!(
+                            "{}: unsupported control flow inside region (regionOk)",
+                            hex(pc)
+                        ));
+                    }
+                }
                 continue;
             }
             match insn.flow {
@@ -656,5 +692,35 @@ refine fetchG_eq_outside_list (by decide) (fun lo len hm => by\n    \
 
     fn straddle_prev(&self, _r_lo: u64) -> Option<u64> {
         None
+    }
+
+    fn cfi_scan_ty(&self, fn_l: &str, sites: &str) -> String {
+        format!("∀ pc, cfiCallOk imgL.fetch (regionDL {fn_l} []) {fn_l}.entry {sites} pc = true")
+    }
+
+    fn call_scan_ty(&self, fn_l: &str, sites: &str) -> String {
+        format!("∀ pc ∈ {sites}, callOk imgL.fetch (regionDL {fn_l} []) {fn_l}.entry pc = true")
+    }
+
+    fn cfi_from_scan(&self, _reg_eq: &str, hscan_cfi: &str) -> String {
+        format!("(fun pc => cfiOk_of_cfiCallOk ({hscan_cfi} pc))")
+    }
+
+    fn entry_from_scan(
+        &self,
+        hcfi_term: &str,
+        hscan_cfi: &str,
+        _zero_out: &str,
+        hscan_reg: &str,
+        hscan_calls: &str,
+        pre_arg: &str,
+        entry_mem: &str,
+        init_out: &str,
+        hcall: &str,
+        hcallsp: &str,
+    ) -> String {
+        format!(
+            "entryHyp_of_scanP T {hcfi_term} {hscan_cfi} {hscan_reg} {hscan_calls} {pre_arg} {entry_mem} {init_out} {hcall} {hcallsp}"
+        )
     }
 }

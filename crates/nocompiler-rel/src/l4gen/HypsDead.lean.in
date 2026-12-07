@@ -20,8 +20,8 @@ theorem exit (E : SysEnv) {inL : Linux.Input} {chL : LinuxRV64.Choice}
     (hcall : CallHyp E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry callSites)
     (hsp : CallSpHyp E imgL fullDom (initM elfL inL chL fp) callSites) :
     ExitHyp E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) deadK obsV :=
-  exitHyp_of_scan (cfiHyp_of_scan @P@.Cfi.scan (@P@.Cfi.atEntry0 inL chL fp) hdyn)
-    @P@.Cfi.scan_strict zero_out region_ok' calls_ok init_out ra_init hcall hsp exits_ok ret_ok
+  exitHyp_of_scan (cfiHyp_of_scan @PSCAN@.Cfi.scan (@PSCAN@.Cfi.atEntry0 inL chL fp) hdyn)
+    @PSCAN@.Cfi.scan_strict zero_out region_ok' calls_ok init_out ra_init hcall hsp exits_ok ret_ok
 
 /-- **H-sys with dead registers**, from register locality (environment assumption) and the input
     contracts H-sysmiss and H-sysdead. -/

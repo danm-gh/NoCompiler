@@ -86,6 +86,12 @@ globs = ["RelTests.+"]
 name = "L4Gen"
 globs = ["L4Gen.+"]
 
+# Opt-in kernel image scans (CFI, address-taken, entry, sys, dead map) for `L4Gen` instances;
+# not imported by `L4Gen.<NAME>.Main`: build with `lake build L4GenScan.<NAME>.Scan` (`--kernel-scans`).
+[[lean_lib]]
+name = "L4GenScan"
+globs = ["L4GenScan.+"]
+
 # Functional proofs on top of the type check (not part of the core library).
 [[lean_lib]]
 name = "Examples"

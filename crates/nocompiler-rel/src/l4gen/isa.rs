@@ -186,6 +186,27 @@ pub(crate) trait L4Isa: Sync {
     /// Previous PC whose fetch could straddle `r_lo` (`Some(r_lo - 2)` for variable-width RV64C;
     /// `None` for fixed-width 4-byte AArch64).
     fn straddle_prev(&self, r_lo: u64) -> Option<u64>;
+    /// Lean type of the tool-checked CFI scan hypothesis for region `fn_l` and `sites`.
+    fn cfi_scan_ty(&self, fn_l: &str, sites: &str) -> String;
+    /// Lean type of the tool-checked call-sites scan hypothesis for region `fn_l` and `sites`.
+    fn call_scan_ty(&self, fn_l: &str, sites: &str) -> String;
+    /// Proof term turning `hscan_cfi` into `∀ pc, cfiOk imgL.fetch (regionDL fnL []) fnL.entry pc = true`.
+    fn cfi_from_scan(&self, reg_eq: &str, hscan_cfi: &str) -> String;
+    /// Proof term discharging `EntryHypM` from tool-checked scan hypotheses.
+    #[allow(clippy::too_many_arguments)]
+    fn entry_from_scan(
+        &self,
+        hcfi_term: &str,
+        hscan_cfi: &str,
+        zero_out: &str,
+        hscan_reg: &str,
+        hscan_calls: &str,
+        pre_arg: &str,
+        entry_mem: &str,
+        init_out: &str,
+        hcall: &str,
+        hcallsp: &str,
+    ) -> String;
 }
 
 /// Select the [`L4Isa`] implementation for an ELF `e_machine` value.

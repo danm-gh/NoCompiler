@@ -44,6 +44,8 @@ pub struct MultiSpec {
     pub force: bool,
     /// Replace existing `L4Gen/<NAME>` and `L4Gen/<NAME>R<k>` directories.
     pub overwrite: bool,
+    /// Opt-in: also generate per-binary Lean scan modules under `L4GenScan/<NAME>*`.
+    pub kernel_scans: bool,
 }
 
 struct Region {
@@ -175,12 +177,18 @@ impl MultiSpec {
                 keep: Some(keep.join(format!("r{k}"))),
                 force: self.force,
                 overwrite: self.overwrite,
+                kernel_scans: self.kernel_scans,
                 ..Default::default()
             };
             let report = one
                 .generate()
                 .map_err(|e| format!("region {k} ({}): {e}", hex(r.lo)))?;
-            sites.push((report["call_sites"].clone(), report["prechecks"].clone()));
+            let free = report["free_pre"].as_bool().unwrap_or(true);
+            sites.push((
+                report["call_sites"].clone(),
+                report["prechecks"].clone(),
+                free,
+            ));
         }
 
         // The multi-region modules.
@@ -271,27 +279,59 @@ impl MultiSpec {
             );
             let _ = writeln!(
                 noecalls,
-                "  · exact {q}.Hyps.noEcall_ok pc (({q}.Elf.region_mem pc).mpr h)"
+                "    · exact hscan_nosys{k} pc (({q}.Elf.region_mem pc).mpr h)"
             );
+            let fn_l = format!("{q}.R.fnL");
+            let cs = format!("{q}.Elf.callSites");
+            let cfi_ty = isa.cfi_scan_ty(&fn_l, &cs);
+            let call_ty = isa.call_scan_ty(&fn_l, &cs);
+            let free_k = sites[k - 1].2;
+            let pre_hyp = if free_k {
+                String::new()
+            } else {
+                format!(
+                    "\n    (hpre{k} : PreHyp E imgL fullDom ({init_l}) {fn_l} T)",
+                    init_l = lean.init_l
+                )
+            };
             let _ = writeln!(
                 rhyps,
-                "    (hdyn{k} : DynHyp E imgL fullDom ({init_l})\n      \
-                 (regionDL {q}.R.fnL []) {q}.R.fnL.entry)\n    \
+                "    (hscan_cfi{k} : {cfi_ty})\n    \
+                 (hscan_reg{k} : ∀ pc, (regionDL {fn_l} []).mem pc → (pc - {fn_l}.entry).toNat % 4 = 0 →\n      \
+                 regionOk imgL.fetch (regionDL {fn_l} []) {fn_l}.entry pc = true)\n    \
+                 (hscan_calls{k} : {call_ty})\n    \
+                 (hscan_nosys{k} : ∀ pc, (regionDL {fn_l} []).mem pc → {no_sys} imgL.fetch pc = true)\n    \
+                 (hdyn{k} : DynHyp E imgL fullDom ({init_l})\n      \
+                 (regionDL {fn_l} []) {fn_l}.entry)\n    \
                  (hcall{k} : CallHyp E imgL fullDom ({init_l})\n      \
-                 (regionDL {q}.R.fnL []) {q}.R.fnL.entry {q}.Hyps.callSites)\n    \
-                 (hcallsp{k} : CallSpHyp E imgL fullDom ({init_l}) {q}.Hyps.callSites)",
+                 (regionDL {fn_l} []) {fn_l}.entry {cs})\n    \
+                 (hcallsp{k} : CallSpHyp E imgL fullDom ({init_l}) {cs}){pre_hyp}",
+                no_sys = lean.no_sys_name,
                 init_l = lean.init_l
             );
-            let _ = writeln!(
-                cfis,
-                "    · exact cfiHyp_of_scan {q}.Cfi.scan ({q}.Cfi.atEntry0 inL chL{fp_arg}) hdyn{k}",
-                fp_arg = lean.fp_arg
+            let cfi_scan_k =
+                isa.cfi_from_scan(&format!("{q}.Elf.region_eq"), &format!("hscan_cfi{k}"));
+            let cfi_term_k =
+                format!("(cfiHyp_of_scan {cfi_scan_k} (atEntry_of_out {q}.Elf.entry_out) hdyn{k})");
+            let pre_arg_k = if free_k {
+                format!("(preHyp_of_free {q}.Elf.free_ok)")
+            } else {
+                format!("hpre{k}")
+            };
+            let _ = writeln!(cfis, "    · exact {cfi_term_k}");
+            let entry_term_k = isa.entry_from_scan(
+                &cfi_term_k,
+                &format!("hscan_cfi{k}"),
+                &format!("{q}.Elf.zero_out"),
+                &format!("hscan_reg{k}"),
+                &format!("hscan_calls{k}"),
+                &pre_arg_k,
+                &format!("{q}.Elf.entry_mem"),
+                &format!("(entInv_of_out {q}.Elf.entry_out)"),
+                &format!("hcall{k}"),
+                &format!("hcallsp{k}"),
             );
-            let _ = writeln!(
-                entries,
-                "    · exact {q}.Hyps.entry E{fp_arg} T hdyn{k} hcall{k} hcallsp{k}",
-                fp_arg = lean.fp_arg
-            );
+            let _ = writeln!(entries, "    · exact {entry_term_k}");
         }
         let chain = (2..=n).fold("e1".to_owned(), |a, k| format!("({a}).trans e{k}"));
         let _ = write!(samebytes, "  exact {chain}");
@@ -351,7 +391,7 @@ impl MultiSpec {
                 "IMPORTS",
                 join(
                     &|k, r| {
-                        let mut s = format!("import {}.Hyps", pk(k));
+                        let mut s = format!("import {}.Elf", pk(k));
                         if let Some(t) = &r.proof {
                             let m = t.rsplit_once('.').map_or(t.as_str(), |x| x.0);
                             let _ = write!(s, "\nimport {m}");
@@ -469,6 +509,7 @@ impl MultiSpec {
             "dir": dir.display().to_string(),
             "elf": relative(&elf_path, &std::env::current_dir().unwrap_or_default()),
             "keep": keep.display().to_string(),
+            "scan_mode": if self.kernel_scans { "kernel" } else { "tool-checked" },
             "regions": ks().map(|(k, r)| serde_json::json!({
                 "module": pk(k),
                 "start": hex(r.lo),
@@ -486,7 +527,7 @@ impl MultiSpec {
         if self.build {
             let module = format!("{p}.Main");
             let mut trusted = crate::l4gen::generated_imports(&dir);
-            trusted.extend((1..=n).map(|k| format!("{}.Hyps", pk(k))));
+            trusted.extend((1..=n).map(|k| format!("{}.Elf", pk(k))));
             let untrusted: Vec<String> = rs
                 .iter()
                 .filter_map(|r| r.proof.as_ref())
@@ -543,6 +584,7 @@ mod tests {
             build: false,
             force: false,
             overwrite: true,
+            kernel_scans: false,
         }
     }
 

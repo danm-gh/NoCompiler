@@ -15,17 +15,6 @@ theorem region_equiv (T : Typed.TokEnv) :
     until each is written. -/
 def deadK : DeadMap := @DEADK@
 
-theorem dead_scan : deadOk (fetchG getL @BASE@) [(@LO@, @LEN@)] deadK = true := by decide +kernel
-
-theorem dead_ok : deadOk imgL.fetch (regionDL fnL []) deadK = true := by
-  rw [fetchL, region_eq]; exact dead_scan
-
-theorem dead_scanx : deadOkX (fetchG getL @BASE@) [(@LO@, @LEN@)] deadK [] = true := by
-  decide +kernel
-
-theorem dead_okx : deadOkX imgL.fetch (regionDL fnL []) deadK [] = true := by
-  rw [fetchL, region_eq]; exact dead_scanx
-
 /-- The stack map (`nocompiler-rel l4 --stack-zone`, forward from the return sites): at each pc
     after the region, the `sp`-relative bytes of the region's stack zone that may still differ,
     until the original program overwrites them. -/
@@ -37,29 +26,23 @@ def stackXr : List Word := @STACKXR@
 /-- The dynamic jumps H-deadstack (jumps) covers: `ret`s and `auipc ra; jalr ra` calls. -/
 def stackXj : List Word := @STACKXJ@
 
-theorem stack_scan :
-    stackOk (fetchG getL @BASE@) [(@LO@, @LEN@)] deadK stackS stackXr stackXj = true := by
-  decide +kernel
-
-theorem stack_ok : stackOk imgL.fetch (regionDL fnL []) deadK stackS stackXr stackXj = true := by
-  rw [fetchL, region_eq]; exact stack_scan
-
 /-- The return sites of the calls of the region (`callSites`, plus 4). -/
 def retSites : List Word := @RETS@
 
-theorem retWin_ok : retWinOk stackS retSites @ZONE@ = true := by decide +kernel
+theorem retWin_ok : retWinOk stackS retSites @ZONE@ = true := by @DECIDE@
 
 /-- **L4, in place, ABI outputs, a dead stack**: as the dead-register L4, the region's
     equivalence allowing its stack zone (`@ZONE@` bytes below the entry `sp`) to differ; those
-    bytes are followed after the region by the stack map (`stackS`, checked) until overwritten.
+    bytes are followed after the region by the stack map (`stackS`, checked by the tool) until overwritten.
     Hypotheses on the original's run: as the dead-register L4, with H-deadstack (reads at
     `stackXr`, jumps at `stackXj`, system calls) and H-retsp (the region returns to a return
-    site with `sp` restored); `Main.l4_contracts` discharges the checkable ones. The results are
-    equal but for memory in the replaced bytes and the window, and the registers still dead. -/
+    site with `sp` restored). The results are equal but for memory in the replaced bytes and the window, and the registers still dead. -/
 theorem l4 (E : SysEnv) {inL inR : Linux.Input} {chL chR : LinuxRV64.Choice}
     (h : Linux.Coupled inL inR chL chR) (aux : chL.auxiliary = chR.auxiliary)
     (fp : NoCompiler.Reg → Word) (T : Typed.TokEnv)
     (hno : ∀ pc, (regionDL fnL []).mem pc → noEcall imgL.fetch pc = true)
+    (hscan_deadx : deadOkX imgL.fetch (regionDL fnL []) deadK [] = true)
+    (hscan_stack : stackOk imgL.fetch (regionDL fnL []) deadK stackS stackXr stackXj = true)
     (hsafe : FaultFreeS (stepM E imgL) (inP fullDom) (initM elfL inL chL fp))
     (hterm : TermS (stepM E imgL) (inP fullDom) (initM elfL inL chL fp))
     (hcfi : CfiHyp E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry)
@@ -77,8 +60,8 @@ theorem l4 (E : SysEnv) {inL inR : Linux.Input} {chL chR : LinuxRV64.Choice}
       (initM elfL inL chL fp) (initM elfR inR chR fp) :=
   ⟨imageLoaded_of (img := imgL) fun i hi => byteL i (imgL_size ▸ hi),
     imageLoaded_of (img := imgR) fun i hi => byteR i (imgR_size ▸ hi),
-    refineWS (region_equiv T) bindL bindR hfetch (fun _ _ => fullDom_mem _) hno dead_okx stack_ok
-      retWin_ok (agm_initial h aux entry_eq same_bytes fp) hsafe hterm hcfi
+    refineWS (region_equiv T) bindL bindR hfetch (fun _ _ => fullDom_mem _) hno hscan_deadx
+      hscan_stack retWin_ok (agm_initial h aux entry_eq same_bytes fp) hsafe hterm hcfi
       (entryHypE_typed hentry @RDARG@) hmiss deadJumpHyp_nil @STACKRDARG@ @STACKJARG@ hexit hret
       hloc hsm hsd hss⟩
 

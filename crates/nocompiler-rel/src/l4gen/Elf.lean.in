@@ -133,6 +133,26 @@ abbrev Z (x : Word) : Prop := inRegion @LO@ @HI@ x.toNat = true
 
 theorem entry_eq : elfL.entry = elfR.entry := (patchElf_entry elfL fo candBytes).symm
 
+/-- The call sites targeting the region's entry (found by `l4gen`). -/
+def callSites : List Word := [@SITES@]
+
+theorem fnL_entry : fnL.entry = @LO@ := by @DECIDE@
+
+@FREE@theorem entry_mem : (regionDL fnL []).mem fnL.entry := by rw [region_eq, fnL_entry]; decide
+
+theorem zero_out : ¬ (regionDL fnL []).mem 0 := by rw [region_eq]; decide
+
+theorem entry_out : ¬ (regionDL fnL []).mem elfL.entry := by
+  rw [region_eq, show elfL.entry = @ENTRY@ from rfl]; decide
+
+theorem atEntry0 {inL : Linux.Input} {chL : @CHOICETYPE@}@FPIMP@ :
+    AtEntry (regionDL fnL []) fnL.entry (@INITL@) :=
+  atEntry_of_out entry_out
+
+theorem init_out {inL : Linux.Input} {chL : @CHOICETYPE@}@FPIMP@ :
+    EntInv (regionDL fnL []) fnL.entry (@INITL@) :=
+  entInv_of_out entry_out
+
 theorem same_bytes (x : Word) (hx : ¬ Z x) : elfL.byte x = elfR.byte x := by
   refine byte_patch (candBytes_length ▸ patch_ok) hs x ?_
   rw [candBytes_length]

@@ -108,6 +108,11 @@ pub struct L4Args {
     /// set needs the region's certificate (or hand proof) to observe the others.
     #[arg(long, hide = true, value_name = "REGS")]
     pub(crate) dead_regs: Option<String>,
+    /// Opt-in: also generate per-binary Lean scan modules under `L4GenScan.<NAME>.*`
+    /// (`Parsed`, `Cfi`, `Hyps`, `Addr`, `Scan`). By default, image scans are checked by this
+    /// tool and listed as tool-checked hypotheses on `L4Gen.<NAME>.Main.l4_contracts`.
+    #[arg(long)]
+    pub(crate) kernel_scans: bool,
 }
 
 /// The kind of a hypothesis the generated L4 theorem keeps, by its binder name in the templates
@@ -117,7 +122,11 @@ pub struct L4Args {
 /// the original program, not a contract of its inputs.
 pub(crate) fn l4_hypothesis_kind(name: &str) -> nocompiler_proof::report::AssumptionKind {
     use nocompiler_proof::report::AssumptionKind as K;
-    match name.trim_end_matches(|c: char| c.is_ascii_digit()) {
+    let base = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    if base.starts_with("hscan_") {
+        return K::ToolChecked;
+    }
+    match base {
         // both processes start from the same input, choices and auxiliary vector
         "h" | "aux" => K::Deployment,
         // the kernel's answers depend only on what the call reads
@@ -991,10 +1000,11 @@ impl L4Args {
         } else {
             "hrd"
         };
+        let pscan = format!("L4GenScan.{}", self.name);
         let tcs = chunks(t0, t0 + tsz, TEXT_CHUNK);
         let cfi_body = isa.cfi_body(&tcs, base, t0, tsz, fsize, d, lo, &sites_l);
         let hyps_body = isa.hyps_body(
-            &p,
+            &pscan,
             base,
             lo,
             len,
@@ -1006,6 +1016,21 @@ impl L4Args {
             &pre_param,
             pre_arg,
         );
+        let cfi_scan_ty = isa.cfi_scan_ty("fnL", "callSites");
+        let call_scan_ty = isa.call_scan_ty("fnL", "callSites");
+        let cfi_from_scan = isa.cfi_from_scan("region_eq", "hscan_cfi");
+        let entry_from_scan = isa.entry_from_scan(
+            "hcfi",
+            "hscan_cfi",
+            "zero_out",
+            "hscan_reg",
+            "hscan_calls",
+            pre_arg,
+            "entry_mem",
+            "init_out",
+            "hcall",
+            "hcallsp",
+        );
         let fp_binder_at0 = if lean.fp_binder.is_empty() {
             String::new()
         } else {
@@ -1014,6 +1039,7 @@ impl L4Args {
         let g = Gen {
             vars: vec![
                 ("P", p.clone()),
+                ("PSCAN", pscan.clone()),
                 ("EMACHINE", lean.emachine.to_string()),
                 ("ISALABEL", lean.isa_label.to_owned()),
                 ("PAGERULES", lean.page_rules.to_owned()),
@@ -1026,6 +1052,11 @@ impl L4Args {
                 ("FPARG", lean.fp_arg.to_owned()),
                 ("INITL", lean.init_l.to_owned()),
                 ("INITR", lean.init_r.to_owned()),
+                ("NOSYSNAME", lean.no_sys_name.to_owned()),
+                ("CFISCAN_TY", cfi_scan_ty),
+                ("CALLSCAN_TY", call_scan_ty),
+                ("CFIFROMSCAN", cfi_from_scan),
+                ("ENTRYFROMSCAN", entry_from_scan),
                 ("REGIONOK_IMPORTS", lean.region_ok_imports.to_owned()),
                 ("REGIONOK_OPENS", lean.region_ok_opens.to_owned()),
                 ("REGIONOK_BODY", isa.region_ok_body(&sig_pre_str)),
@@ -1244,85 +1275,6 @@ impl L4Args {
             );
         }
         write("Elf", g.fill(&elf_in))?;
-        write("Parsed", g.fill(include_str!("l4gen/Parsed.lean.in")))?;
-        write("Cfi", g.fill(include_str!("l4gen/Cfi.lean.in")))?;
-        let hyps_dead = if dead.is_some() || stack.is_some() {
-            include_str!("l4gen/HypsDead.lean.in")
-        } else {
-            ""
-        };
-        write(
-            "Hyps",
-            g.fill(&include_str!("l4gen/Hyps.lean.in").replace("@HYPSDEAD@", hyps_dead)),
-        )?;
-        let mut tw = String::new();
-        for (i, (a, b)) in tcs.iter().enumerate() {
-            let _ = writeln!(
-                tw,
-                "theorem text_{i} : walkT (addrLeaf {} {} {} {fsize} {} callSites {a2} {b2}) {a2} {b2} {d} origTree 0 0 = true := by\n  decide +kernel\n",
-                hex(base),
-                hex(t0),
-                hex(tsz),
-                hex(lo),
-                a2 = hex(*a),
-                b2 = hex(*b)
-            );
-        }
-        let _ = writeln!(
-            tw,
-            "theorem text_walks (x : Nat) (h1 : {} ≤ x) (h2 : x < {} + {}) : ∃ lo hi, lo ≤ x ∧ x < hi ∧\n    walkT (addrLeaf {} {} {} {fsize} {} callSites lo hi) lo hi {d} origTree 0 0 = true := by",
-            hex(t0),
-            hex(t0),
-            hex(tsz),
-            hex(base),
-            hex(t0),
-            hex(tsz),
-            hex(lo)
-        );
-        pick_chain(&mut tw, &tcs, "text");
-        let mut dw = String::new();
-        let mut dcs = Vec::new();
-        for (a, b) in &ranges {
-            for (x, y) in chunks(*a, *b, DATA_CHUNK) {
-                dcs.push((x, if y < *b { y + 3 } else { y }));
-            }
-        }
-        for (i, (a, b)) in dcs.iter().enumerate() {
-            let _ = writeln!(
-                dw,
-                "theorem data_{i} : walkT (dataLeaf {} {a2} {b2}) {a2} {b2} {d} origTree 0 0 = true := by\n  decide +kernel\n",
-                hex(lo),
-                a2 = hex(*a),
-                b2 = hex(*b)
-            );
-        }
-        let cond = ranges
-            .iter()
-            .map(|(a, b)| format!("({} ≤ x ∧ x + 4 ≤ {})", hex(*a), hex(*b)))
-            .collect::<Vec<_>>()
-            .join(" ∨ ");
-        let _ = writeln!(
-            dw,
-            "/-- **No 4-byte value of the loaded file bytes outside the region is the entry.** -/\ntheorem data_free (x : Nat) (hx : {cond}) :\n    le32At {d} origTree x ≠ some {} := by",
-            hex(lo)
-        );
-        for (i, (a, b)) in dcs.iter().enumerate() {
-            let _ = writeln!(
-                dw,
-                "  by_cases c{i} : {} ≤ x ∧ x + 4 ≤ {}\n  · exact dataFree_of_walk (by decide) data_{i} x c{i}.1 c{i}.2",
-                hex(*a),
-                hex(*b)
-            );
-        }
-        let _ = writeln!(dw, "  omega");
-        write(
-            "Addr",
-            g.fill(
-                &include_str!("l4gen/Addr.lean.in")
-                    .replace("@TEXTWALKS@", &tw)
-                    .replace("@DATAWALKS@", &dw),
-            ),
-        )?;
         write(
             "Main",
             g.fill(if stack.is_some() {
@@ -1333,6 +1285,94 @@ impl L4Args {
                 include_str!("l4gen/Main.lean.in")
             }),
         )?;
+        let scan_dir = self.lean.join("L4GenScan").join(&self.name);
+        if self.kernel_scans {
+            fs::create_dir_all(&scan_dir)
+                .map_err(|e| format!("{}: {e}", scan_dir.display()))?;
+            let write_scan = |m: &str, body: String| -> Result<(), String> {
+                fs::write(scan_dir.join(format!("{m}.lean")), body)
+                    .map_err(|e| format!("{m}.lean: {e}"))
+            };
+            write_scan("Parsed", g.fill(include_str!("l4gen/Parsed.lean.in")))?;
+            write_scan("Cfi", g.fill(include_str!("l4gen/Cfi.lean.in")))?;
+            let hyps_dead = if dead.is_some() || stack.is_some() {
+                include_str!("l4gen/HypsDead.lean.in")
+            } else {
+                ""
+            };
+            write_scan(
+                "Hyps",
+                g.fill(&include_str!("l4gen/Hyps.lean.in").replace("@HYPSDEAD@", hyps_dead)),
+            )?;
+            let mut tw = String::new();
+            for (i, (a, b)) in tcs.iter().enumerate() {
+                let _ = writeln!(
+                    tw,
+                    "theorem text_{i} : walkT (addrLeaf {} {} {} {fsize} {} callSites {a2} {b2}) {a2} {b2} {d} origTree 0 0 = true := by\n  decide +kernel\n",
+                    hex(base),
+                    hex(t0),
+                    hex(tsz),
+                    hex(lo),
+                    a2 = hex(*a),
+                    b2 = hex(*b)
+                );
+            }
+            let _ = writeln!(
+                tw,
+                "theorem text_walks (x : Nat) (h1 : {} ≤ x) (h2 : x < {} + {}) : ∃ lo hi, lo ≤ x ∧ x < hi ∧\n    walkT (addrLeaf {} {} {} {fsize} {} callSites lo hi) lo hi {d} origTree 0 0 = true := by",
+                hex(t0),
+                hex(t0),
+                hex(tsz),
+                hex(base),
+                hex(t0),
+                hex(tsz),
+                hex(lo)
+            );
+            pick_chain(&mut tw, &tcs, "text");
+            let mut dw = String::new();
+            let mut dcs = Vec::new();
+            for (a, b) in &ranges {
+                for (x, y) in chunks(*a, *b, DATA_CHUNK) {
+                    dcs.push((x, if y < *b { y + 3 } else { y }));
+                }
+            }
+            for (i, (a, b)) in dcs.iter().enumerate() {
+                let _ = writeln!(
+                    dw,
+                    "theorem data_{i} : walkT (dataLeaf {} {a2} {b2}) {a2} {b2} {d} origTree 0 0 = true := by\n  decide +kernel\n",
+                    hex(lo),
+                    a2 = hex(*a),
+                    b2 = hex(*b)
+                );
+            }
+            let cond = ranges
+                .iter()
+                .map(|(a, b)| format!("({} ≤ x ∧ x + 4 ≤ {})", hex(*a), hex(*b)))
+                .collect::<Vec<_>>()
+                .join(" ∨ ");
+            let _ = writeln!(
+                dw,
+                "/-- **No 4-byte value of the loaded file bytes outside the region is the entry.** -/\ntheorem data_free (x : Nat) (hx : {cond}) :\n    le32At {d} origTree x ≠ some {} := by",
+                hex(lo)
+            );
+            for (i, (a, b)) in dcs.iter().enumerate() {
+                let _ = writeln!(
+                    dw,
+                    "  by_cases c{i} : {} ≤ x ∧ x + 4 ≤ {}\n  · exact dataFree_of_walk (by decide) data_{i} x c{i}.1 c{i}.2",
+                    hex(*a),
+                    hex(*b)
+                );
+            }
+            let _ = writeln!(dw, "  omega");
+            write_scan(
+                "Addr",
+                g.fill(
+                    &include_str!("l4gen/Addr.lean.in")
+                        .replace("@TEXTWALKS@", &tw)
+                        .replace("@DATAWALKS@", &dw),
+                ),
+            )?;
+        }
         let mut report = serde_json::json!({
             "modules": format!("{p}.Main"),
             "dir": dir.display().to_string(),
@@ -1340,6 +1380,9 @@ impl L4Args {
             "candidate_elf": keep.join("cand.elf").display().to_string(),
             "call_sites": sites.iter().map(|s| hex(*s)).collect::<Vec<_>>(),
             "prechecks": problems,
+            "free_pre": free,
+            "scan_mode": if self.kernel_scans { "kernel" } else { "tool-checked" },
+            "scan_dir": self.kernel_scans.then(|| scan_dir.display().to_string()),
             "dead_jump_contract": dead_x,
             "dead_map_x": dead_map_x,
             "dead_stack": stack.as_ref().map(|s| serde_json::json!({
