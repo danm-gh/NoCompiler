@@ -231,6 +231,11 @@ pub enum Instr {
         /// Initial 8-bit `ITSTATE` value `(first_cond << 4) | mask`.
         it_state: u8,
     },
+    /// `umull`/`smull rdlo, rdhi, rn, rm`: the 64-bit product's two words.
+    MulLong {
+        lo: u8,
+        hi: u8,
+    },
     /// An instruction in an IT block, executed when `cond` holds (`movhi r0, r3`). Only a
     /// non-flag-setting `mov` (register or immediate) is accepted.
     Predicated {
@@ -290,7 +295,8 @@ impl Instr {
             | Instr::Movt { .. }
             | Instr::Ldrd { .. }
             | Instr::Strd { .. }
-            | Instr::Bl { .. } => 4,
+            | Instr::Bl { .. }
+            | Instr::MulLong { .. } => 4,
             Instr::PureOp { dsp: true, .. } => 4,
             Instr::Load {
                 mode: AddrMode::PreIndex { .. } | AddrMode::PostIndex { .. },
@@ -590,6 +596,13 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
     if mn == "pop" && ops.len() == 1 {
         let (regs, pop_pc) = parse_reg_list(ops[0])?;
         return Ok(Instr::Pop { regs, pop_pc });
+    }
+    if (mn == "umull" || mn == "smull") && ops.len() == 4 {
+        let reg = |s: &str| parse_reg(s).ok_or_else(|| format!("bad register '{s}'"));
+        let (lo, hi) = (reg(ops[0])?, reg(ops[1])?);
+        reg(ops[2])?;
+        reg(ops[3])?;
+        return Ok(Instr::MulLong { lo, hi });
     }
     if let Some(cond) = mn
         .strip_prefix("mov")
