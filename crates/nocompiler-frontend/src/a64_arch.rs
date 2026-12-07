@@ -3,9 +3,10 @@
 //! All emitted annotations are untrusted hints validated by `nocompiler safe check --target aarch64`
 //! (and with `--prove`, by the Lean kernel).
 use crate::{
-    abi::{Arg, Layout},
+    abi::{Arg, FieldKind, Layout, Permission},
     arch::Cfg,
     contract_ir::{Access, Expr, Input, Summary},
+    contracts::Rules,
     flow::State as EntryState,
     heap,
     loops::Slice,
@@ -1086,6 +1087,243 @@ pub fn annotate_loops(
     result
 }
 
+/// Match LLVM IR affine expressions to live AArch64 registers at each instruction.
+pub fn affine_locations(
+    func: &Func,
+    entry_state: &EntryState,
+    values: &BTreeMap<String, Expr>,
+) -> Vec<serde_json::Value> {
+    let mut by_expression = BTreeMap::<Lin, Vec<&str>>::new();
+    for (name, expr) in values {
+        let lowered =
+            expr.terms
+                .iter()
+                .try_fold(Lin::konst(expr.constant), |sum, (&input, &coef)| {
+                    let Input::Value(index) = input else {
+                        return None;
+                    };
+                    let reg = Reg(u8::try_from(index).ok()?);
+                    sum.add(&entry_state.reg(reg)?.scale(coef)?)
+                });
+        if let Some(lowered) = lowered {
+            by_expression.entry(lowered).or_default().push(name);
+        }
+    }
+    let mut start = A64State::default();
+    for (&reg, val) in &entry_state.regs {
+        if reg.0 < 31 {
+            start.regs.insert(reg.0, val.clone());
+        }
+    }
+    let mut result = Vec::new();
+    for (index, state) in analyze_forward(func, start).into_iter().enumerate() {
+        let Some(state) = state else { continue };
+        for (&reg, expr) in &state.regs {
+            if let Some(vals) = by_expression.get(expr) {
+                result
+                    .push(json!({"instruction": index, "register": reg_name(reg), "values": vals}));
+            }
+        }
+    }
+    result
+}
+
+/// Candidate struct length-field invariants observed from bounded increments in AArch64 code.
+pub fn discover_invariants(
+    funcs: &[Func],
+    layouts: &BTreeMap<String, Layout>,
+) -> serde_json::Value {
+    let mut candidates = Rules::new();
+    let mut witnesses = BTreeMap::<String, Vec<String>>::new();
+    let mut conflicting = BTreeSet::new();
+    for f in funcs {
+        let Some(layout) = layouts.get(&f.name) else {
+            continue;
+        };
+        for (_, arg, register) in layout.registers_for(Target::Aarch64) {
+            if let Arg::Ref {
+                align,
+                permission: Permission::ReadWrite,
+                aggregate: Some(aggregate),
+                ..
+            } = arg
+                && *align >= 8
+            {
+                let name = aggregate.type_path.as_str();
+                let (words, arrays): (Vec<_>, Vec<_>) = aggregate
+                    .fields
+                    .iter()
+                    .partition(|field| field.kind == FieldKind::Word);
+                let mut pairs = words.iter().flat_map(|word| {
+                    let bound = field_growth_bound(f, register, i128::from(word.offset));
+                    arrays.iter().filter_map(move |array| {
+                        let FieldKind::Array(capacity) = array.kind else {
+                            return None;
+                        };
+                        (capacity > 0 && bound.is_some_and(|max| max <= capacity))
+                            .then_some((word.path.as_str(), array.path.as_str()))
+                    })
+                });
+                if let (Some((field, array)), None) = (pairs.next(), pairs.next()) {
+                    let pair = BTreeMap::from([(field.to_owned(), array.to_owned())]);
+                    if candidates
+                        .get(name)
+                        .is_some_and(|previous| *previous != pair)
+                    {
+                        conflicting.insert(name.to_owned());
+                    }
+                    candidates.insert(name.to_owned(), pair);
+                    witnesses
+                        .entry(name.to_owned())
+                        .or_default()
+                        .push(f.name.clone());
+                }
+            }
+        }
+    }
+    candidates.retain(|name, _| !conflicting.contains(name));
+    serde_json::Value::Object(
+        candidates
+            .iter()
+            .map(|(n, p)| (n.clone(), json!({"fields": p, "witnesses": witnesses[n]})))
+            .collect(),
+    )
+}
+
+/// Detect `ldr xT, [base, #off]; cmp xT, #cap; b.hs exit; add xT, xT, #1; str xT, [base, #off]`.
+fn field_growth_bound(func: &Func, base: u8, offset: i128) -> Option<u64> {
+    let n = func.instrs.len();
+    if n == 0 {
+        return None;
+    }
+    let cfg = build_cfg(func);
+    let obj = Var(0);
+    let field = Var(1);
+    let target = Lin::var(obj).add_const(offset)?;
+    let updated = Lin::var(field).add_const(1)?;
+
+    // Track exact register values + per-register unsigned upper bound refined by cmp/b.<cond>.
+    let mut start = A64State::default();
+    start.regs.insert(base, Lin::var(obj));
+    let mut states: Vec<Option<(A64State, BTreeMap<u8, u64>)>> = vec![None; n];
+    states[0] = Some((start, BTreeMap::new()));
+    let mut queue = VecDeque::from([0usize]);
+    let mut queued = vec![false; n];
+    queued[0] = true;
+    let mut max_bound: Option<u64> = None;
+
+    while let Some(i) = queue.pop_front() {
+        queued[i] = false;
+        let Some((state, bounds)) = states[i].clone() else {
+            continue;
+        };
+        let ins = &func.instrs[i].ins;
+        if let Ins::Str { rt, addr, bytes: 8 } = ins
+            && state.effective_address(addr) == Some(target.clone())
+            && state.reg(*rt) == Some(updated.clone())
+            && let Some(rnum) = xreg_num(*rt)
+            && let Some(&hi) = bounds.get(&rnum)
+        {
+            max_bound = Some(max_bound.map_or(hi, |m| m.max(hi)));
+        }
+
+        let mut next_state = state.clone();
+        let mut next_bounds = bounds.clone();
+        match ins {
+            Ins::Ldr {
+                rt,
+                addr,
+                bytes: 8,
+                signed: false,
+            } if state.effective_address(addr) == Some(target.clone()) => {
+                next_state.apply_writeback(addr);
+                next_state.set(*rt, Some(Lin::var(field)));
+                if let Some(rnum) = xreg_num(*rt) {
+                    next_bounds.remove(&rnum);
+                }
+            }
+            Ins::AddSubImm {
+                op: AddSubOp::Add | AddSubOp::Adds,
+                rd,
+                rn,
+                imm,
+                sh: false,
+                w32: false,
+            } => {
+                next_state.step(ins);
+                if let (Some(d), Some(s)) = (xreg_num(*rd), xreg_num(*rn)) {
+                    if let Some(hi) = bounds.get(&s).and_then(|&v| v.checked_add(u64::from(*imm))) {
+                        next_bounds.insert(d, hi);
+                    } else {
+                        next_bounds.remove(&d);
+                    }
+                }
+            }
+            _ => {
+                next_state.step(ins);
+                next_bounds.retain(|r, _| next_state.regs.contains_key(r));
+            }
+        }
+
+        for &s in &cfg.successors[i] {
+            let mut edge_bounds = next_bounds.clone();
+            if let Ins::BCond {
+                cond,
+                target: Label::Local(tgt),
+            } = *ins
+                && let Some(flags) = &state.flags
+                && flags.sub
+                && !flags.w32
+                && let Some(limit) = flags.b.as_const().and_then(|c| u64::try_from(c).ok())
+            {
+                let taken = s == tgt;
+                if let Some(eff) = if taken { Some(cond) } else { cond.invert() } {
+                    let bound = match eff {
+                        Cond::Cc => limit.checked_sub(1),
+                        Cond::Ls => Some(limit),
+                        _ => None,
+                    };
+                    if let Some(hi) = bound {
+                        for (&r, val) in &state.regs {
+                            if *val == flags.a {
+                                edge_bounds
+                                    .entry(r)
+                                    .and_modify(|cur| *cur = (*cur).min(hi))
+                                    .or_insert(hi);
+                            }
+                        }
+                    }
+                }
+            }
+            let changed = match &mut states[s] {
+                None => {
+                    states[s] = Some((next_state.clone(), edge_bounds));
+                    true
+                }
+                Some((es, eb)) => {
+                    let js = es.join(&next_state);
+                    let jb: BTreeMap<u8, u64> = eb
+                        .iter()
+                        .filter_map(|(&r, &a)| edge_bounds.get(&r).map(|&b| (r, a.max(b))))
+                        .collect();
+                    if js != *es || jb != *eb {
+                        *es = js;
+                        *eb = jb;
+                        true
+                    } else {
+                        false
+                    }
+                }
+            };
+            if changed && !queued[s] {
+                queue.push_back(s);
+                queued[s] = true;
+            }
+        }
+    }
+    max_bound
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1293,5 +1531,231 @@ too_small:
             Some(nocompiler_typed::diagnostic::Rule::MemBounds),
             "expected mem-bounds rejection for too_small"
         );
+    }
+
+    #[test]
+    fn a64_rust_word_ops_and_slice_contracts_pass_checker() {
+        let asm = "\
+\t.section\t.text._RNvC_8word_ops11write_first,\"ax\",@progbits
+\t.globl\t_RNvC_8word_ops11write_first
+\t.p2align\t2
+\t.type\t_RNvC_8word_ops11write_first,@function
+_RNvC_8word_ops11write_first:
+\tstr\tx1, [x0]
+\tret
+.Lfunc_end0:
+\t.size\t_RNvC_8word_ops11write_first, .Lfunc_end0-_RNvC_8word_ops11write_first
+\t.section\t.text._RNvC_8word_ops9read_word,\"ax\",@progbits
+\t.globl\t_RNvC_8word_ops9read_word
+\t.p2align\t2
+\t.type\t_RNvC_8word_ops9read_word,@function
+_RNvC_8word_ops9read_word:
+\tldr\tx0, [x0]
+\tret
+.Lfunc_end1:
+\t.size\t_RNvC_8word_ops9read_word, .Lfunc_end1-_RNvC_8word_ops9read_word
+\t.section\t.text.slice_sum,\"ax\",@progbits
+\t.globl\tslice_sum
+\t.p2align\t2
+\t.type\tslice_sum,@function
+slice_sum:
+\tmov\tx8, xzr
+\tcbz\tx1, .LBB2_2
+.LBB2_1:
+\tldr\tx9, [x0], #8
+\tsubs\tx1, x1, #1
+\tadd\tx8, x9, x8
+\tb.ne\t.LBB2_1
+.LBB2_2:
+\tmov\tx0, x8
+\tret
+.Lfunc_end2:
+\t.size\tslice_sum, .Lfunc_end2-slice_sum
+";
+        let wf = "_RNvC_8word_ops11write_first";
+        let rw = "_RNvC_8word_ops9read_word";
+        let selected = BTreeSet::from([wf.to_owned(), rw.to_owned(), "slice_sum".to_owned()]);
+        let (body, found) = crate::select(asm, &selected, Target::Aarch64);
+        assert_eq!(found, selected);
+        let parsed = nocompiler_typed::a64::parse::parse(&body).unwrap();
+        let stacks = stack(&parsed.funcs, BTreeMap::new());
+
+        let wf_layout = Layout {
+            output: crate::abi::Ret::Void,
+            args: vec![
+                Arg::Ref {
+                    size: 32,
+                    align: 8,
+                    permission: Permission::ReadWrite,
+                    aggregate: None,
+                },
+                Arg::Int(crate::abi::Int::U64),
+            ],
+            is_unsafe: false,
+        };
+        let rw_layout = Layout {
+            output: crate::abi::Ret::Int(crate::abi::Int::U64),
+            args: vec![Arg::Ref {
+                size: 8,
+                align: 8,
+                permission: Permission::ReadOnly,
+                aggregate: None,
+            }],
+            is_unsafe: false,
+        };
+        let sl_layout = Layout {
+            output: crate::abi::Ret::Int(crate::abi::Int::U64),
+            args: vec![Arg::Slice {
+                element: 8,
+                align: 8,
+                permission: Permission::ReadOnly,
+            }],
+            is_unsafe: false,
+        };
+        let wf_c = crate::contracts::build(
+            wf,
+            &wf_layout,
+            None,
+            None,
+            (None, None),
+            &BTreeMap::new(),
+            false,
+            Target::Aarch64,
+        )
+        .unwrap();
+        let rw_c = crate::contracts::build(
+            rw,
+            &rw_layout,
+            None,
+            None,
+            (None, None),
+            &BTreeMap::new(),
+            false,
+            Target::Aarch64,
+        )
+        .unwrap();
+        let mut sl_c = crate::contracts::build(
+            "slice_sum",
+            &sl_layout,
+            None,
+            None,
+            (None, None),
+            &BTreeMap::new(),
+            false,
+            Target::Aarch64,
+        )
+        .unwrap();
+        let sl_func = parsed.funcs.iter().find(|f| f.name == "slice_sum").unwrap();
+        let sl_invs = annotate_loops(sl_func, &sl_c.state, &mut sl_c.names, &sl_c.slices);
+
+        let mut annotated = String::from(Target::Aarch64.header_directive());
+        annotated.push_str(&format!("{} {}\n", wf_c.text, stacks[wf]));
+        annotated.push_str(&format!("{} {}\n", rw_c.text, stacks[rw]));
+        annotated.push_str(&format!("{} {}\n", sl_c.text, stacks["slice_sum"]));
+        for (idx, line) in body.split_inclusive('\n').enumerate() {
+            if let Some(inv) = sl_invs.get(&(idx + 1)) {
+                annotated.push_str(inv);
+            }
+            annotated.push_str(line);
+        }
+
+        let prog = nocompiler_typed::a64::parse::parse(&annotated).unwrap();
+        let rep = nocompiler_typed::a64::check::check_program_loops(&prog, None, true);
+        assert!(
+            rep.ok(),
+            "AArch64 Rust functions rejected: {:?}\n{annotated}",
+            rep.funcs
+                .iter()
+                .filter_map(|f| f.error.as_ref().map(|e| (&f.name, e)))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn a64_allocator_shim_and_struct_invariant_discovery() {
+        let asm = "\
+.globl caller
+.type caller,@function
+caller:
+    bl my_alloc
+    ret
+.size caller, .-caller
+.globl _RNvCs0_7___rustc12__rust_alloc
+.type _RNvCs0_7___rustc12__rust_alloc,@function
+_RNvCs0_7___rustc12__rust_alloc:
+    mov x2, x1
+    mov x1, x0
+    mov x0, x2
+    b my_alloc
+.size _RNvCs0_7___rustc12__rust_alloc, .-_RNvCs0_7___rustc12__rust_alloc
+";
+        let prog = nocompiler_typed::a64::parse::parse(asm).unwrap();
+        let caller = &prog.funcs[0..1];
+        let shim = &prog.funcs[1..2];
+        let linked = BTreeMap::from([
+            ("caller".to_owned(), (0u64, 8u64)),
+            ("my_alloc".to_owned(), (8, 8)),
+            ("_RNvCs0_7___rustc12__rust_alloc".to_owned(), (16, 16)),
+        ]);
+        let specs = discover_allocators(caller, shim, linked.keys(), 4096);
+        assert_eq!(specs["my_alloc"]["operation"], "rust_alloc");
+        assert_eq!(specs["my_alloc"]["registers"]["x0"], "x1");
+        assert_eq!(specs["my_alloc"]["registers"]["x1"], "x0");
+        let contracts = heap::contracts(
+            &specs,
+            &linked,
+            &BTreeSet::from(["caller".to_owned()]),
+            Target::Aarch64,
+        )
+        .unwrap();
+        assert!(
+            contracts.annotations["my_alloc"].contains("in x1: u64(n), x0: u64(a)"),
+            "{}",
+            contracts.annotations["my_alloc"]
+        );
+
+        let inv_asm = "\
+.globl push_one
+.type push_one,@function
+push_one:
+    ldr x8, [x0]
+    cmp x8, #4
+    b.hs .Ldone
+    add x8, x8, #1
+    str x8, [x0]
+.Ldone:
+    ret
+.size push_one, .-push_one
+";
+        let inv_prog = nocompiler_typed::a64::parse::parse(inv_asm).unwrap();
+        let layout = Layout {
+            output: crate::abi::Ret::Void,
+            is_unsafe: false,
+            args: vec![Arg::Ref {
+                size: 40,
+                align: 8,
+                permission: Permission::ReadWrite,
+                aggregate: Some(crate::abi::Aggregate {
+                    type_path: "Vec4".into(),
+                    fields: vec![
+                        crate::abi::Field {
+                            path: "len".into(),
+                            offset: 0,
+                            kind: FieldKind::Word,
+                        },
+                        crate::abi::Field {
+                            path: "data".into(),
+                            offset: 8,
+                            kind: FieldKind::Array(4),
+                        },
+                    ],
+                }),
+            }],
+        };
+        let disc = discover_invariants(
+            &inv_prog.funcs,
+            &BTreeMap::from([("push_one".into(), layout)]),
+        );
+        assert_eq!(disc["Vec4"]["fields"], json!({"len": "data"}));
     }
 }

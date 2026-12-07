@@ -408,7 +408,8 @@ impl Program {
     pub fn discover_invariants(&self, layouts: &BTreeMap<String, Layout>) -> serde_json::Value {
         match self {
             Self::Riscv64(funcs) => contracts::discover(funcs, layouts),
-            Self::Aarch64(_) | Self::Thumb(_) => serde_json::json!({}),
+            Self::Aarch64(funcs) => a64_arch::discover_invariants(funcs, layouts),
+            Self::Thumb(_) => serde_json::json!({}),
         }
     }
 
@@ -424,7 +425,11 @@ impl Program {
                 .iter()
                 .find(|f| f.name == name)
                 .map(|func| llvm::affine_locations(func, entry, values, target)),
-            Self::Aarch64(_) | Self::Thumb(_) => None,
+            Self::Aarch64(funcs) => funcs
+                .iter()
+                .find(|f| f.name == name)
+                .map(|func| a64_arch::affine_locations(func, entry, values)),
+            Self::Thumb(_) => None,
         }
     }
 

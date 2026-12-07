@@ -199,6 +199,19 @@ expect 0 "$nc" compile --target aarch64 "$tmp/src/t.c" --function last -o "$out"
 has '^last: checked' && has '^prove: '
 test -s "$out/current/Proof.lean" && test -s "$out/current/Proof.lean.certs.lean"
 jq -e '.kernel_proof_requested == true and .functions.last.status == "proved"' "$out/current/report.json"
+
+if rustup +nightly-2026-09-17 target list --installed | grep -qE '^aarch64-unknown-none(-softfloat)?$'; then
+    echo "== AArch64: Rust (Cargo) + --prove"
+    out=$tmp/a64-rust
+    expect 0 "$nc" compile --target aarch64 "${word_ops[@]}" -o "$out"
+    has '^word_ops::write_first: checked' && has '^word_ops::read_word: checked'
+    jq -e '.frontend == "rust" and ([.functions[].status] == ["checked", "checked"])' "$out/current/report.json"
+    expect 0 "$nc" compile --target aarch64 "${word_ops[@]}" -o "$tmp/a64-rust-prove" --prove
+    has '^word_ops::write_first: checked' && has '^prove: '
+    jq -e '[.functions[].status] == ["proved", "proved"]' "$tmp/a64-rust-prove/current/report.json"
+else
+    echo "== AArch64: Rust skipped (install aarch64-unknown-none-softfloat for nightly-2026-09-17)"
+fi
 expect 3 "$nc" compile "$tmp/src/missing.c" --function f -o "$tmp/missing"
 err_has 'no such file'
 expect 3 "$nc" compile "$tmp/src/broken.c" --function broken -o "$tmp/broken"
