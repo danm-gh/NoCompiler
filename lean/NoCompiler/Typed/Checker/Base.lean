@@ -696,6 +696,19 @@ def ent (S : STy) (ψ : Constr) : Bool := S.byLemma ψ || S.entC ψ
 def entEqMod (S : STy) (a b : IExpr) : Bool := a.same b || S.ent (Constr.eqMod a b)
 end STy
 
+/-- A lemma as a fact: its hypotheses imply its goal (`Lemma.fact_holds`: under every
+    valuation). For checkers that read their hypotheses as a list (Armv7E-M). -/
+def Lemma.fact (l : Lemma) : Constr := Constr.imp (Constr.all l.query.hyps) l.query.goal
+
+/-- `hyps ⊢ ψ` by an implication among the hypotheses (`¬a ∨ b`, as `Lemma.fact` writes a
+    lemma): its conclusion gives `ψ` and each conjunct of its premise is `tt` or given by a
+    hypothesis, up to linear normal form (`STy.coversS`, as `STy.byLemma`). -/
+def byImp (hyps : List Constr) (ψ : Constr) : Bool :=
+  hyps.any fun p => match p with
+    | .or (.not a) b => STy.coversS 8 b ψ && a.conjuncts.all fun h =>
+        h == .tt || hyps.any fun q => q.conjuncts.any (STy.coversS 8 · h)
+    | _ => false
+
 /-- A capability and its field values, renamed by `θ` (a callee's `give`, at the caller). -/
 def Cap.subst (θ : Subst) (c : Cap) : Cap :=
   { guard := c.guard.subst θ

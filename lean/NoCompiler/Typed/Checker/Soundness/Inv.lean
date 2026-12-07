@@ -754,4 +754,49 @@ theorem Inv.sub {f : Fn} {T : TokEnv} {P : Perm} {s0 : State} {ι0 : Val} {S S' 
       refine ⟨h1, h3, h2.congr' (by simpa using STy.entEqMod_sound this hh)⟩
     · cases this
 
+theorem Constr.eval_of_conjuncts {ι : Val} {p : Constr}
+    (h : ∀ c ∈ p.conjuncts, c.eval ι = true) : p.eval ι = true := by
+  induction p with
+  | and p q ihp ihq =>
+    simp only [Constr.eval, Bool.and_eq_true]
+    exact ⟨ihp fun c hc => h c (by simp [Constr.conjuncts, hc]),
+      ihq fun c hc => h c (by simp [Constr.conjuncts, hc])⟩
+  | _ => exact h _ (by simp [Constr.conjuncts])
+
+theorem Constr.holds_of_all {ι : Val} : ∀ {ps : List Constr}, (Constr.all ps).holds ι →
+    ∀ p ∈ ps, p.holds ι
+  | [], _, _, hp => nomatch hp
+  | q :: qs, h, p, hp => by
+    simp only [Constr.all, Constr.holds, Constr.eval, Bool.and_eq_true] at h
+    rcases List.mem_cons.1 hp with rfl | hp
+    · exact h.1
+    · exact Constr.holds_of_all h.2 p hp
+
+theorem Lemma.fact_holds (l : Lemma) (ι : Val) : l.fact.holds ι := by
+  have hv := l.valid ι
+  unfold Lemma.fact Constr.imp
+  simp only [Constr.holds, Constr.eval, Bool.or_eq_true, Bool.not_eq_true']
+  cases h : (Constr.all l.query.hyps).eval ι
+  · exact Or.inl rfl
+  · exact Or.inr (hv (Constr.holds_of_all h))
+
+theorem byImp_sound {ι : Val} {hyps : List Constr} {ψ : Constr} (h : byImp hyps ψ = true)
+    (hh : ∀ p ∈ hyps, p.holds ι) : ψ.holds ι := by
+  obtain ⟨p, hp, hm⟩ := List.any_eq_true.1 h
+  split at hm
+  · rename_i a b
+    simp only [Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hm
+    have hab := hh _ hp
+    simp only [Constr.holds, Constr.eval, Bool.or_eq_true, Bool.not_eq_true'] at hab
+    have ha : a.eval ι = true := Constr.eval_of_conjuncts fun c hc => by
+      rcases hm.2 c hc with ht | hq
+      · rw [eq_of_beq ht]; rfl
+      · obtain ⟨q, hq, hc'⟩ := List.any_eq_true.1 hq
+        obtain ⟨d, hd, hcov⟩ := List.any_eq_true.1 hc'
+        exact STy.coversS_sound _ hcov (Constr.eval_of_conjunct hd (hh q hq))
+    rcases hab with hn | hb
+    · rw [ha] at hn; cases hn
+    · exact STy.coversS_sound 8 hm.1 hb
+  · cases hm
+
 end NoCompiler.Typed
