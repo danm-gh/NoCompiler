@@ -108,8 +108,11 @@ theorem parity_equiv : PartialEquiv codeL DL eL codeR DR eR
 
 ## 3. CLI
 
-The `nocompiler` CLI produces these Lean proofs automatically. It also compiles C, C++ and Rust
-to our typed assembly, and includes a binary analysis toolkit.
+The `nocompiler` CLI:
+
+- proves memory safety and equivalence of machine code in Lean, automatically
+- compiles C, C++ and Rust to our typed assembly
+- includes a binary analysis toolkit
 
 ```sh
 ########## From Source Code (RV64) ######################
