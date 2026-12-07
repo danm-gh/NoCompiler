@@ -43,26 +43,26 @@ theorem codeIn_of {c : Code} {m : Arm64.Memory} (hl : c.LoadedA m) {p : Word} {i
     exact ⟨fetch_aligned hl.1 hf, hx, by rw [hr]; exact h⟩
 
 /-- Memory holding the original file holds the original's `.text`. -/
-theorem cWL_codeIn {m : Arm64.Memory} (h : Image.Holds Orig.image 0 (A64.Rel.view m))
+theorem cWL_codeIn (hbd : HBind) {m : Arm64.Memory} (h : Image.Holds Orig.image 0 (A64.Rel.view m))
     (hx : Image.HoldsExec Orig.image 0 m) : CodeIn cWL m := by
   intro p i hc
   unfold cWL at hc
   split at hc
   · rename_i s k hf
-    have ⟨⟨⟨ws, hcode, hb⟩, _⟩, _⟩ := STree.find_some allBound hf
+    have ⟨⟨⟨ws, hcode, hb⟩, _⟩, _⟩ := STree.find_some hbd hf
     have hl := Image.a64Bind_loaded hb h hx (by simp)
     rw [hcode] at hc
     exact codeIn_of hl hc
   · cases hc
 
 /-- Memory holding the patched file holds the patched `.text`. -/
-theorem cWR_codeIn {m : Arm64.Memory} (h : Image.Holds Patched.image 0 (A64.Rel.view m))
+theorem cWR_codeIn (hbd : HBind) {m : Arm64.Memory} (h : Image.Holds Patched.image 0 (A64.Rel.view m))
     (hx : Image.HoldsExec Patched.image 0 m) : CodeIn cWR m := by
   intro p i hc
   unfold cWR at hc
   split at hc
   · rename_i s k hf
-    have ⟨⟨_, ⟨ws, hcode, hb⟩⟩, _⟩ := STree.find_some allBound hf
+    have ⟨⟨_, ⟨ws, hcode, hb⟩⟩, _⟩ := STree.find_some hbd hf
     have hl := Image.a64Bind_loaded hb h hx (by simp)
     rw [hcode] at hc
     exact codeIn_of hl hc
@@ -368,7 +368,7 @@ open NoCompiler NoCompiler.Core NoCompiler.Deployment NoCompiler.Unzip.Elf
 /-- **unzip, the whole process, from the files.** Both files parse and differ only in crc32's
     bytes; two processes whose memories hold the two files' images (the loader's job) and are
     otherwise the same, started outside `.text`, are related as `unzip_proc` says. -/
-theorem unzip_proc_elf :
+theorem unzip_proc_elf (hbd : HBind) :
     Image.parse Orig.bytes = some Orig.image ∧ Image.parse Patched.bytes = some Patched.image ∧
     (∀ i, (i < 0xcb0c ∨ 0xcc30 ≤ i) → Orig.bytes.data[i]? = Patched.bytes.data[i]?) ∧
     ∀ (svc : Arm64.State → Arm64.State) (l0 : Arm64.State) (m : Arm64.Memory),
@@ -379,6 +379,6 @@ theorem unzip_proc_elf :
         ∃ r', Core.Run (A64.HwStep svc) running { l0 with mem := m } r' ∧ PRel svc l0 l' r' :=
   ⟨Orig.parsed, Patched.parsed, same_outside,
    fun _ l0 m hL hLx hR hRx hm hout h =>
-     unzip_proc l0 m h hout hm (cWL_codeIn hL hLx) (cWR_codeIn hR hRx)⟩
+     unzip_proc l0 m h hout hm (cWL_codeIn hbd hL hLx) (cWR_codeIn hbd hR hRx)⟩
 
 end NoCompiler.Unzip.Prog

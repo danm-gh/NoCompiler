@@ -126,3 +126,10 @@ globs = ["A64Exec.+"]
 name = "UnzipProof"
 srcDir = "../benchmarks/optimization/unzip/lean"
 globs = ["Unzip.+"]
+
+# The kernel's check that unzip's `.text` words are the two files' bytes (H-bind; ~30 min).
+# Opt-in, not imported by UnzipProof: `lake build UnzipBind`.
+[[lean_lib]]
+name = "UnzipBind"
+srcDir = "../benchmarks/optimization/unzip/lean"
+globs = ["UnzipBind.+"]

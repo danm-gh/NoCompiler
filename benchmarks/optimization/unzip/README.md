@@ -120,12 +120,20 @@ Discharged in the kernel (no longer hypotheses):
 * **x9 and x10 are dead where they differ.** This is the row check: every row lists what may
   differ there, and the kernel checks that the instruction neither branches on, stores, nor
   computes an address from those registers. `gen/ctx.py` only proposes the rows.
-* **The words.** Every word of the table is the files' (`Unzip/Prog/Bind*.lean`, `Loaded.lean`):
-  a memory holding a file's image (`Image.Holds`, `Image.HoldsExec`, the loader's job) holds, at
-  each pc of `.text`, the instruction the program has there, executable (`cWL_fetch`,
-  `cWR_fetch`). `Final.lean`'s `unzip_text_elf` puts it together with `unzip_text`. A whole
-  segment's `Image.rvBind` does not fit in 8 GB, so each segment's bytes are compared with the
-  file through the tree (`wordsOk`), and `rvBind_of` gives upstream's `rvBind` from that.
+* **The words (H-bind).** `cWL`/`cWR` decode the words `gen/ctx.py` reads from the two files
+  (`Unzip/Prog/W*.lean`). With H-bind (`Loaded.lean`, `HBind`: every segment's words are the files'
+  bytes at its base), a memory holding a file's image (`Image.Holds`, `Image.HoldsExec`, the
+  loader's job) holds, at each pc of `.text`, the instruction the program has there, executable
+  (`cWL_fetch`, `cWR_fetch`). `Final.lean`'s `unzip_text_elf` and `Proc.lean`'s `unzip_proc_elf`
+  take H-bind as their first argument. By default it is a hypothesis (class: tool / extraction).
+  `lean/check-gen.sh` (1 s; `elf.sh` runs it) checks it with tools: the two files and the 99 word
+  files have the sha256 pinned in `lean/gen/pins.sha256`, a fresh run of `gen/ctx.py` gives the
+  same files, and every word is what `llvm-objdump --disassemble-zeroes` (an independent
+  extractor: it reads the section headers, `gen/ctx.py` fixed offsets) shows at that address.
+  **The stronger option:** `lake build UnzipBind` (~30 min, opt-in, not imported by the default
+  chain) has the kernel compare every byte (`UnzipBind/Bind*.lean`, `wordsOk`, `rvBind_of`:
+  upstream's `Image.rvBind`) and proves `unzip_text_elf_bound`, `unzip_proc_elf_bound` without
+  H-bind (`UnzipBind/Final.lean`).
 
 **The whole process** (`Unzip/Prog/Proc.lean`, `unzip_proc`): the two processes on the hardware
 machine (`A64.HwStep svc`: fetch from memory, upstream's evaluator, the kernel's `svc`), from two
@@ -145,6 +153,7 @@ of the patched process; the two ends are related by `PRel`: the same but x9, x10
 | hypothesis (`Prog.PHyps`, on the states the original process reaches) | class |
 | --- | --- |
 | `.text`'s obligations above, on those states | as above |
+| H-bind: the words arrays (`W*.lean`) are the executable segment of the two ELF files (kernel-checked in the opt-in `UnzipBind`) | tool / extraction (`check-gen.sh`: pinned sha256, regeneration, `llvm-objdump`) |
 | H-nofault: in `.text` the original's machine step does not fault (that every word there is an instruction of the profile is checked by the kernel: `ProfAll.lean`) | obligation on the original |
 | H-libc: an excursion outside `.text` from two states the same but x9, x10 and crc32's bytes ends in two such states, both `.text`s still in memory | environment (libc, ld.so, the kernel: the same bytes in both processes; x9 and x10 are scratch registers in the calling convention) |
 | H-reenter: the environment enters `.text` only at one of the 738 points | control-flow integrity of libc (returns to its caller, calls back registered functions) |
@@ -184,16 +193,17 @@ Build: `cd lean && lake build Unzip.Equiv` (a few seconds once `NoCompiler` is b
 first needs the two files: `lean/elf.sh` copies them from the build (`build.sh`, `patch.py`) into `lean/elf/`
 (not committed). It takes about 20 s and under 4 GB. The proofs fail on other files; the ones used have
 sha256 `d93ee0b6…cfb490` (original) and `993f83a9…71b340` (patched). `elf.sh` also generates the
-table (`Unzip/Prog/W*.lean`, `S*.lean`, `Table.lean`, `Check*.lean`, `All.lean`, `Bind*.lean`,
-`BindAll.lean`, `ProfAll.lean`, `ProfSegs.lean`; not committed). `lake build Unzip.Prog.Proc` checks it
-(and `Unzip.Prog.Final`, the `.text` theorem): the ten `Check` modules take about 2 min and 3 GB each,
-the ten `Bind` modules about 3 min each, `ProfAll` about 6 min. Build them one at a time (`lake build
+table (`Unzip/Prog/W*.lean`, `S*.lean`, `Table.lean`, `Check*.lean`, `All.lean`, `ProfAll.lean`,
+`ProfSegs.lean`, `UnzipBind/Bind*.lean`, `UnzipBind/All.lean`; not committed) and runs `check-gen.sh`.
+`lake build Unzip.Prog.Proc` checks it (and `Unzip.Prog.Final`, the `.text` theorem): the ten `Check`
+modules take about 2 min and 3 GB each, `ProfAll` about 6 min. `lake build UnzipBind` (opt-in)
+adds the ten `Bind` modules, about 3 min each. Build them one at a time (`lake build
 Unzip.Prog.Check0`, ...): lake runs modules in parallel, and several at once exceed 8 GB.
 
-Layers. The words (`W*`) import nothing. `Bind*` (words = the files' bytes) and `ProfAll` (the
-profile) import only the words, `Bind` or `Prof`: a change to the certificate (`Defs`, `Known`,
-`Table`, `Cert`) or to the hypotheses leaves them built. The rows (`S*`, `Table`, `Cert`, `Check*`)
-come next. The segments are tied to the words by `rfl` (`BindAll`, `ProfSegs`).
+Layers. The words (`W*`) import nothing. `ProfAll` (the profile) and `UnzipBind/Bind*` (words =
+the files' bytes) import only the words and `Prof` or `Bind`: a change to the certificate (`Defs`,
+`Known`, `Table`, `Cert`) or to the hypotheses leaves them built. The rows (`S*`, `Table`, `Cert`,
+`Check*`) come next. The segments are tied to the words by `rfl` (`ProfSegs`, `UnzipBind/All`).
 
 ## Performance is modeled, not measured
 
