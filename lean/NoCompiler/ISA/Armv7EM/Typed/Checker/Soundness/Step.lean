@@ -1,5 +1,6 @@
 import NoCompiler.ISA.Armv7EM.Typed.Checker.Soundness.Core
 import NoCompiler.ISA.Armv7EM.CallProof
+import NoCompiler.Generic.TypedStore
 
 /-!
 Single-instruction and call soundness helpers for the ARMv7E-M typed checker (`Check.lean`).
@@ -622,31 +623,26 @@ theorem Holds.fld_capWrite {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} 
       have hal' := ent_sound hal ι hH
       simp only [Constr.holds, Constr.eval, decide_eq_true_eq] at hal'
       refine ⟨b, bc, hb, hk, hgd, show 0 ≤ c by omega, ?_⟩
-      unfold Shared.CapW.fieldHolds
-      simp only [Bool.false_eq_true, ↓reduceIte]
       have hoff : ((c.toNat : Nat) : Int) = c := Int.toNat_of_nonneg (by omega)
-      rw [hoff, ← haddr]
-      refine ⟨by omega, by omega, ?_⟩
-      have := read32_writeLE4 s.mem a word
-      unfold read32 at this
-      unfold Shared.readW
-      rw [this]
-      exact hv e rfl
+      have hw := Generic.Typed.fieldHolds_write (w := 32) (k := 4) (by decide)
+        (f := ⟨c.toNat, e, false⟩) (m := s.mem) (V := word) hb0 hsum
+        (by simp [Generic.Typed.fieldWidth]; omega) (fun _ => by simp only [hoff]; omega)
+        (fun _ => hv e rfl) (by simp)
+      simp only [Generic.Typed.fieldWidth, Bool.false_eq_true, ↓reduceIte, hoff] at hw
+      rwa [← haddr] at hw
     · -- byte store of a constant
       rename_i e
       split at hnew
       · rename_i bv hbv
         simp only [List.mem_singleton] at hnew; subst hnew
         refine ⟨b, bc, hb, hk, hgd, show 0 ≤ c by omega, ?_⟩
-        unfold Shared.CapW.fieldHolds
-        simp only [↓reduceIte]
         have hoff : ((c.toNat : Nat) : Int) = c := Int.toNat_of_nonneg (by omega)
-        rw [hoff, ← haddr]
-        refine ⟨by omega, ?_⟩
-        have hw := hasInt32_iff.1 (hv e rfl)
-        rw [constOf_eval hbv ι] at hw
-        simp only [writeLE, ↓reduceIte, BitVec.toNat_ofNat, IExpr.eval_lit]
-        omega
+        have hw := Generic.Typed.fieldHolds_write (w := 32) (k := 4) (by decide)
+          (f := ⟨c.toNat, .lit (bv % 256), true⟩) (m := s.mem) (V := word) hb0 hsum
+          (by simp [Generic.Typed.fieldWidth]; omega) (by simp) (by simp) (fun _ => by
+            rw [Generic.Typed.lowByte_of_hasInt (by decide) (hv e rfl), constOf_eval hbv ι]; simp)
+        simp only [Generic.Typed.fieldWidth, ↓reduceIte, hoff] at hw
+        rwa [← haddr] at hw
       · cases hnew
     · cases hnew
   · -- kept facts
