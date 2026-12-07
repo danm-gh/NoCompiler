@@ -1,0 +1,104 @@
+# Statement audit for the person proofs (library PersonProof, not built by CI): every hypothesis of
+# the public end-to-end theorem. Check after `lake build Person.L4FastFull` with
+# `cargo run --release -p nocompiler-audit -- statements --file benchmarks/optimization/person/statements.toml`.
+#
+# Categories as in docs/audit/statements.toml.
+
+[policy]
+# A hypothesis headed by one of these is a property a checker establishes: never allowed.
+checker_internal_heads = [
+  "NoCompiler.Exec",
+  "NoCompiler.A64.Exec",
+  "NoCompiler.Typed.ExecP",
+  "NoCompiler.Core.Exec",
+  "NoCompiler.Core.ExecP",
+  "NoCompiler.Core.Reach",
+  "NoCompiler.Core.ReachP",
+  "NoCompiler.Core.PartialEquiv",
+  "NoCompiler.Rel.PartialEquiv",
+  "NoCompiler.A64.Rel.PartialEquiv",
+  "NoCompiler.Armv7em.Rel.PartialEquiv",
+]
+
+[[theorem]]
+name = "Person.L4FastFull.person_l4_fast_full"
+module = "Person.L4FastFull"
+about = "L4 person (TFLM person detection, static RV64GC, real 1 MB ELF): requant replaced in place by the fast 76-byte candidate padded to 140 bytes; both images loaded and the candidate process refines the original"
+
+[[theorem.hypothesis]]
+name = "h"
+category = "environment"
+source = "the deployment: coupled execve inputs (Linux.Coupled)"
+type = "NoCompiler.Deployment.Linux.Coupled inL inR chL chR"
+
+[[theorem.hypothesis]]
+name = "aux"
+category = "environment"
+source = "the deployment: the same auxiliary vector"
+type = "chL.auxiliary = chR.auxiliary"
+
+[[theorem.hypothesis]]
+name = "hloc"
+category = "environment"
+source = "EnvLocal: the environment's answer depends only on the registers, the trace and the memory the call reads (linuxFoot; replacement-notes.md §16; satisfiable: writeEnv_local)"
+type = "NoCompiler.Rel.ReplaceMixed.EnvLocal E NoCompiler.Rel.ReplaceMixed.linuxFoot"
+
+[[theorem.hypothesis]]
+name = "hsafe"
+category = "input-contract"
+source = "H-safe: the original never faults (replacement-notes.md §10, §17)"
+type = "NoCompiler.Rel.Replace.Safe.FaultFreeS (NoCompiler.Rel.ReplaceMixed.stepM E Person.Orig.imgL) (NoCompiler.Rel.ReplaceMixed.inP NoCompiler.Rel.ReplaceMixed.fullDom) (NoCompiler.Rel.ReplaceMixedElf.initM Person.Orig.elfL inL chL fp)"
+
+[[theorem.hypothesis]]
+name = "hterm"
+category = "input-contract"
+source = "H-term: the original terminates (replacement-notes.md §10, §17)"
+type = "NoCompiler.Rel.Replace.Safe.TermS (NoCompiler.Rel.ReplaceMixed.stepM E Person.Orig.imgL) (NoCompiler.Rel.ReplaceMixed.inP NoCompiler.Rel.ReplaceMixed.fullDom) (NoCompiler.Rel.ReplaceMixedElf.initM Person.Orig.elfL inL chL fp)"
+
+[[theorem.hypothesis]]
+name = "hdyn"
+category = "input-contract"
+source = "H-dyn: the original never enters requant partway, after a jalr or an ecall (user decision 2026-12-06, replacement-notes.md §15)"
+type = "NoCompiler.Rel.ReplaceMixed.DynHyp E Person.Orig.imgL NoCompiler.Rel.ReplaceMixed.fullDom (NoCompiler.Rel.ReplaceMixedElf.initM Person.Orig.elfL inL chL fp) (NoCompiler.Rel.ReplaceCtxRV64.regionDL Person.RqFastL4.fnL []) Person.RqFastL4.fnL.entry"
+
+[[theorem.hypothesis]]
+name = "hcall"
+category = "input-contract"
+source = "H-call: the original enters requant dynamically only from its 18 call sites (user decision 2026-12-06, replacement-notes.md §16); supported by the address-taken scan Person.Addr"
+type = "NoCompiler.Rel.ReplaceMixed.CallHyp E Person.Orig.imgL NoCompiler.Rel.ReplaceMixed.fullDom (NoCompiler.Rel.ReplaceMixedElf.initM Person.Orig.elfL inL chL fp) (NoCompiler.Rel.ReplaceCtxRV64.regionDL Person.RqFastL4.fnL []) Person.RqFastL4.fnL.entry Person.Hyps.callSites"
+
+[[theorem.hypothesis]]
+name = "hcallsp"
+category = "input-contract"
+source = "H-callsp: sp is 16-aligned at requant's call sites (user decision 2026-12-06, replacement-notes.md §16)"
+type = "NoCompiler.Rel.ReplaceMixed.CallSpHyp E Person.Orig.imgL NoCompiler.Rel.ReplaceMixed.fullDom (NoCompiler.Rel.ReplaceMixedElf.initM Person.Orig.elfL inL chL fp) Person.Hyps.callSites"
+
+[[theorem.hypothesis]]
+name = "hpre"
+category = "input-contract"
+source = "H-pre: at every entry of requant, x and m in int32, s in [-31, 31] (the fast candidate's signature ranges)"
+type = "NoCompiler.Rel.ReplaceMixed.PreHyp E Person.Orig.imgL NoCompiler.Rel.ReplaceMixed.fullDom (NoCompiler.Rel.ReplaceMixedElf.initM Person.Orig.elfL inL chL fp) Person.RqFastL4.fnL T"
+
+[[theorem.hypothesis]]
+name = "hsp"
+category = "input-contract"
+source = "H-sp: the original's stack stays above requant's code (replacement-notes.md §15)"
+type = "NoCompiler.Rel.ReplaceMixed.SpHypM E Person.Orig.imgL NoCompiler.Rel.ReplaceMixed.fullDom (NoCompiler.Rel.ReplaceMixedElf.initM Person.Orig.elfL inL chL fp) (NoCompiler.Rel.ReplaceCtxRV64.regionDL Person.RqFastL4.fnL []) 580736"
+
+[[theorem.hypothesis]]
+name = "hrest"
+category = "input-contract"
+source = "H-miss-rest: the original never reads requant's code as data (user decision 2026-12-06, replacement-notes.md §15)"
+type = "NoCompiler.Rel.ReplaceMixed.MissRestM E Person.Orig.imgL NoCompiler.Rel.ReplaceMixed.fullDom (NoCompiler.Rel.ReplaceMixedElf.initM Person.Orig.elfL inL chL fp) (NoCompiler.Rel.ReplaceCtxRV64.regionDL Person.RqFastL4.fnL []) Person.L4Fast.Z"
+
+[[theorem.hypothesis]]
+name = "hsysmiss"
+category = "input-contract"
+source = "H-sysmiss: no system call of the original reads requant's code (user decision 2026-12-06, replacement-notes.md §16)"
+type = "NoCompiler.Rel.ReplaceMixed.SysMissHyp E Person.Orig.imgL NoCompiler.Rel.ReplaceMixed.fullDom (NoCompiler.Rel.ReplaceMixedElf.initM Person.Orig.elfL inL chL fp) NoCompiler.Rel.ReplaceMixed.linuxFoot Person.L4Fast.Z"
+
+[[theorem.hypothesis]]
+name = "hjump"
+category = "input-contract"
+source = "H-deadjump: at the 22 pcs of jumpsX (indirect jumps and returns the dead scan does not follow) the jump's target keeps the registers dead"
+type = "NoCompiler.Rel.ReplaceMixed.DeadJumpHyp E Person.Orig.imgL NoCompiler.Rel.ReplaceMixed.fullDom (NoCompiler.Rel.ReplaceMixedElf.initM Person.Orig.elfL inL chL fp) Person.L4Fast.deadK Person.L4Fast.jumpsX"
