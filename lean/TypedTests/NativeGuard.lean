@@ -31,6 +31,17 @@ open NoCompiler.Tactic
 #nocompiler_native_guard NoCompiler.Deployment.Image.parse NoCompiler.Deployment.Image.rvBind
   NoCompiler.Deployment.Image.thumbBind NoCompiler.Deployment.parseElfWith
   NoCompiler.Deployment.Image.linuxCheck NoCompiler.Deployment.Elf.sameOutside
+-- L4 / multi-region generated region checks (RV64 and AArch64)
+#nocompiler_native_guard NoCompiler.Rel.refuteQuery NoCompiler.Rel.sigEntails
+  NoCompiler.Rel.sigPreOk2 NoCompiler.Rel.sigWeaker
+  NoCompiler.Rel.ReplaceCtxRV64.outsAll NoCompiler.Rel.ReplaceCtxRV64.regionDL
+  NoCompiler.Rel.ReplaceCtxRV64.regionDR NoCompiler.Rel.ReplaceMixed.noFpR
+  NoCompiler.Rel.ReplaceMixed.freePre NoCompiler.Rel.ReplaceMixed.segCovers
+  NoCompiler.A64.Rel.checkUV NoCompiler.A64.Rel.typedLeafOk NoCompiler.A64.Rel.uniOkWith
+  NoCompiler.A64.Rel.sigEntails NoCompiler.A64.Rel.sigPreOk2 NoCompiler.A64.Rel.sigWeaker
+  NoCompiler.Rel.ReplaceMixedA64Scan.outsAll NoCompiler.Rel.ReplaceMixedA64Scan.regionDL
+  NoCompiler.Rel.ReplaceMixedA64Scan.regionDR NoCompiler.Rel.ReplaceMixedA64Scan.noFpR
+  NoCompiler.Rel.ReplaceMixedA64Scan.noFlagsAuxCode
 
 -- the guard itself: an `@[implemented_by]` checker is refused
 /-- error: native guard failed:

@@ -591,12 +591,13 @@ proof replaces it).\n-/\n\
     }
 
     fn sig_pre_thms(&self, cert: &str) -> Result<String, String> {
+        let dec = nocompiler_typed::prove::decide_tactic();
         let (_, pres) = split_list(cert, "pre := [", "pre")?;
         let mut t = String::new();
         let mut names = Vec::new();
         for k in 0..pres.len() {
             t += &format!(
-                "theorem pre_ok_{k} : (sigEntails fnL.sig pre_{k} || sigEntails fnR.sig pre_{k}) = true := by\n  decide +kernel\n\n"
+                "theorem pre_ok_{k} : (sigEntails fnL.sig pre_{k} || sigEntails fnR.sig pre_{k}) = true := by\n  {dec}\n\n"
             );
             names.push(format!("pre_ok_{k}"));
         }
@@ -611,13 +612,14 @@ proof replaces it).\n-/\n\
     }
 
     fn region_ok_body(&self, sig_pre: &str) -> String {
+        let dec = nocompiler_typed::prove::decide_tactic();
         format!(
-            "theorem left_ok : fnL.check codeL = true := by decide +kernel\n\n\
-theorem left_leaf : (fnL.check codeL && fnL.callees.isEmpty && !fnL.sig.isPartial &&\n    (cert.uniOkL fnL || (fnR.callees.isEmpty && cert.uniOkWith fnL fnR))) = true := by\n  rw [left_ok]; decide +kernel\n\n\
-theorem right_ok : Typed.Prog.check codeR [] ([] ++ [fnR]) = true := by decide +kernel\n\n\
-theorem rel_ok : checkV codeL (regionDL fnL []) fnL.entry codeR (regionDR fnR []) fnR.entry cert =\n    true := by\n  decide +kernel\n\n\
+            "theorem left_ok : fnL.check codeL = true := by {dec}\n\n\
+theorem left_leaf : (fnL.check codeL && fnL.callees.isEmpty && !fnL.sig.isPartial &&\n    (cert.uniOkL fnL || (fnR.callees.isEmpty && cert.uniOkWith fnL fnR))) = true := by\n  rw [left_ok]; {dec}\n\n\
+theorem right_ok : Typed.Prog.check codeR [] ([] ++ [fnR]) = true := by {dec}\n\n\
+theorem rel_ok : checkV codeL (regionDL fnL []) fnL.entry codeR (regionDR fnR []) fnR.entry cert =\n    true := by\n  {dec}\n\n\
 {sig_pre}\n\
-theorem sig_ok : sigPreOk2 fnL.sig fnR.sig cert.pre = true ∧ sigWeaker fnL.sig fnR.sig = true ∧\n    fnR.sig.memFree = true := by\n  refine ⟨sig_pre, ?_, ?_⟩ <;> decide +kernel\n\n\
+theorem sig_ok : sigPreOk2 fnL.sig fnR.sig cert.pre = true ∧ sigWeaker fnL.sig fnR.sig = true ∧\n    fnR.sig.memFree = true := by\n  refine ⟨sig_pre, ?_, ?_⟩ <;> {dec}\n\n\
 theorem region_ok : regionChecks codeL codeR fnL fnR cert = true := by\n  unfold regionChecks\n  rw [left_leaf, Bool.true_or, right_ok, rel_ok, sig_ok.1, sig_ok.2.1, sig_ok.2.2]\n  rfl"
         )
     }

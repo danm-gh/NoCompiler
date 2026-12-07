@@ -74,15 +74,15 @@ theorem bindL : bindB imgL codeL = true := by
 theorem bindR : bindB imgR codeR = true := by
   rw [bindB_eq, fetchR]; decide +kernel
 
-@OUTSOK@@ZONEOK@@NOFP@theorem dom_ok : regionDR fnR [] = regionDL fnL [] := by decide +kernel
-theorem entry_ok : fnR.entry = fnL.entry := by decide +kernel
+@OUTSOK@@ZONEOK@@NOFP@theorem dom_ok : regionDR fnR [] = regionDL fnL [] := by @DECIDE@
+theorem entry_ok : fnR.entry = fnL.entry := by @DECIDE@
 
 @FETCHBEFORE@theorem getL_getR {j : Nat} (h : ¬ (@JLO@ ≤ j ∧ j < @JHI@)) : getL j = getR j := by
   unfold getL getR treeGet treePatchGet
   rw [if_neg (show ¬ (fo ≤ @T0@ + j ∧ @T0@ + j < fo + candBytes.length) by
     rw [candBytes_length]; simp only [fo]; omega)]
 
-theorem region_eq : regionDL fnL [] = [(@LO@, @LEN@)] := by decide +kernel
+theorem region_eq : regionDL fnL [] = [(@LO@, @LEN@)] := by @DECIDE@
 
 theorem region_mem (pc : Word) :
     (regionDL fnL []).mem pc ↔ (pc - @LO@).toNat < @LEN@ := by
@@ -94,7 +94,7 @@ theorem hfetch (pc : Word) (h : ¬ (regionDL fnL []).mem pc) : imgL.fetch pc = i
 theorem seg_text (x : Word) (h1 : @BASE@ ≤ x.toNat) (h2 : x.toNat < @BASE@ + @TS@) :
     elfL.segmentAt x = some textSeg :=
   segmentAt_of_covers (elf := elfL) (show segCovers @PAGERULES@ textSeg @BASE@ (@BASE@ + @TS@) segs = true by
-    decide +kernel) x h1 h2
+    @DECIDE@) x h1 h2
 
 theorem bytesR_size : elfR.bytes.size = @FS@ := (patch_size hs).trans bytesL_size
 

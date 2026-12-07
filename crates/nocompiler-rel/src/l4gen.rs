@@ -245,7 +245,7 @@ impl ProofBuild<'_> {
         let audit = nocompiler_proof::audit::run_audit(
             self.lean_dir,
             &spec,
-            nocompiler_typed::prove::AxiomPolicy::Kernel,
+            nocompiler_typed::prove::AxiomPolicy::configured(),
         );
         if let Some(r) = &audit.report {
             report["audit"] = serde_json::json!({
@@ -281,7 +281,8 @@ impl ProofBuild<'_> {
         }
         report["axioms"] = serde_json::json!(axioms);
         report["artifacts"] = serde_json::Value::Object(artifacts);
-        report["trust"] = serde_json::json!("kernel");
+        report["trust"] =
+            serde_json::json!(nocompiler_proof::report::Trust::of_axioms(&axioms).as_str());
         report["verified"] = serde_json::json!(true);
         Ok(())
     }
@@ -974,8 +975,9 @@ impl L4Args {
             Some(c) => isa.sig_pre_thms(c)?,
             None => String::new(),
         };
+        let dec = nocompiler_typed::prove::decide_tactic();
         let free_str = if free {
-            "theorem free_ok : freePre fnL.sig = true := by decide +kernel\n".to_owned()
+            format!("theorem free_ok : freePre fnL.sig = true := by {dec}\n")
         } else {
             String::new()
         };
@@ -1066,12 +1068,13 @@ impl L4Args {
                 ("NW", (len / 4).to_string()),
                 ("NH", (len / 2).to_string()),
                 ("SITES", sites_l),
+                ("DECIDE", dec.to_owned()),
                 (
                     "OUTSOK",
                     if dead.is_some() || cert.is_none() {
                         String::new()
                     } else {
-                        "theorem outs_ok : outsAll cert = true := by decide +kernel\n".into()
+                        format!("theorem outs_ok : outsAll cert = true := by {dec}\n")
                     },
                 ),
                 (
@@ -1115,7 +1118,7 @@ impl L4Args {
                     "ZONEOK",
                     if cert.is_some() {
                         format!(
-                            "theorem zone_ok : cert.zone = {} := by decide +kernel\n",
+                            "theorem zone_ok : cert.zone = {} := by {dec}\n",
                             self.stack_zone
                         )
                     } else {
@@ -1129,7 +1132,7 @@ impl L4Args {
                 (
                     "NOFP",
                     if nofp {
-                        "theorem noFp_ok : noFpR fnR = true := by decide +kernel\n".into()
+                        format!("theorem noFp_ok : noFpR fnR = true := by {dec}\n")
                     } else {
                         String::new()
                     },
@@ -1586,12 +1589,13 @@ fn cert_defs(cert: &str) -> Result<(String, usize), String> {
 }
 
 fn table_thms(cert: &str) -> Result<String, String> {
+    let dec = nocompiler_typed::prove::decide_tactic();
     let (mut t, n) = cert_defs(cert)?;
     let ents = 0..n;
     let mut v = Vec::new();
     for k in ents.clone() {
         t += &format!(
-            "theorem tab_{k} : (refuteQuery ref_{k}.1).check ref_{k}.2 = true := by decide +kernel\n"
+            "theorem tab_{k} : (refuteQuery ref_{k}.1).check ref_{k}.2 = true := by {dec}\n"
         );
         v.push(format!("tab_{k}"));
     }
