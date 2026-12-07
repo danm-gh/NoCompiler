@@ -1,4 +1,5 @@
 import NoCompiler.Shared.Cap
+import NoCompiler.Shared.MOp
 import NoCompiler.Typed.Checker.Presburger
 
 /-!
@@ -349,5 +350,44 @@ theorem storeFields_holds {k : Nat} (hk : 0 < k) (hkw : 8 * k = w) {ent : Constr
     · exact newField_holds hk hkw hent h0 h2 ha hV hng
     · exact hkeep g' hg'
   · exact hkeep
+
+/-! ### Loads of known fields -/
+
+/-- A load of a field's bytes at the field's address reads the field's value: a word field
+    by a word load (signed or not: the word is the machine width), a byte field by an
+    unsigned byte load. -/
+theorem fieldHolds_load {k : Nat} (hk : 0 < k) (hkw : 8 * k = w) {ι : Val} {b : BytesCap}
+    {f : Field} {m : BitVec w → Byte} {acc : Shared.Access} {addr : BitVec w}
+    (hf : CapW.fieldHolds k ι m b f) (haddr : addr = BitVec.ofInt w (b.base.eval ι + f.off))
+    (hn : acc.bytes = fieldWidth k f) (hs : acc.signed = false ∨ f.byte = false) :
+    HasIntW w ι (Shared.loadVal m acc addr) f.ty := by
+  subst haddr
+  unfold CapW.fieldHolds at hf
+  unfold fieldWidth at hn
+  split at hf
+  · rename_i hby
+    have hs' : acc.signed = false := by simpa [hby] using hs
+    simp only [hby, ite_true] at hn
+    apply HasIntW.of_toNat
+    have hlt := (m (BitVec.ofInt w (b.base.eval ι + f.off))).isLt
+    have h8 : 256 ≤ 2 ^ w := by
+      have : (2 : Nat) ^ 8 ≤ 2 ^ w := Nat.pow_le_pow_right (by decide) (by omega)
+      simpa using this
+    simp only [Shared.loadVal, hs', hn, Bool.false_eq_true, ite_false, readLE, BitVec.toNat_ofNat]
+    rw [Nat.mod_eq_of_lt (by omega)]
+    have := hf.2; push_cast; omega
+  · rename_i hby
+    have hn' : acc.bytes = k := by simpa [hby] using hn
+    have h3 := hf.2.2
+    unfold readW at h3
+    have hlt : readLE m (BitVec.ofInt w (b.base.eval ι + f.off)) k < 2 ^ w := by
+      have := readLE_lt m (BitVec.ofInt w (b.base.eval ι + f.off)) k
+      rwa [show (256 : Nat) ^ k = 2 ^ w by rw [← hkw, Nat.pow_mul]] at this
+    unfold Shared.loadVal
+    simp only [hn']
+    split
+    · subst hkw
+      rw [hn', BitVec.signExtend_eq]; exact h3
+    · exact h3
 
 end NoCompiler.Generic.Typed
