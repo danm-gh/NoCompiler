@@ -229,11 +229,10 @@ macro "rq_int" h:ident : tactic => `(tactic| (
 
 
 set_option hygiene false in
-/-- `goal_unfold` for deep goals: the terms are evaluated through `Bv.evp` (the primitive
+/-- `goal_unfold` for deep goals (on a hypothesis `h` over an environment `ρ`): the terms are evaluated through `Bv.evp` (the primitive
     recursor, which the kernel unfolds by iota reduction), not `Tm.eval` (`brecOn`: the kernel
     check of the unfolding of a requant goal exceeds 8 GB). -/
-macro "goal_unfold_k" : tactic => `(tactic| (
-  intro ρ h
+macro "goal_unfold_at" : tactic => `(tactic| (
   simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at h
   simp only [NoCompiler.Rel.Bv.B_evp] at h
   simp only [NoCompiler.Rel.Bv.evp_var, NoCompiler.Rel.Bv.evp_lit, NoCompiler.Rel.Bv.evp_rop,
@@ -247,3 +246,7 @@ macro "goal_unfold_k" : tactic => `(tactic| (
     NoCompiler.Rel.GoalBv.sll_amt, NoCompiler.Rel.GoalBv.srl_amt, NoCompiler.Rel.GoalBv.sra_amt,
     NoCompiler.Rel.GoalBv.sll32_amt, NoCompiler.Rel.GoalBv.srl32_amt,
     NoCompiler.Rel.GoalBv.sra32_amt] at h))
+
+set_option hygiene false in
+/-- `goal_unfold_at` after introducing the environment `ρ` and the literals `h`. -/
+macro "goal_unfold_k" : tactic => `(tactic| (intro ρ h; goal_unfold_at))
