@@ -96,9 +96,10 @@ theorem rel_start {l0 : Arm64.State} {m : Arm64.Memory} (hpc : l0.pc = 0x21b404#
     change Ctx.okPt C l0.pc = true ∧ _
     rw [hpc]
     refine ⟨row_main.1, fun _ => ⟨?_, ?_⟩⟩
-    · intro rv hrv; change rv ∈ C.kv 0x21b404#64 at hrv; cases hrv
+    · intro rv hrv; change rv ∈ C.kv l0.pc at hrv; cases hrv
     · intro rv hrv
-      change rv ∈ kvInF 0x21b404#64 at hrv
+      change rv ∈ kvInF l0.pc at hrv
+      rw [hpc] at hrv
       unfold kvInF at hrv; rw [if_neg (by decide)] at hrv; cases hrv
 
 /-- **unzip's `.text`, the patched program against the original.** From `main` entered in both
