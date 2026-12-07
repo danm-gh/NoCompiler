@@ -12,6 +12,8 @@ import NoCompiler.Rel.Replacement.Context.RV64
 import NoCompiler.Rel.Replacement.Context.Seg
 import NoCompiler.Rel.Replacement.Mixed
 import NoCompiler.Rel.Replacement.Mixed.AArch64
+import NoCompiler.Rel.Replacement.Mixed.AArch64Elf
+import NoCompiler.Rel.Replacement.Mixed.AArch64Scan
 import NoCompiler.Rel.Replacement.Mixed.Addr
 import NoCompiler.Rel.Replacement.Mixed.Cfi
 import NoCompiler.Rel.Replacement.Mixed.Dead
@@ -28,6 +30,7 @@ import NoCompiler.Rel.Replacement.Mixed.Miss
 import NoCompiler.Rel.Replacement.Mixed.Multi
 import NoCompiler.Rel.Replacement.Mixed.MultiElf
 import NoCompiler.Rel.Replacement.Mixed.Safe
+import NoCompiler.Rel.Replacement.Mixed.Scan
 import NoCompiler.Rel.Replacement.Mixed.Sites
 import NoCompiler.Rel.Replacement.Mixed.Sys
 import NoCompiler.Rel.Replacement.Mixed.Thumb
