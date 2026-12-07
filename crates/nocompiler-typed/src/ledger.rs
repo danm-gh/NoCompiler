@@ -1,7 +1,8 @@
 //! The ledger (note, 台帳): per function, its status and the evidence — for a checked safe
 //! function, the checker's record of decisions (states, instantiations, solver queries).
 //! Status words: `checked` (accepted by this trusted checker), `proved` (also proved by
-//! the Lean checker: a semantic theorem on the linked image with the standard axioms only),
+//! the Lean checker: a semantic theorem on the linked image; its axioms are recorded: the standard
+//! ones, plus the compiler's in the default native mode, docs/trust.md "Proof modes"),
 //! `rejected`, `assumed` (an unsafe contract),
 //! `external` (code outside the machine model).
 

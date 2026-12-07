@@ -125,6 +125,8 @@ pub fn run(args: Vec<String>) -> ExitCode {
 
 /// Parse the shared safety commands with a name appropriate to the entry point.
 pub fn run_named(name: &str, args: Vec<String>) -> ExitCode {
+    // `--kernel-only`: kernel-only proof mode (docs/trust.md "Proof modes"), for any subcommand
+    let args = nocompiler_proof::axioms::take_kernel_only_flag(args);
     let cli = match Cli::try_parse_from(std::iter::once(name.to_owned()).chain(args)) {
         Ok(cli) => cli,
         Err(err) => {
@@ -259,11 +261,11 @@ pub fn link(args: LinkArgs) -> ExitCode {
                 crate::prove::run_lean(lean_dir, &m, "prog_meets")
             });
         match result {
-            Ok(ax) if crate::prove::standard(&ax) => {
+            Ok(ax) if crate::prove::accepted(&ax) => {
                 proved = true;
                 println!("prove: prog_meets (axioms: {})", ax.join(", "));
             }
-            Ok(ax) => println!("prove: not proved: nonstandard axioms {}", ax.join(", ")),
+            Ok(ax) => println!("prove: not proved: axioms not accepted {}", ax.join(", ")),
             Err(e) => println!("prove: not proved: {e}"),
         }
     }
@@ -595,7 +597,7 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
                     Err(e) => Err(e.clone()),
                 };
                 match attempt {
-                    Ok(ax) if crate::prove::standard(&ax) => {
+                    Ok(ax) if crate::prove::accepted(&ax) => {
                         record_proof("proved", None);
                         println!("prove: {theorem} (axioms: {})", ax.join(", "));
                         let order = crate::export::callee_first(proof_program, &rep);
@@ -621,7 +623,7 @@ pub fn check_file(args: CheckArgs) -> ExitCode {
                         });
                     }
                     Ok(ax) => {
-                        let reason = format!("nonstandard axioms {}", ax.join(", "));
+                        let reason = format!("axioms not accepted {}", ax.join(", "));
                         println!("prove: not proved: {reason}");
                         record_proof("failed", Some(reason));
                     }
@@ -764,7 +766,8 @@ pub(crate) fn check_thumb_lean(
 
     let mut base_module = String::new();
     let _ = writeln!(base_module, "import NoCompiler.Armv7em.Sound.Main");
-    // the proofs use the library tactic `nocompiler_check` (one kernel check per point)
+    // the proofs use the library tactics `nocompiler_check` / `nocompiler_decide` (one guarded
+    // `native_decide`; one kernel check per point under kernel-only)
     if args.prove {
         let _ = writeln!(base_module, "import NoCompiler.Tactic");
     }
@@ -876,9 +879,10 @@ pub(crate) fn check_thumb_lean(
                 let tid = crate::export::lean_ident(name)
                     .trim_matches(['«', '»'])
                     .to_string();
+                let native = crate::prove::native_option_in();
                 let _ = writeln!(
                     proof_module,
-                    "theorem chk_{tid} : {id}.check {prof} code = true := by nocompiler_check\n\n\
+                    "{native}theorem chk_{tid} : {id}.check {prof} code = true := by nocompiler_check\n\n\
                      theorem meets_{tid} (T : TokEnv32) :\n    \
                        Meets {prof} code [({id}.entry, {id}.byteSize)] {id}.entry T {id}.sig :=\n  \
                        Fn.check_sound {id} code T chk_{tid}\n"
@@ -918,7 +922,7 @@ pub(crate) fn check_thumb_lean(
                     .clone()
                     .unwrap_or_else(|| crate::prove::run_lean(&dir, &proof_module, &thm));
                 match proof {
-                    Ok(ax) if crate::prove::standard(&ax) => {
+                    Ok(ax) if crate::prove::accepted(&ax) => {
                         println!("prove: {thm} (axioms: {})", ax.join(", "));
                         proved.insert(
                             name.clone(),
@@ -931,8 +935,8 @@ pub(crate) fn check_thumb_lean(
                         );
                     }
                     Ok(ax) => {
-                        println!("prove: not proved: nonstandard axioms {}", ax.join(", "));
-                        proof_errors.push(format!("nonstandard axioms {}", ax.join(", ")));
+                        println!("prove: not proved: axioms not accepted {}", ax.join(", "));
+                        proof_errors.push(format!("axioms not accepted {}", ax.join(", ")));
                     }
                     Err(e) => {
                         println!("prove: not proved: {e}");

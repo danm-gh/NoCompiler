@@ -19,7 +19,8 @@ bv_omega` (kernel-only; `bv_decide` is native and is left to the user).
 For total equivalence of two typed functions, combine with `nocompiler_check` on each side
 (`Rel.equiv_of_typed`; see examples/lean).
 
-Kernel-only by default; `set_option nocompiler.native true` checks each part by `native_decide`.
+Kernel-only by default in Lean; `set_option nocompiler.native true` (what the CLI writes unless
+`--kernel-only`) checks the whole check by one guarded `native_decide` (NativeGuard.lean).
 -/
 namespace NoCompiler.Tactic
 

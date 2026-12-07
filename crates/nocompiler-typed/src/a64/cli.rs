@@ -367,7 +367,7 @@ fn check_program(
                         crate::export::lean_ident(&f.name).trim_matches(['«', '»'])
                     );
                     match crate::prove::run_lean(&dir, &proof_text, &thm) {
-                        Ok(ax) if crate::prove::standard(&ax) => {
+                        Ok(ax) if crate::prove::accepted(&ax) => {
                             println!("prove: {thm} (axioms: {})", ax.join(", "));
                             let lean_module = if certs {
                                 crate::certificate::artifact_path(out)
@@ -387,8 +387,8 @@ fn check_program(
                             );
                         }
                         Ok(ax) => {
-                            println!("prove: not proved: nonstandard axioms {}", ax.join(", "));
-                            proof_errors.push(format!("nonstandard axioms {}", ax.join(", ")));
+                            println!("prove: not proved: axioms not accepted {}", ax.join(", "));
+                            proof_errors.push(format!("axioms not accepted {}", ax.join(", ")));
                         }
                         Err(e) => {
                             println!("prove: not proved: {e}");

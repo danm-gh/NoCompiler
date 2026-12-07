@@ -62,12 +62,14 @@ pub struct Opts {
 
 pub(crate) const USAGE: &str = "usage: nocompiler-rel prove LEFT.s[:fn] RIGHT.s[:fn] [--outs a0,a1] [--zone N] [--entry-zone N] \
 [--pre TM] [--sext a0,a1] [--range REG:LO:HI] [--region REG:OFF:LEN] [--lemmas FILE.lem] [--goal-secs N] [--goal-rounds N] [--bv] [--dag] \
-[--no-dag] [--infer rust|lean] [--kernel] [--require-typed] [--keep DIR] [--cert FILE] [--prove] [--sides] [--target riscv64|aarch64]\n  limits (default: the environment variable, else the default): --mem 8G (REL_MEM), --timeout S (REL_TIMEOUT, 3600),\n  --safe-secs S (REL_SAFE_SECS, 180), --sat-secs S (REL_SAT_SECS, 300), --bv-secs S (REL_BV_SECS, 1200), --lemma-secs S (REL_LEMMA_SECS, 300)";
+[--no-dag] [--infer rust|lean] [--kernel-only] [--require-typed] [--keep DIR] [--cert FILE] [--prove] [--sides] [--target riscv64|aarch64]\n  limits (default: the environment variable, else the default): --mem 8G (REL_MEM), --timeout S (REL_TIMEOUT, 3600),\n  --safe-secs S (REL_SAFE_SECS, 180), --sat-secs S (REL_SAT_SECS, 300), --bv-secs S (REL_BV_SECS, 1200), --lemma-secs S (REL_LEMMA_SECS, 300)";
 
 /// Parse the flags of `prove` (and `verify`).
 pub fn parse_args(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts {
         outs: "a0".into(),
+        // the proof mode (docs/trust.md "Proof modes"): native unless kernel-only is selected
+        kernel: nocompiler_typed::prove::kernel_only(),
         ..Default::default()
     };
     let mut pos = Vec::new();
@@ -112,7 +114,8 @@ pub fn parse_args(args: &[String]) -> Result<Opts, String> {
                 }
                 o.infer = v;
             }
-            "--kernel" => o.kernel = true,
+            // `--kernel-only` (the global flag) is taken before parsing; `--kernel` is its old name
+            "--kernel" | "--kernel-only" => o.kernel = true,
             "--require-typed" => o.require_typed = true,
             "--no-dag" => o.no_dag = true,
             "--dag" => o.dag = true,
