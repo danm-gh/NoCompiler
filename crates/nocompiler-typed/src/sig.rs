@@ -339,6 +339,85 @@ fn regty_names(r: &SRegTy, out: &mut Vec<String>) {
 
 /// Resolves a signature: its universal variables become fresh variables in `names`; names
 /// first used on the exit side become its existential results.
+const TWO32: i128 = 1 << 32;
+
+/// A Thumb register pair `rL:rH: τ(e)` (AAPCS: a 64-bit value, the low word in `rL`). An entry
+/// pair is `r0:r1` or `r2:r3` (even-numbered, consecutive, in the argument registers): the
+/// words are fresh variables `lo`, `hi` assumed in `[0, 2^32)`, and `e = lo + 2^32·hi`
+/// (`int`, `u64`), or for `i64` that minus `2^64` when `hi`'s top bit is set. An exit pair is
+/// `r0:r1: int`, two words the caller knows nothing about: the checkers know a register's exit
+/// value only modulo `2^32` (the Lean `retOk` instantiates exit variables with it), so they
+/// cannot state the 64-bit value. So the signature the Lean checker gets is the two word
+/// registers and these facts. Returns the two register bindings, the facts, and the fresh
+/// variables.
+type PairParts = ([(Reg, Lin); 2], Vec<Formula>, Vec<Var>);
+
+fn register_pair(
+    target: crate::target::Target,
+    r: &SRegTy,
+    hi: Reg,
+    e: Option<Lin>,
+    entry: bool,
+    names: &mut Names,
+    src_names: &mut BTreeMap<Var, String>,
+) -> Result<PairParts, String> {
+    let lo = r.reg;
+    let pair = format!("{}:{}", target.reg_name(lo), target.reg_name(hi));
+    if target != crate::target::Target::Thumb {
+        return Err(format!("register pair '{pair}' is only allowed on Thumb"));
+    }
+    let aligned = lo.0 % 2 == 0 && hi.0 == lo.0 + 1;
+    let (fits, allowed) = if entry {
+        (hi.0 <= 3, "r0:r1 or r2:r3")
+    } else {
+        (lo.0 == 0, "r0:r1")
+    };
+    if !aligned || !fits {
+        return Err(format!(
+            "register pair '{pair}' is not an AAPCS 64-bit pair (allowed here: {allowed})"
+        ));
+    }
+    let mut fresh = |reg: Reg, names: &mut Names| {
+        let v = names.fresh(target.reg_name(reg));
+        src_names.insert(v, target.reg_name(reg).to_string());
+        v
+    };
+    let vl = fresh(lo, names);
+    let vh = fresh(hi, names);
+    let (l, h) = (Lin::var(vl), Lin::var(vh));
+    if !entry {
+        if e.is_some() {
+            return Err(format!(
+                "an exit pair '{pair}' takes no value ('out {pair}: int'): the exit words are \
+                 known only modulo 2^32"
+            ));
+        }
+        return Ok(([(lo, l), (hi, h)], vec![], vec![vl, vh]));
+    }
+    let mut facts: Vec<Formula> = Formula::bounds(&l, 0, TWO32).unwrap().into();
+    facts.extend(Formula::bounds(&h, 0, TWO32).unwrap());
+    let vars = vec![vl, vh];
+    if let Some(e) = e {
+        let value = l.add(&h.scale(TWO32).unwrap()).unwrap();
+        if r.range == Some(RangeKind::I64) {
+            // two's complement: the high word's top bit is the sign
+            let [h0, h1] = Formula::bounds(&h, 0, TWO32 / 2).unwrap();
+            let [h2, h3] = Formula::bounds(&h, TWO32 / 2, TWO32).unwrap();
+            let negative = value.add_const(-TWO64).unwrap();
+            facts.push(Formula::or(vec![
+                Formula::and(vec![h0, h1, Formula::eq(&e, &value).unwrap()]),
+                Formula::and(vec![h2, h3, Formula::eq(&e, &negative).unwrap()]),
+            ]));
+        } else {
+            facts.push(Formula::eq(&e, &value).unwrap());
+        }
+        if let Some(k) = r.range {
+            facts.push(range_fact(k, &e));
+        }
+    }
+    Ok(([(lo, l), (hi, h)], facts, vars))
+}
+
 pub fn resolve(s: &SSig, line: usize, names: &mut Names) -> Result<Sig, String> {
     resolve_with(s, line, names, &Scope::new())
 }
@@ -371,19 +450,35 @@ pub fn resolve_for(
     let mut pre = Vec::new();
     let mut ins = Vec::new();
     for r in &s.ins {
-        // the calling convention fixes these at a call: `jal` writes ra, sp is the
-        // caller's, x0 is 0 (review finding)
-        if target.fixed_at_call(r.reg) {
-            return Err(format!(
-                "'in' may not type {} (fixed by the calling convention)",
-                target.reg_name(r.reg)
-            ));
+        for reg in std::iter::once(r.reg).chain(r.hi) {
+            // the calling convention fixes these at a call: `jal` writes ra, sp is the
+            // caller's, x0 is 0 (review finding)
+            if target.fixed_at_call(reg) {
+                return Err(format!(
+                    "'in' may not type {} (fixed by the calling convention)",
+                    target.reg_name(reg)
+                ));
+            }
+            if ins.iter().any(|(q, _)| *q == reg) || (r.hi == Some(reg) && reg == r.reg) {
+                return Err(format!(
+                    "register {} typed twice in 'in'",
+                    target.reg_name(reg)
+                ));
+            }
         }
-        if ins.iter().any(|(q, _)| *q == r.reg) {
-            return Err(format!(
-                "register {} typed twice in 'in'",
-                target.reg_name(r.reg)
-            ));
+        if let Some(hi) = r.hi {
+            let e = r
+                .expr
+                .as_ref()
+                .map(|e| lin(e, &scope))
+                .transpose()
+                .map_err(|m| format!("in 'in': {m} (entry-side variables must be in [...])"))?;
+            let (binds, facts, vars) =
+                register_pair(target, r, hi, e, true, names, &mut src_names)?;
+            params.extend(vars);
+            pre.extend(facts);
+            ins.extend(binds);
+            continue;
         }
         let e = match &r.expr {
             Some(e) => lin(e, &scope)
@@ -470,17 +565,30 @@ pub fn resolve_for(
     let mut post = Vec::new();
     let mut outs = Vec::new();
     for r in &s.outs {
-        if target.fixed_at_call(r.reg) {
-            return Err(format!(
-                "'out' may not type {} (fixed by the calling convention)",
-                target.reg_name(r.reg)
-            ));
+        for reg in std::iter::once(r.reg).chain(r.hi) {
+            if target.fixed_at_call(reg) {
+                return Err(format!(
+                    "'out' may not type {} (fixed by the calling convention)",
+                    target.reg_name(reg)
+                ));
+            }
+            if outs.iter().any(|(q, _): &(Reg, Lin)| *q == reg)
+                || (r.hi == Some(reg) && reg == r.reg)
+            {
+                return Err(format!(
+                    "register {} typed twice in 'out'",
+                    target.reg_name(reg)
+                ));
+            }
         }
-        if outs.iter().any(|(q, _): &(Reg, Lin)| *q == r.reg) {
-            return Err(format!(
-                "register {} typed twice in 'out'",
-                target.reg_name(r.reg)
-            ));
+        if let Some(hi) = r.hi {
+            let e = r.expr.as_ref().map(|e| lin(e, &xscope)).transpose()?;
+            let (binds, facts, vars) =
+                register_pair(target, r, hi, e, false, names, &mut src_names)?;
+            out_vars.extend(vars);
+            post.extend(facts);
+            outs.extend(binds);
+            continue;
         }
         let e = match &r.expr {
             Some(e) => lin(e, &xscope)?,
@@ -603,4 +711,70 @@ pub fn syscall_sig(num: i128, names: &mut Names) -> Option<Sig> {
     let mut sig = resolve(&s, 0, names).ok()?;
     sig.syscall = true;
     Some(sig)
+}
+
+#[cfg(test)]
+mod pair_tests {
+    use super::*;
+    use crate::syntax::{Annot, parse_annot_for};
+    use crate::target::Target;
+
+    fn resolve_text(text: &str, target: Target) -> Result<Sig, String> {
+        let Annot::Sig(s) = parse_annot_for(text, target)? else {
+            panic!("not a signature")
+        };
+        resolve_for(&s, 1, &mut Names::default(), &Scope::new(), target)
+    }
+
+    #[test]
+    fn pair_binds_both_words() {
+        let s = resolve_text(
+            "fn f [a, x] in r0: int(a), r2:r3: u64(x) out r0:r1: int stack 0",
+            Target::Thumb,
+        )
+        .unwrap();
+        let regs: Vec<u8> = s.ins.iter().map(|(r, _)| r.0).collect();
+        assert_eq!(regs, vec![0, 2, 3]);
+        let outs: Vec<u8> = s.outs.iter().map(|(r, _)| r.0).collect();
+        assert_eq!(outs, vec![0, 1]);
+        // lo, hi bounds, the value relation, the u64 range
+        assert_eq!(s.pre.len(), 6);
+    }
+
+    #[test]
+    fn pair_rejects_non_aapcs_pairs() {
+        for (text, what) in [
+            ("fn f [x] in r1:r2: u64(x) stack 0", "odd low register"),
+            ("fn f [x] in r0:r2: u64(x) stack 0", "not consecutive"),
+            ("fn f [x] in r1:r0: u64(x) stack 0", "reversed"),
+            (
+                "fn f [x] in r3:r4: u64(x) stack 0",
+                "past the argument registers",
+            ),
+            (
+                "fn f [x] in r4:r5: u64(x) stack 0",
+                "past the argument registers",
+            ),
+            ("fn f [x] in r0:r0: u64(x) stack 0", "same register"),
+            (
+                "fn f [x] in r0:r1: u64(x) out r2:r3: u64(x) stack 0",
+                "result not in r0:r1",
+            ),
+            (
+                "fn f [x, y] in r0:r1: u64(x), r1: int(y) stack 0",
+                "register typed twice",
+            ),
+        ] {
+            assert!(
+                resolve_text(text, Target::Thumb).is_err(),
+                "accepted ({what}): {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn pair_is_thumb_only() {
+        assert!(parse_annot_for("fn f [x] in x0:x1: u64(x) stack 0", Target::Aarch64).is_err());
+        assert!(parse_annot_for("fn f [x] in a0:a1: u64(x) stack 0", Target::Riscv64).is_err());
+    }
 }
