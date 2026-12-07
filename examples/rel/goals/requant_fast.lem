@@ -3,7 +3,7 @@
 ;   nocompiler-rel prove requant_orig_ranges.s:rq ../requant_fast.s:rq --outs a0 --zone 0 \
 ;     --sext a0,a1,a2 --lemmas requant_fast.lem [--kernel]
 ; The run without this file collects them (--goal-rounds 6; goal_8 … goal_11 in a further run with --goal-rounds 10). Each is proved in Lean with standard
-; axioms only (requant_fast.lean, lean/RelTests/PersonRq*.lean), so they serve --kernel.
+; axioms only (requant_fast.lean, benchmarks/optimization/person/lean/Person/Rq*.lean), so they serve --kernel.
 
 ; undecided after 60 s
 ; [(sra(sll(1, (-1) * a2) + srai(a1 * sllw(a0, ite(a2 <s 0, 0, a2)) + 2**30, 63) + 2 * ite(srai(a1 * sllw(a0, ite(a2 <s 0, 0, a2)) + 2**30, 31) <s 0x7fffffff, srai(a1 * sllw(a0, ite(a2 <s 0, 0, a2)) + 2**30, 31), 0x7fffffff), (-1) * a2 + 1) - addw(sraw(srai(a1 * sllw(a0, ite(a2 <s 0, 0, a2)) + srli(srai(a1 * sllw(a0, ite(a2 <s 0, 0, a2)) + 2**30, 63), 33) + 2**30, 31), (-1) * a2) + b2w(srliw(srai(a1 * sllw(a0, ite(a2 <s 0, 0, a2)) + srli(srai(a1 * sllw(a0, ite(a2 <s 0, 0, a2)) + 2**30, 63), 33) + 2**30, 31), 31) + sraiw(sll(1, (-1) * a2) - 1, 1) <s addw(andn(srai(a1 * sllw(a0, ite(a2 <s 0, 0, a2)) + srli(srai(a1 * sllw(a0, ite(a2 <s 0, 0, a2)) + 2**30, 63), 33) + 2**30, 31), (-1) * sll(1, (-1) * a2)), 0)), 0) == 0, false), (0 <s a2, false), (a1 * sllw(a0, ite(a2 <s 0, 0, a2)) <s 0, false), (a1 ^ (-2147483648) | (-2147483648) ^ sllw(a0, ite(a2 <s 0, 0, a2)) == 0, false), (a0 - addw(a0, 0) == 0, true), (a1 - addw(a1, 0) == 0, true), (a2 - addw(a2, 0) == 0, true), (a2 <s (-31), false), (31 <s a2, false)]

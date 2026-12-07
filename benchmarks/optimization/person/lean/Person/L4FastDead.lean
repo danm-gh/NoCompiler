@@ -1,5 +1,5 @@
-import RelTests.PersonL4FastImg
-import RelTests.PersonRqFastL4Region
+import Person.L4FastImg
+import Person.RqFastL4Region
 import NoCompiler.Rel.Replacement.Mixed.DeadEntry
 
 /-!
@@ -19,7 +19,7 @@ needs more than 8 GB).
 set_option maxRecDepth 200000
 set_option maxHeartbeats 0
 
-namespace RelTests.PersonL4Fast
+namespace Person.L4Fast
 open NoCompiler NoCompiler.Rel NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceCtxRV64
 open NoCompiler.Rel.ReplaceMixedElf
 
@@ -314,27 +314,27 @@ def jumpsX : List Word := [0x8be48, 0x8c63c, 0x8c964, 0x8ca1c, 0x8cafc, 0x8cb98,
 
 /-! The scan outside the region (in the original's image, read through the file's tree). -/
 
-theorem scanIn : deadIn.all (deadOkXEAt (fetchG RelTests.PersonL4.getL 0x8341c) [(0x8dbf4, 140)] deadK jumpsX) = true := by decide +kernel
-theorem scan0 : deadOut0.all (deadOkXEAt (fetchG RelTests.PersonL4.getL 0x8341c) [(0x8dbf4, 140)] deadK jumpsX) = true := by decide +kernel
-theorem scan1 : deadOut1.all (deadOkXEAt (fetchG RelTests.PersonL4.getL 0x8341c) [(0x8dbf4, 140)] deadK jumpsX) = true := by decide +kernel
-theorem scan2 : deadOut2.all (deadOkXEAt (fetchG RelTests.PersonL4.getL 0x8341c) [(0x8dbf4, 140)] deadK jumpsX) = true := by decide +kernel
-theorem scan3 : deadOut3.all (deadOkXEAt (fetchG RelTests.PersonL4.getL 0x8341c) [(0x8dbf4, 140)] deadK jumpsX) = true := by decide +kernel
-theorem scan4 : deadOut4.all (deadOkXEAt (fetchG RelTests.PersonL4.getL 0x8341c) [(0x8dbf4, 140)] deadK jumpsX) = true := by decide +kernel
-theorem scan5 : deadOut5.all (deadOkXEAt (fetchG RelTests.PersonL4.getL 0x8341c) [(0x8dbf4, 140)] deadK jumpsX) = true := by decide +kernel
-theorem scan6 : deadOut6.all (deadOkXEAt (fetchG RelTests.PersonL4.getL 0x8341c) [(0x8dbf4, 140)] deadK jumpsX) = true := by decide +kernel
-theorem scan7 : deadOut7.all (deadOkXEAt (fetchG RelTests.PersonL4.getL 0x8341c) [(0x8dbf4, 140)] deadK jumpsX) = true := by decide +kernel
-theorem scan8 : deadOut8.all (deadOkXEAt (fetchG RelTests.PersonL4.getL 0x8341c) [(0x8dbf4, 140)] deadK jumpsX) = true := by decide +kernel
-theorem scan9 : deadOut9.all (deadOkXEAt (fetchG RelTests.PersonL4.getL 0x8341c) [(0x8dbf4, 140)] deadK jumpsX) = true := by decide +kernel
-theorem scan10 : deadOut10.all (deadOkXEAt (fetchG RelTests.PersonL4.getL 0x8341c) [(0x8dbf4, 140)] deadK jumpsX) = true := by decide +kernel
+theorem scanIn : deadIn.all (deadOkXEAt (fetchG Person.Orig.getL 0x8341c) [(0x8dbf4, 140)] deadK jumpsX) = true := by decide +kernel
+theorem scan0 : deadOut0.all (deadOkXEAt (fetchG Person.Orig.getL 0x8341c) [(0x8dbf4, 140)] deadK jumpsX) = true := by decide +kernel
+theorem scan1 : deadOut1.all (deadOkXEAt (fetchG Person.Orig.getL 0x8341c) [(0x8dbf4, 140)] deadK jumpsX) = true := by decide +kernel
+theorem scan2 : deadOut2.all (deadOkXEAt (fetchG Person.Orig.getL 0x8341c) [(0x8dbf4, 140)] deadK jumpsX) = true := by decide +kernel
+theorem scan3 : deadOut3.all (deadOkXEAt (fetchG Person.Orig.getL 0x8341c) [(0x8dbf4, 140)] deadK jumpsX) = true := by decide +kernel
+theorem scan4 : deadOut4.all (deadOkXEAt (fetchG Person.Orig.getL 0x8341c) [(0x8dbf4, 140)] deadK jumpsX) = true := by decide +kernel
+theorem scan5 : deadOut5.all (deadOkXEAt (fetchG Person.Orig.getL 0x8341c) [(0x8dbf4, 140)] deadK jumpsX) = true := by decide +kernel
+theorem scan6 : deadOut6.all (deadOkXEAt (fetchG Person.Orig.getL 0x8341c) [(0x8dbf4, 140)] deadK jumpsX) = true := by decide +kernel
+theorem scan7 : deadOut7.all (deadOkXEAt (fetchG Person.Orig.getL 0x8341c) [(0x8dbf4, 140)] deadK jumpsX) = true := by decide +kernel
+theorem scan8 : deadOut8.all (deadOkXEAt (fetchG Person.Orig.getL 0x8341c) [(0x8dbf4, 140)] deadK jumpsX) = true := by decide +kernel
+theorem scan9 : deadOut9.all (deadOkXEAt (fetchG Person.Orig.getL 0x8341c) [(0x8dbf4, 140)] deadK jumpsX) = true := by decide +kernel
+theorem scan10 : deadOut10.all (deadOkXEAt (fetchG Person.Orig.getL 0x8341c) [(0x8dbf4, 140)] deadK jumpsX) = true := by decide +kernel
 
-theorem dead_scan : deadOkXE (fetchG RelTests.PersonL4.getL 0x8341c) [(0x8dbf4, 140)] deadK jumpsX = true := by
+theorem dead_scan : deadOkXE (fetchG Person.Orig.getL 0x8341c) [(0x8dbf4, 140)] deadK jumpsX = true := by
   have h : ∀ f : Word × List NoCompiler.Reg → Bool, deadK.all f = (deadIn ++ deadOut0 ++ deadOut1 ++ deadOut2 ++ deadOut3 ++ deadOut4 ++ deadOut5 ++ deadOut6 ++ deadOut7 ++ deadOut8 ++ deadOut9 ++ deadOut10).all f :=
     fun _ => rfl
   rw [deadOkXE_eq, h]
   simp only [List.all_append, scanIn, scan0, scan1, scan2, scan3, scan4, scan5, scan6, scan7, scan8, scan9, scan10, Bool.and_self]
 
 /-- The scan of the candidate's region (its image). -/
-theorem in_scan : regionInOk (fetchG getR 0x8341c) [(0x8dbf4, 140)] deadK RelTests.PersonRqFastL4.obsV = true := by
+theorem in_scan : regionInOk (fetchG getR 0x8341c) [(0x8dbf4, 140)] deadK Person.RqFastL4.obsV = true := by
   decide +kernel
 
-end RelTests.PersonL4Fast
+end Person.L4Fast

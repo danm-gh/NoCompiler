@@ -69,23 +69,13 @@ that no checked-in instance witnesses. Not covered today:
   `RelTests.L4Main.l4_main`. Its L3 part still starts both programs in the left process's state.
   `RelTests.L4InPlace.l4_inplace` starts each program in its own process's state (in-place zone).
   It is conditional: H-total, H-entry, H-sp and H-dyn are program properties of the original.
-  `RelTests.PersonL4.person_l4` (person requant, candidate B2, mixed-width RV64, real 1 MB ELF)
-  is conditional on H-safe, H-term, H-cfi, H-entry, H-miss and H-sys (input contract,
-  docs/implementation/replacement-notes.md §10, §14). `person_prefix` drops H-term. `elfL.ParsedFor` is kernel-checked
-  (`RelTests.PersonParsed.elfL_parsed`). `RelTests.PersonL4Hyps.person_l4_hyps` discharges H-cfi
-  but for H-dyn, and H-miss for `sp`-based loads but for H-sp and H-miss-rest (§15).
-  H-dyn (the original never enters the region partway, after an indirect jump or a system call)
-  is input contract, as H-safe and H-term are; deriving it from the typed check is future work.
-  `RelTests.PersonL4Full.person_l4_full` / `person_prefix_full` wire in every discharge (strict
-  scan, J's H-entry/H-sys checks, sp-based H-miss); what remains is input contract (H-safe, H-term,
-  H-dyn, H-call, H-callsp, H-sp, H-miss-rest = the original never reads requant's code as data,
-  H-sysmiss) and the environment assumption
-  `EnvLocal E linuxFoot` (replacement-notes.md §17).
-  Every instruction person executes now decodes in RV64Mixed (decode-ext), so H-safe is no longer
-  refuted by a decode gap (replacement-notes.md §13).
-  `RelTests.PersonHyps.person_entry` and `person_sys` derive H-entry and H-sys from checks
-  (replacement-notes.md §16); H-call (`CallHyp`, 18 call sites) is supported by the address-taken scan
-  `RelTests.PersonAddr`.
+  person (requant replaced in place by the fast candidate, mixed-width RV64, real 1 MB ELF):
+  `Person.L4FastFull.person_l4_fast_full`, in the `PersonProof` library
+  (benchmarks/optimization/person, not a default target). Its hypotheses are listed in
+  `benchmarks/optimization/person/statements.toml`, audited with `--file` after `lake build
+  PersonProof` (CI builds neither). What remains is original-program obligations (H-safe,
+  H-term, H-dyn, H-call, H-callsp, H-sp, H-miss-rest, H-sysmiss, H-deadjump), the input
+  precondition H-pre and the environment assumption `EnvLocal E linuxFoot`.
   `RelTests.ReplaceMixedSafe.safe_term` derives H-safe and H-term from the typed check for a typed
   original.
 

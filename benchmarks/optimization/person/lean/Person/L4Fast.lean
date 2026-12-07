@@ -1,4 +1,4 @@
-import RelTests.PersonL4FastDead
+import Person.L4FastDead
 
 /-!
 # person L4: requant replaced in place by the fast candidate (mixed-width RV64, Linux handoff)
@@ -6,19 +6,20 @@ import RelTests.PersonL4FastDead
 The original is `examples/deploy/person-orig.elf` (TFLM person detection, static RV64GC
 `ET_EXEC`); the candidate is the same file with the 140 bytes of
 `tflite::micro::MultiplyByQuantizedMultiplier` at `0x8dbf4` replaced by the fast 76-byte requant
-candidate padded with `nop`s (`examples/rel/requant_fast_pad.s`; `PersonL4FastImg`).
+candidate padded with `nop`s (`examples/rel/requant_fast_pad.s`; `Person.L4FastImg`).
 
-Composed, checked by the kernel, standard axioms only:
-- the region (`PersonRqFastL4.region_equiv`): the original's requant and the candidate agree on
+Composed, checked by the kernel; axioms: the standard ones, `bv_decide`'s native axioms (the
+region's 12 goals) and `native_decide`'s (the region's checks; benchmarks/optimization/person/README.md):
+- the region (`Person.RqFastL4.region_equiv`): the original's requant and the candidate agree on
   every register but a1–a7 and on memory, from the original's signature (its argument ranges);
-  path check `checkVH` with the 12 goals proved by hand (`PersonRqGoals*`);
-- the registers a1–a7 that the two leave different are dead: `deadK` (`PersonL4FastDead`), scanned
+  path check `checkVH` with the 12 goals proved by `bv_decide` (`Person.RqGoals`);
+- the registers a1–a7 that the two leave different are dead: `deadK` (`Person.L4FastDead`), scanned
   in the original outside the region (`deadOkXE`, with H-deadjump at 22 indirect jumps and
   returns) and in the candidate's region from its entry (`regionInOk`: callers call requant again
   before overwriting a3–a7, so these may differ when the region is entered again;
   `Rel/Replacement/Mixed/DeadEntry`);
-- the images, the fetches outside the region, the initial states (`PersonL4FastImg`, as
-  `PersonL4`).
+- the images, the fetches outside the region, the initial states (`Person.L4FastImg`, as
+  `Person.Orig`).
 
 Hypotheses (docs/implementation/replacement-notes.md §10, §14), all on the original's run from its
 initial state `s0`:
@@ -40,12 +41,12 @@ initial state `s0`:
 
 set_option maxRecDepth 100000
 
-namespace RelTests.PersonL4Fast
+namespace Person.L4Fast
 open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64
 open NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceMixedElf
 open NoCompiler.Rel.Replace.Safe (FaultFreeS TermS)
-open RelTests.PersonL4 (elfL imgL fetchL byteL imgL_size)
-open RelTests.PersonRqFastL4 (fnL fnR obsV region_equiv)
+open Person.Orig (elfL imgL fetchL byteL imgL_size)
+open Person.RqFastL4 (fnL fnR obsV region_equiv)
 
 theorem dead_ok : deadOkXE imgL.fetch (regionDL fnL []) deadK jumpsX = true := by
   rw [fetchL, show regionDL fnL [] = [(0x8dbf4, 140)] from region_eq]; exact dead_scan
@@ -82,6 +83,6 @@ theorem person_l4_fast (E : SysEnv) {inL inR : Linux.Input} {chL chR : LinuxRV64
       (entryHypE_typed hentry (rdHyp_of_noFp _ _ _ _ noFp_ok)) hmiss
       (deadStepHypOut_of_scanXE dead_ok hmiss hjump) hexit hsys⟩
 
-end RelTests.PersonL4Fast
+end Person.L4Fast
 
-#print axioms RelTests.PersonL4Fast.person_l4_fast
+#print axioms Person.L4Fast.person_l4_fast
