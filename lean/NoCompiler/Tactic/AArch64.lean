@@ -1,8 +1,10 @@
 import NoCompiler.Tactic.Safe
+import NoCompiler.Tactic.Equiv
+import NoCompiler.ISA.AArch64.Rel.Hand
 import NoCompiler.ISA.AArch64.Typed.Assuming
 
 /-!
-# `nocompiler_safe` on AArch64
+# `nocompiler_safe`, `nocompiler_equiv` on AArch64
 
 `nocompiler_safe f [assuming qs]` for an AArch64 record `f : A64.Fn` (`nocompiler typed
 --target aarch64 --lean`'s, or by hand), as on RV64 (`NoCompiler.Tactic.Safe`): the goal is one
@@ -17,7 +19,13 @@ of
 `f.check c = true` is proved by `nocompiler_check`: one kernel check for the structure and the
 entry edge and one per point (`A64.Fn.check_of_parts_n`). With `assuming qs` the queries are lemmas
 of the function (`A64.Fn.assuming`) and are left as goals `residual_i` (after `omega`, unless
-`nocompiler.autoResidual` is false).
+`nocompiler.autoResidual` is false). `assuming qs using h` takes a proof `h : Query.AllValid qs`
+proved beforehand (with `nocompiler_obligations`) instead: the kernel then checks every point with
+the closed proof, which is much faster than with a variable one (examples/lean `A64Safe`).
+
+`nocompiler_equiv X [assuming hs]` closes `A64.Rel.PartialEquiv cL DL eL cR DR eR (Pre X) (obsOf X)`
+from a relational certificate `X`, as on RV64 (`Tactic/Equiv.lean`): `A64.Rel.checkV_sound`, or
+`A64.Rel.checkVH_sound` with the hand goals `hs` left as `residual_i`.
 -/
 namespace NoCompiler.Tactic
 
@@ -70,5 +78,18 @@ macro_rules
             | refine NoCompiler.A64.Fn.check_soundP0_assuming $f _ _ $qs (NoCompiler.Typed.Query.forall_of_valid $h ?chk) $h (by rfl)
             | refine NoCompiler.A64.Fn.check_soundP_assuming $f _ _ $qs (NoCompiler.Typed.Query.forall_of_valid $h ?chk) $h ?$dom ?$callees
       nocompiler_check))
+
+macro_rules
+  | `(tactic| nocompiler_equiv $X) => `(tactic| (
+      nocompiler_goal NoCompiler.A64.Rel.PartialEquiv
+      refine NoCompiler.A64.Rel.checkV_sound (X := $X) ?chk ?tab
+      nocompiler_kernel
+      nocompiler_table))
+  | `(tactic| nocompiler_equiv $X assuming $hs) => `(tactic| (
+      nocompiler_goal NoCompiler.A64.Rel.PartialEquiv
+      refine NoCompiler.A64.Rel.checkVH_sound (X := $X) (hs := $hs) ?chk ?tab ?hand
+      nocompiler_kernel
+      nocompiler_table
+      nocompiler_hand_goals))
 
 end NoCompiler.Tactic
