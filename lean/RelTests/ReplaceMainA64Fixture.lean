@@ -8,7 +8,7 @@ open NoCompiler NoCompiler.A64
 open NoCompiler.Typed (Sig TokEnv rangeAll_succ rangeAll_zero)
 
 /-- `main` (Safe) -/
-def sig_main : Sig := { params := [], inRegs := [], borrow := [], take := [], pre := .tt, outVars := [], outRegs := [], give := [], post := .tt, stack := 0 }
+def sig_main : Sig := { params := [], inRegs := [], borrow := [], take := [], pre := .tt, outVars := [], outRegs := [], give := [], post := .tt, stack := 0, exits := .mayExit }
 
 /-- `bump` (Safe) -/
 def sig_bump : Sig := { params := [0], inRegs := [(0, ⟨0, [(1, 0)]⟩)], borrow := [], take := [], pre := .tt, outVars := [1], outRegs := [(0, ⟨0, [(1, 1)]⟩)], give := [], post := .tt, stack := 0 }
@@ -100,7 +100,7 @@ open NoCompiler NoCompiler.A64
 open NoCompiler.Typed (Sig TokEnv rangeAll_succ rangeAll_zero)
 
 /-- `main` (Safe) -/
-def sig_main : Sig := { params := [], inRegs := [], borrow := [], take := [], pre := .tt, outVars := [], outRegs := [], give := [], post := .tt, stack := 0 }
+def sig_main : Sig := { params := [], inRegs := [], borrow := [], take := [], pre := .tt, outVars := [], outRegs := [], give := [], post := .tt, stack := 0, exits := .mayExit }
 
 /-- `bump` (Safe) -/
 def sig_bump : Sig := { params := [0], inRegs := [(0, ⟨0, [(1, 0)]⟩)], borrow := [], take := [], pre := .tt, outVars := [1], outRegs := [(0, ⟨0, [(1, 1)]⟩)], give := [], post := .tt, stack := 0 }
