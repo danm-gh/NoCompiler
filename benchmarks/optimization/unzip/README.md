@@ -106,23 +106,39 @@ are region entries with their own proofs (`Unzip/Prog/Region.lean`):
 
 | hypothesis (`Prog.Hyps`, on the states the original reaches from `main`) | class |
 | --- | --- |
-| H-miss: no shared instruction loads a byte of crc32 | obligation on the original (no code read as data) |
+| H-miss: no shared load reads a byte of crc32 (3 643 of the 25 335 instructions load; the others read nothing, `missesRd_noLoad`) | obligation on the original (no code read as data) |
 | H-exit: `unzip`'s returns (the 3 declared exits) leave `.text` | calling convention (`main` tail-calls `unzip`; libc's return address) |
 | H-cfi: a `ret`, `blr` or `br` lands on one of its declared targets | control-flow integrity of the original |
-| H-crc-ret: crc32 is entered with x30 one of its 5 call sites | control-flow integrity |
-| H-crc-loop: at the loop (after `get_crc_table`) `TableOk`, the saved return address is a call site, the frame and the buffer miss crc32's bytes | obligation on the original |
+| H-crc-loop: at the loop (after `get_crc_table`) `TableOk`, the saved return address is a call site, the frame and the buffer miss crc32's bytes | `TableOk`: obligation on the original (the table is built on the heap by `get_crc_table`, `DYNAMIC_CRC_TABLE`, so it is not in the image); the return address: control-flow integrity; the frame and the buffer: obligation on the original |
 
-Not covered: what libc does between two runs (a run stops at the call; continuing needs libc to
+Discharged in the kernel (no longer hypotheses):
+
+* **crc32's return address** (x30 at crc32's entry is one of its 5 call sites). The certificate
+  `C` records it as a known value at `0x21cb0c` (`Ctx.Cert.kvIn`), and the rows prove it from the
+  five `bl`s, the only instructions that reach crc32's entry. `SegTable` has no `kvIn`, so
+  `Cert.lean` restates its segment check for `C`.
+* **x9 and x10 are dead where they differ.** This is the row check: every row lists what may
+  differ there, and the kernel checks that the instruction neither branches on, stores, nor
+  computes an address from those registers. `gen/ctx.py` only proposes the rows.
+* **The words.** Every word of the table is the files' (`Unzip/Prog/Bind*.lean`, `Loaded.lean`):
+  a memory holding a file's image (`Image.Holds`, `Image.HoldsExec`, the loader's job) holds, at
+  each pc of `.text`, the instruction the program has there, executable (`cWL_fetch`,
+  `cWR_fetch`). `Final.lean`'s `unzip_text_elf` puts it together with `unzip_text`. A whole
+  segment's `Image.rvBind` does not fit in 8 GB, so each segment's bytes are compared with the
+  file through the tree (`wordsOk`), and `rvBind_of` gives upstream's `rvBind` from that.
+
+Not covered: what libc does between two runs. A run stops at the call; continuing needs libc to
 give related results from states that differ in x9 and x10, which the calling convention leaves
-to the caller), and the binding of the table's words to the files in Lean (`gen/ctx.py` reads
-them; only crc32's bytes are bound, in `Elf.lean`).
+to the caller.
 
 Build: `cd lean && lake build Unzip.Equiv` (a few seconds once `NoCompiler` is built; under 1 GB). `Unzip.Elf`
 first needs the two files: `lean/elf.sh` copies them from the build (`build.sh`, `patch.py`) into `lean/elf/`
 (not committed). It takes about 20 s and under 4 GB. The proofs fail on other files; the ones used have
 sha256 `d93ee0b6…cfb490` (original) and `993f83a9…71b340` (patched). `elf.sh` also generates the
-table (`Unzip/Prog/S*.lean`, `Table.lean`, `Check*.lean`, `All.lean`; not committed). `lake build
-Unzip.Prog.Main` checks it: ten modules of about 80 s and 3 GB each.
+table (`Unzip/Prog/S*.lean`, `Table.lean`, `Check*.lean`, `All.lean`, `Bind*.lean`, `BindAll.lean`;
+not committed). `lake build Unzip.Prog.Final` checks it: the ten `Check` modules take about 80 s and
+3 GB each, the ten `Bind` modules about 3 min each. Build them one at a time (`lake build
+Unzip.Prog.Check0`, ...): lake runs modules in parallel, and several at once exceed 8 GB.
 
 ## Performance is modeled, not measured
 

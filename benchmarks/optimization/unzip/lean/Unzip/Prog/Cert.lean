@@ -38,6 +38,52 @@ def cWR (p : Word) : Option Arm64.Instr :=
   | some (s, _) => s.codeR p
   | none => none
 
+/-- Known values the rows prove (`Ctx.Cert.kvIn`): at crc32's entry x30 is one of the five return
+    sites, set by the `bl` before it. -/
+def kvInF (q : Word) : List (NoCompiler.A64.Lower.Slot × List Word) :=
+  if q = 0x21cb0c#64 then [(.gpr 30#5, returnSites)] else []
+
+/-- The context certificate: the table's, with the known return address at crc32's entry.
+    (`SegTable` has no `kvIn`; `segOkC` is `SegTable.segOk` for this certificate.) -/
+def C : Ctx.Cert L := { T.cert with kvIn := kvInF }
+
+/-- `SegTable.segOk` for `C`. -/
+def segOkC (s : Seg L Nat) : Bool :=
+  (List.range s.n).all fun i =>
+    (s.rows.get i).isNone || Ctx.rowOk C s.codeL s.codeR regs (s.base + BitVec.ofNat 64 (4 * i))
+
+/-- `SegTable.rowsOk_of_segsB` for `C` (the same proof). -/
+theorem rowsOk_of_segsC
+    (hseg : T.t.All fun s => 4 * s.n < 2 ^ 64 ∧ segOkC s = true ∧ T.codeOk cWL cWR s = true) :
+    Ctx.RowsOk C cWL cWR regs := by
+  intro p hp
+  change (T.row p).isSome = true at hp
+  simp only [Option.isSome_iff_exists] at hp
+  obtain ⟨r, hr⟩ := hp
+  unfold SegTable.row at hr
+  split at hr
+  · rename_i s i hf
+    obtain ⟨⟨hf0, hs, hc⟩, hi⟩ := STree.find_some hseg hf
+    obtain ⟨hoff, hin⟩ := Seg.idx_some hi
+    have hpe : p = s.base + BitVec.ofNat 64 (4 * i) := by
+      have hlt : 4 * i < 2 ^ 64 := by omega
+      have e : p - s.base = BitVec.ofNat 64 (4 * i) := by
+        apply BitVec.eq_of_toNat_eq
+        rw [hoff, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hlt]
+        rfl
+      rw [← e, BitVec.add_comm, BitVec.sub_add_cancel]
+    have row := List.all_eq_true.mp hs i (List.mem_range.mpr hin)
+    rw [hr] at row
+    simp only [Option.isNone_some, Bool.false_or] at row
+    obtain ⟨hcl, hcr⟩ := T.codeAgrees_of hc i hin
+    change cWL (s.base + BitVec.ofNat 64 (4 * i)) = s.codeL (s.base + BitVec.ofNat 64 (4 * i)) at hcl
+    change cWR (s.base + BitVec.ofNat 64 (4 * i)) = s.codeR (s.base + BitVec.ofNat 64 (4 * i)) at hcr
+    rw [hpe]
+    unfold Ctx.rowOk at row ⊢
+    rw [hcl, hcr]
+    exact row
+  · cases hr
+
 theorem All.leaf' {P : Seg L Nat → Prop} : (STree.leaf : STree L Nat).All P := trivial
 
 theorem All.node' {P : Seg L Nat → Prop} {s : Seg L Nat} {l r : STree L Nat} (h : P s)

@@ -1,5 +1,6 @@
 import Unzip.Prog.Cert
 import Unzip.Equiv
+import Unzip.Prog.NoLoad
 
 /-!
 # unzip's `.text`: the two programs and their relation
@@ -21,8 +22,8 @@ abbrev live : Arm64.State → Bool := NoCompiler.Rel.ReplaceCtxA64.live
 /-- The original's and the patched program's steps. -/
 abbrev SW := Ctx.step L cWL P
 abbrev SWR := Ctx.step L cWR P
-abbrev inL := Ctx.inX (L := L) T.cert.domL live
-abbrev inR := Ctx.inX (L := L) T.cert.domR live
+abbrev inL := Ctx.inX (L := L) C.domL live
+abbrev inR := Ctx.inX (L := L) C.domR live
 
 /-- The states the original reaches from `l0`. -/
 inductive Reached (l0 : Arm64.State) : Arm64.State → Prop
@@ -36,7 +37,7 @@ theorem Reached.run {l0 l l' : Arm64.State} {D : Arm64.State → Prop} (h : Reac
   | step _ hs _ ih => exact ih (h.step hs)
 
 /-- The relation between the two programs. -/
-abbrev Rel (l0 : Arm64.State) := Ctx.Inv T.cert live (Reached l0) Zc
+abbrev Rel (l0 : Arm64.State) := Ctx.Inv C live (Reached l0) Zc
 
 /-- What the context needs at a region entry `e`: the two regions' runs from related states. -/
 def RegionOk (l0 : Arm64.State) (e : Word) : Prop :=
@@ -46,17 +47,17 @@ def RegionOk (l0 : Arm64.State) (e : Word) : Prop :=
 
 /-- The obligations on the original, each over the states it reaches from `l0`. -/
 structure Hyps (l0 : Arm64.State) : Prop where
-  /-- H-miss: no shared instruction loads a byte of crc32. -/
-  miss : ∀ l i ops, Reached l0 l → T.cert.cov l.pc = true → cWL l.pc = some i →
-    L.lower i = some ops → ∀ e ∈ (MOp.run L.I ops (L.view l)).2, MissesRd Zc e
+  /-- H-miss: no shared load reads a byte of crc32 (only instructions whose lowering has a
+      load: the others read nothing, `missesRd_noLoad`). -/
+  miss : ∀ l i ops, Reached l0 l → C.cov l.pc = true → cWL l.pc = some i →
+    L.lower i = some ops → hasLoad ops = true →
+    ∀ e ∈ (MOp.run L.I ops (L.view l)).2, MissesRd Zc e
   /-- H-exit: a declared exit (a return of `unzip`, tail-called by `main`) leaves `.text`. -/
-  exit : ∀ l l', Reached l0 l → T.cert.cov l.pc = true → T.cert.ret l.pc = true → SW l l' →
+  exit : ∀ l l', Reached l0 l → C.cov l.pc = true → C.ret l.pc = true → SW l l' →
     inText l'.pc = false
   /-- H-cfi: a dynamic jump lands on one of its declared targets. -/
-  cfi : ∀ l l', Reached l0 l → T.cert.cov l.pc = true → (T.cert.jt l.pc).isEmpty = false →
-    SW l l' → l'.pc ∈ T.cert.jt l.pc
-  /-- H-crc-ret: crc32 is entered with a return address among its five call sites. -/
-  crcRet : ∀ l, Reached l0 l → l.pc = 0x21cb0c#64 → rg l 30#5 ∈ returnSites
+  cfi : ∀ l l', Reached l0 l → C.cov l.pc = true → (C.jt l.pc).isEmpty = false →
+    SW l l' → l'.pc ∈ C.jt l.pc
   /-- H-crc-loop: at the loop region's entry (after `get_crc_table`) x0 holds the CRC table, the
       saved return address is one of the call sites, and the frame and the buffer miss crc32's
       bytes. -/

@@ -4,3 +4,5 @@ Unzip/Prog/S[0-9]*.lean
 Unzip/Prog/Table.lean
 Unzip/Prog/Check[0-9]*.lean
 Unzip/Prog/All.lean
+Unzip/Prog/Bind[0-9]*.lean
+Unzip/Prog/BindAll.lean

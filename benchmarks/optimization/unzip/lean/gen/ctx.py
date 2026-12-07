@@ -441,7 +441,7 @@ CHUNK = 10
 checks = []
 for c in range(0, nseg, CHUNK):
     body = "".join(
-        f"theorem ok{k} : 4 * seg{k}.n < 2 ^ 64 ∧ T.segOk regs seg{k} = true ∧ T.codeOk cWL cWR seg{k} = true := by\n"
+        f"theorem ok{k} : 4 * seg{k}.n < 2 ^ 64 ∧ segOkC seg{k} = true ∧ T.codeOk cWL cWR seg{k} = true := by\n"
         f"  decide +kernel\n\n" for k in range(c, min(c + CHUNK, nseg)))
     name = f"Check{c // CHUNK}"
     checks.append(name)
@@ -450,18 +450,41 @@ for c in range(0, nseg, CHUNK):
         + body + "end NoCompiler.Unzip.Prog\n")
 
 
-def allTerm(lo, hi):
+binds = []
+for c in range(0, nseg, CHUNK):
+    body = ""
+    for k in range(c, min(c + CHUNK, nseg)):
+        _, base, n, rows, ws, vs = segs[k]
+        wr = f"wordsL{k}" if ws == vs else f"wordsR{k}"
+        body += (f"theorem bd{k} : BoundL seg{k} ∧ BoundR seg{k} :=\n"
+                 f"  ⟨⟨wordsL{k}, rfl, bindL _ _ (by decide +kernel) (by decide +kernel)⟩,\n"
+                 f"   ⟨{wr}, rfl, bindR _ _ (by decide +kernel) (by decide +kernel)⟩⟩\n\n")
+    name = f"Bind{c // CHUNK}"
+    binds.append(name)
+    open(f"{OUT}/{name}.lean", "w").write(
+        hdr + "import Unzip.Prog.Bind\n" + "".join(f"import Unzip.Prog.S{k}\n" for k in range(c, min(c + CHUNK, nseg)))
+        + "\nnamespace NoCompiler.Unzip.Prog\nopen NoCompiler NoCompiler.Rel.Replace\n\n"
+        + body + "end NoCompiler.Unzip.Prog\n")
+
+
+def allTerm(lo, hi, nm="ok"):
     if lo >= hi:
         return "All.leaf'"
     mid = (lo + hi) // 2
-    return "(All.node' ok%d %s %s)" % (mid, allTerm(lo, mid), allTerm(mid + 1, hi))
+    return "(All.node' %s%d %s %s)" % (nm, mid, allTerm(lo, mid, nm), allTerm(mid + 1, hi, nm))
 
 
 open(f"{OUT}/All.lean", "w").write(
     hdr + "".join(f"import Unzip.Prog.{c}\n" for c in checks)
     + "\nnamespace NoCompiler.Unzip.Prog\nopen NoCompiler NoCompiler.Rel.Replace\n\n"
     + "/-- Every segment checked (kernel `decide`, one theorem per segment). -/\n"
-    + "theorem allOk : tree.All (fun s => 4 * s.n < 2 ^ 64 ∧ T.segOk regs s = true ∧\n"
+    + "theorem allOk : tree.All (fun s => 4 * s.n < 2 ^ 64 ∧ segOkC s = true ∧\n"
     + "    T.codeOk cWL cWR s = true) :=\n  " + allTerm(0, nseg) + "\n\n"
+    + "end NoCompiler.Unzip.Prog\n")
+open(f"{OUT}/BindAll.lean", "w").write(
+    hdr + "import Unzip.Prog.Cert\n" + "".join(f"import Unzip.Prog.{c}\n" for c in binds)
+    + "\nnamespace NoCompiler.Unzip.Prog\nopen NoCompiler NoCompiler.Rel.Replace\n\n"
+    + "/-- Every segment's words are the files' (kernel, one theorem per segment). -/\n"
+    + "theorem allBound : tree.All (fun s => BoundL s ∧ BoundR s) :=\n  " + allTerm(0, nseg, "bd") + "\n\n"
     + "end NoCompiler.Unzip.Prog\n")
 print(f"segments {nseg}", file=sys.stderr)
