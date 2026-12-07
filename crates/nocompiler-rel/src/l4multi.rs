@@ -111,6 +111,7 @@ impl MultiSpec {
         }
         let elf_path = fs::canonicalize(&self.elf).map_err(|e| format!("{}: {e}", self.elf))?;
         let elf = parse_elf(fs::read(&elf_path).map_err(|e| format!("{}: {e}", self.elf))?)?;
+        let isa = crate::l4gen::isa::isa_for_machine(elf.machine)?;
         let mut rs = self
             .regions
             .iter()
@@ -256,9 +257,9 @@ impl MultiSpec {
                 hex(r.lo)
             );
             // The fetch that straddles the region's start, unless it lies in a region.
-            // the fetch straddling the region's start, unless it is inside another region
-            let prev = r.lo.wrapping_sub(2);
-            if !in_any(prev) {
+            if let Some(prev) = isa.straddle_prev(r.lo)
+                && !in_any(prev)
+            {
                 prevs.push(hex(prev));
             }
             let _ = writeln!(
