@@ -239,7 +239,7 @@ end {name}
 
 /-- `def_binary NAME from "FILE.elf"` (the symbol NAME) or
     `def_binary NAME from "FILE.elf" at ADDR size BYTES`. -/
-syntax (name := defBinary) "def_binary " ident " from " str (" at " num " size " num)? : command
+syntax (name := defBinary) "def_binary " ident " from " str (" at " num &" size " num)? : command
 
 @[command_elab defBinary] def elabDefBinary : CommandElab := fun stx => do
   match stx with
