@@ -162,12 +162,9 @@ theorem same_bytes (x : Word) (hx : ¬ Z x) : elfL.byte x = elfR.byte x := by
 theorem entry_eq : elfL.entry = elfR.entry := rfl
 
 theorem seg_textR (x : Word) (h1 : 0x100000 ≤ x.toNat) (h2 : x.toNat < 0x100000 + 0xb4) :
-    elfR.segmentAt x = some L4Gen.Caller2R1.Elf.textSeg := by
-  have h := L4Gen.Caller2R1.Elf.seg_text x h1 h2
-  unfold Elf.segmentAt at h ⊢
-  rw [show L4Gen.Caller2R1.Elf.elfL.segments = L4Gen.Caller2R1.Elf.segs from rfl, L4Gen.Caller2R1.Elf.page_eq] at h
-  rw [show elfR.segments = L4Gen.Caller2R1.Elf.segs from rfl, show elfR.page = linux4K from rfl]
-  exact h
+    elfR.segmentAt x = some L4Gen.Caller2R1.Elf.textSeg :=
+  -- the patches change file bytes only (`patchElf_segmentAt`, by `rfl` through the chain)
+  L4Gen.Caller2R1.Elf.seg_text x h1 h2
 
 theorem byteR (i : Nat) (hi : i < 0xb4) :
     elfR.byte (0x100000 + BitVec.ofNat 64 i) = imgR.bytes[i]? :=
