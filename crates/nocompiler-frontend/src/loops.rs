@@ -1,8 +1,10 @@
-use crate::flow::{Graph, State, access, affine_join, analyze, low_bit_mask, merge};
+use crate::{
+    flow::{State, affine_join_for, analyze, merge},
+    machine::{CondOp, IsaSpec, MachineFunc, MachineOp},
+    target::Target,
+};
 use nocompiler_typed::{
-    asm::Func,
-    cfg::ControlFlow,
-    isa::{BrOp, Instr, Reg, SP, Target, ZERO},
+    isa::Reg,
     lin::{Lin, Names, Var},
 };
 use std::{
@@ -27,11 +29,11 @@ fn difference(value: &Lin, reg: Reg) -> Option<Lin> {
 // Project an affine predicate expressed over the synthetic header registers
 // through an entry or latch state. The same transfer handles copies,
 // multiple progressing operands and a predicate formed in a temporary.
-fn substitute_registers(expr: &Lin, state: &State) -> Option<Lin> {
+fn substitute_registers(expr: &Lin, state: &State, isa: IsaSpec) -> Option<Lin> {
     let mut result = Lin::konst(expr.konst);
     for (&var, &coefficient) in &expr.terms {
-        let reg = u8::try_from(var.0).ok().filter(|&id| id < 32)?;
-        result = result.add(&state.reg(Reg(reg))?.scale(coefficient)?)?;
+        let reg = u8::try_from(var.0).ok().filter(|&id| id < isa.reg_count)?;
+        result = result.add(&state.reg_for(Reg(reg), isa)?.scale(coefficient)?)?;
     }
     Some(result)
 }
@@ -43,13 +45,13 @@ enum Guard {
 }
 
 /// Normalize the predicate on the edge that continues iteration.
-fn continuing_guard(instr: &Instr, node: usize, successor: usize) -> Option<(Guard, Reg, Reg)> {
-    let Instr::Branch {
+fn continuing_guard(op: &MachineOp, node: usize, successor: usize) -> Option<(Guard, Reg, Reg)> {
+    let MachineOp::Branch {
         op,
         rs1,
         rs2,
-        target: Target::Local(target),
-    } = *instr
+        target,
+    } = *op
     else {
         return None;
     };
@@ -58,11 +60,11 @@ fn continuing_guard(instr: &Instr, node: usize, successor: usize) -> Option<(Gua
     }
     let taken = target == successor;
     match (op, taken) {
-        (BrOp::Bne, true) | (BrOp::Beq, false) => Some((Guard::Nonzero, rs1, rs2)),
-        (BrOp::Bltu, true) | (BrOp::Bgeu, false) => {
+        (CondOp::Ne, true) | (CondOp::Eq, false) => Some((Guard::Nonzero, rs1, rs2)),
+        (CondOp::Ltu, true) | (CondOp::Geu, false) => {
             Some((Guard::Ordered { strict: true }, rs1, rs2))
         }
-        (BrOp::Bgeu, true) | (BrOp::Bltu, false) => {
+        (CondOp::Geu, true) | (CondOp::Ltu, false) => {
             Some((Guard::Ordered { strict: false }, rs2, rs1))
         }
         _ => None,
@@ -72,14 +74,13 @@ fn continuing_guard(instr: &Instr, node: usize, successor: usize) -> Option<(Gua
 /// Locate branches whose selected edge is necessary to reach this latch
 /// without crossing the loop header again. A latch need not be conditional.
 fn guards_for_latch(
-    func: &Func,
-    cfg: &ControlFlow,
+    func: &MachineFunc,
     body: &BTreeSet<usize>,
     header: usize,
     latch: usize,
 ) -> Vec<(usize, (Guard, Reg, Reg))> {
     let mut guards = Vec::new();
-    if let Some(guard) = continuing_guard(&func.instrs[latch].instr, latch, header) {
+    if let Some(guard) = continuing_guard(&func.points[latch].op, latch, header) {
         guards.push((latch, guard));
     }
     let reaches = |start, omit| {
@@ -93,7 +94,7 @@ fn guards_for_latch(
                 return true;
             }
             pending.extend(
-                cfg.successors[node]
+                func.successors[node]
                     .iter()
                     .copied()
                     .filter(|&next| next != header),
@@ -105,7 +106,7 @@ fn guards_for_latch(
         if node == latch {
             continue;
         }
-        let [left, right] = cfg.successors[node].as_slice() else {
+        let [left, right] = func.successors[node].as_slice() else {
             continue;
         };
         if reaches(header, Some(node)) {
@@ -116,7 +117,7 @@ fn guards_for_latch(
             (false, true) => *right,
             _ => continue,
         };
-        if let Some(guard) = continuing_guard(&func.instrs[node].instr, node, selected) {
+        if let Some(guard) = continuing_guard(&func.points[node].op, node, selected) {
             guards.push((node, guard));
         }
     }
@@ -131,7 +132,7 @@ struct Iteration<'a> {
 }
 
 fn candidate(
-    func: &Func,
+    func: &MachineFunc,
     body: &BTreeSet<usize>,
     (guard, left, right): (Guard, Reg, Reg),
     entry: &State,
@@ -139,6 +140,7 @@ fn candidate(
     remaining: Var,
     context: &Context<'_>,
 ) -> Option<Candidate> {
+    let isa = func.isa;
     if iteration.shared_ordered_measure
         && (!iteration.predicate_at_latch || !matches!(guard, Guard::Ordered { .. }))
     {
@@ -147,9 +149,11 @@ fn candidate(
     let predicate = iteration.predicate;
     let post = iteration.latch;
     let fixed = || {
-        let observed = predicate.reg(left)?.sub(&predicate.reg(right)?)?;
-        let initial = substitute_registers(&observed, entry)?;
-        let next = substitute_registers(&observed, post)?;
+        let observed = predicate
+            .reg_for(left, isa)?
+            .sub(&predicate.reg_for(right, isa)?)?;
+        let initial = substitute_registers(&observed, entry, isa)?;
+        let next = substitute_registers(&observed, post, isa)?;
         let delta = next.sub(&observed)?.as_const()?;
         let mut distance = initial.add_const(delta.checked_neg()?)?;
         let mut scale = delta.checked_neg()?;
@@ -217,7 +221,7 @@ fn candidate(
         let shift = trip.sub(&Lin::var(remaining))?;
         let mut regs = Registers::new();
         for (&reg, start) in &entry.regs {
-            if reg == SP {
+            if !isa.is_arch_reg(reg) || reg == isa.sp_reg {
                 continue;
             }
             let Some(step) = post
@@ -235,11 +239,11 @@ fn candidate(
             if value.vars().any(|v| context.hidden(v)) {
                 continue;
             }
-            if matches!(guard, Guard::Ordered { .. }) {
+            if matches!(guard, Guard::Ordered { .. }) || isa.target == Target::Thumb {
                 let aligned: BTreeSet<_> = body
                     .iter()
                     .filter_map(|&node| {
-                        let (base, offset, width, _) = access(&func.instrs[node].instr)?;
+                        let (base, offset, width, _) = func.points[node].op.access()?;
                         (base == reg && width > 1 && step % i128::from(width) == 0)
                             .then_some((width, offset))
                     })
@@ -259,23 +263,27 @@ fn candidate(
         if guard != Guard::Nonzero || !iteration.predicate_at_latch {
             return None;
         }
-        let observed = predicate.reg(left)?.sub(&predicate.reg(right)?)?;
+        let observed = predicate
+            .reg_for(left, isa)?
+            .sub(&predicate.reg_for(right, isa)?)?;
         let reversed = observed.scale(-1)?;
         // A symbolic step can still preserve an affine relation when all
         // carried registers move by a constant multiple of the same change.
         let (ranking, upper) = entry.regs.iter().find_map(|(&reg, upper)| {
-            let updated = post.reg(reg)?;
-            (reg != SP
+            let updated = post.reg_for(reg, isa)?;
+            (isa.is_arch_reg(reg)
+                && reg != isa.sp_reg
                 && !upper.vars().any(|v| context.hidden(v))
                 && (updated == observed || updated == reversed))
                 .then_some((reg, upper))
         })?;
-        let delta = difference(&post.reg(ranking)?, ranking)?;
+        let delta = difference(&post.reg_for(ranking, isa)?, ranking)?;
         let (&term, &scale) = delta.terms.first_key_value()?;
         let shift = Lin::var(remaining).sub(upper)?;
         let mut regs = Registers::new();
         for (&reg, start) in &entry.regs {
-            if reg == SP || start.vars().any(|v| context.hidden(v)) {
+            if !isa.is_arch_reg(reg) || reg == isa.sp_reg || start.vars().any(|v| context.hidden(v))
+            {
                 continue;
             }
             let Some(step) = post.regs.get(&reg).and_then(|v| difference(v, reg)) else {
@@ -305,9 +313,10 @@ fn candidate(
 
 /// Recover the next measure from the actual latch transition under the
 /// candidate's register equations. Unconstrained registers stay symbolic.
-fn decreases_on_latch(regs: &Registers, latch: &State, remaining: Var) -> bool {
+fn decreases_on_latch(regs: &Registers, latch: &State, remaining: Var, isa: IsaSpec) -> bool {
     let evaluate = || {
-        let inputs: BTreeMap<_, _> = Reg::all()
+        let inputs: BTreeMap<_, _> = isa
+            .arch_regs()
             .map(|reg| {
                 let id = u32::from(reg.0);
                 let value = regs
@@ -317,7 +326,7 @@ fn decreases_on_latch(regs: &Registers, latch: &State, remaining: Var) -> bool {
                 (Var(id), value)
             })
             .collect();
-        let transitioned = |reg| latch.reg(reg)?.subst_all(&inputs);
+        let transitioned = |reg| latch.reg_for(reg, isa)?.subst_all(&inputs);
         let (&anchor, expression) = regs.iter().find(|(_, expr)| expr.coef(remaining) != 0)?;
         let coefficient = expression.coef(remaining);
         let residual = transitioned(anchor)?.sub(&expression.subst(remaining, &Lin::default())?)?;
@@ -369,7 +378,7 @@ impl Context<'_> {
 /// validates the template on entry, along the body and on each back edge.
 #[allow(clippy::too_many_arguments)]
 fn window(
-    func: &Func,
+    func: &MachineFunc,
     body: &BTreeSet<usize>,
     head: usize,
     latches: &BTreeSet<usize>,
@@ -379,12 +388,14 @@ fn window(
     remaining: Var,
     context: &Context,
 ) -> Option<(Registers, Vec<String>)> {
+    let isa = func.isa;
     let symbol = |r: Reg| Lin::var(Var(u32::from(r.0)));
     let before = |i: usize| {
         if i == head {
             Some(State {
-                regs: Reg::all()
-                    .filter(|r| *r != ZERO)
+                regs: isa
+                    .arch_regs()
+                    .filter(|r| !isa.is_zero(*r))
                     .map(|r| (r, symbol(r)))
                     .collect(),
                 words: BTreeMap::new(),
@@ -399,14 +410,14 @@ fn window(
         }
     };
     let name = |v: Var| context.names.name(v).to_owned();
-    Reg::all()
-        .filter(|&r| r != ZERO && r != SP)
+    isa.arch_regs()
+        .filter(|&r| !isa.is_zero(r) && r != isa.sp_reg)
         .find_map(|reg| {
             // The same nonzero step on every back edge.
             let steps: BTreeSet<_> = latches
                 .iter()
                 .map(|latch| {
-                    let next = iteration.get(latch)?.reg(reg)?;
+                    let next = iteration.get(latch)?.reg_for(reg, isa)?;
                     let delta = next.sub(&symbol(reg))?;
                     delta.terms.is_empty().then_some(delta.konst)
                 })
@@ -422,11 +433,11 @@ fn window(
             let mut alignment = 1i128;
             let mut offsets = vec![];
             for &i in body {
-                let Some((base, offset, width, _)) = access(&func.instrs[i].instr) else {
+                let Some((base, offset, width, _)) = func.points[i].op.access() else {
                     continue;
                 };
                 let state = before(i)?;
-                let delta = state.reg(base)?.sub(&symbol(reg))?;
+                let delta = state.reg_for(base, isa)?.sub(&symbol(reg))?;
                 if !delta.terms.is_empty() {
                     continue;
                 }
@@ -438,7 +449,7 @@ fn window(
             }
             let (lo, hi) = window?;
             // The slice the register starts in, or the only one when its start is not known.
-            let slice = match entry.reg(reg) {
+            let slice = match entry.reg_for(reg, isa) {
                 Some(start) => context
                     .slices
                     .iter()
@@ -458,7 +469,7 @@ fn window(
                 std::cmp::Ordering::Greater => format!(" + {c}"),
             };
             let (value, bounds) = if step < 0 {
-                // R = base + rem: base ≤ R + lo and R + hi ≤ base + bytes.
+                // R = base + rem: base <= R + lo and R + hi <= base + bytes.
                 (
                     Lin::var(slice.base).add(&Lin::var(remaining))?,
                     vec![
@@ -467,7 +478,7 @@ fn window(
                     ],
                 )
             } else {
-                // R = base + bytes − rem: R + hi ≤ base + bytes and base ≤ R + lo.
+                // R = base + bytes - rem: R + hi <= base + bytes and base <= R + lo.
                 (
                     Lin::var(slice.base)
                         .add(&Lin::var(slice.length).scale(slice.stride)?)?
@@ -490,17 +501,21 @@ fn window(
             }
             // Registers moving with the same step keep their entry difference to `reg`.
             let mut regs = BTreeMap::from([(reg, value.clone())]);
-            if let Some(start) = entry.reg(reg) {
-                for other in Reg::all().filter(|&r| r != ZERO && r != SP && r != reg) {
+            if let Some(start) = entry.reg_for(reg, isa) {
+                for other in isa
+                    .arch_regs()
+                    .filter(|&r| !isa.is_zero(r) && r != isa.sp_reg && r != reg)
+                {
                     let moves_together = latches.iter().all(|latch| {
                         iteration
                             .get(latch)
-                            .and_then(|state| state.reg(other))
+                            .and_then(|state| state.reg_for(other, isa))
                             .and_then(|next| next.sub(&symbol(other)))
                             .is_some_and(|delta| delta.terms.is_empty() && delta.konst == step)
                     });
                     if moves_together
-                        && let Some(difference) = entry.reg(other).and_then(|e| e.sub(&start))
+                        && let Some(difference) =
+                            entry.reg_for(other, isa).and_then(|e| e.sub(&start))
                         && difference.terms.keys().all(|v| !context.opaque.contains(v))
                         && let Some(companion) = value.add(&difference)
                     {
@@ -514,75 +529,83 @@ fn window(
 
 /// The registers `(lo, hi)` of a loop that continues while `lo < hi` (unsigned), both
 /// written in the body: a search that narrows `[lo, hi)`.
-fn interval_guard(func: &Func, body: &BTreeSet<usize>) -> Option<(Reg, Reg)> {
+fn interval_guard(func: &MachineFunc, body: &BTreeSet<usize>) -> Option<(Reg, Reg)> {
+    let isa = func.isa;
     let written: BTreeSet<_> = body
         .iter()
-        .filter_map(|&i| func.instrs[i].instr.rd())
+        .flat_map(|&i| func.points[i].op.written_regs())
         .collect();
     body.iter().find_map(|&i| {
-        let Instr::Branch {
+        let MachineOp::Branch {
             op,
             rs1,
             rs2,
-            target: Target::Local(target),
-        } = func.instrs[i].instr
+            target,
+        } = func.points[i].op
         else {
             return None;
         };
         let stays = body.contains(&target);
         let (low, high) = match (op, stays) {
-            (BrOp::Bltu, true) => (rs1, rs2),
-            (BrOp::Bgeu, false) => (rs1, rs2),
+            (CondOp::Ltu, true) => (rs1, rs2),
+            (CondOp::Geu, false) => (rs1, rs2),
             _ => return None,
         };
-        (low != ZERO && high != ZERO && written.contains(&low) && written.contains(&high))
-            .then_some((low, high))
+        (!isa.is_zero(low)
+            && !isa.is_zero(high)
+            && isa.is_arch_reg(low)
+            && isa.is_arch_reg(high)
+            && written.contains(&low)
+            && written.contains(&high))
+        .then_some((low, high))
     })
 }
 
-fn registers(regs: &Registers, names: &Names) -> String {
+fn registers(regs: &Registers, names: &Names, isa: IsaSpec) -> String {
     regs.iter()
-        .map(|(r, e)| format!("{r}: int({})", e.display(names)))
+        .map(|(r, e)| format!("{}: int({})", isa.reg_name(*r), e.display(names)))
         .collect::<Vec<_>>()
         .join(", ")
 }
 
 /// Track which incoming registers can flow into a memory address. Transfer
 /// uses the same affine instruction semantics as the forward analysis.
-fn address_dependencies(func: &Func, cfg: &ControlFlow) -> Vec<BTreeSet<Reg>> {
-    let inputs: Registers = Reg::all()
-        .filter(|&r| r != ZERO)
+fn address_dependencies(func: &MachineFunc) -> Vec<BTreeSet<Reg>> {
+    let isa = func.isa;
+    let inputs: Registers = isa
+        .arch_regs()
+        .filter(|&r| !isa.is_zero(r))
         .map(|r| (r, Lin::var(Var(u32::from(r.0)))))
         .collect();
     let transfers: Vec<_> = func
-        .instrs
+        .points
         .iter()
         .map(|point| {
             let mut state = State {
                 regs: inputs.clone(),
                 words: BTreeMap::new(),
             };
-            state.step(&point.instr, None);
+            state.step_point(point, isa, None);
             state
         })
         .collect();
-    let mut dependencies = vec![BTreeSet::new(); func.instrs.len()];
-    let mut pending: BTreeSet<_> = cfg.reverse_postorder.iter().copied().collect();
+    let mut dependencies = vec![BTreeSet::new(); func.points.len()];
+    let mut pending: BTreeSet<_> = func.reverse_postorder.iter().copied().collect();
     while let Some(node) = pending.pop_last() {
         let mut used = BTreeSet::new();
-        if let Some((base, ..)) = access(&func.instrs[node].instr) {
+        if let Some((base, ..)) = func.points[node].op.access() {
             used.insert(base);
         }
-        for &next in &cfg.successors[node] {
+        for &next in &func.successors[node] {
             for &reg in &dependencies[next] {
-                if let Some(expression) = transfers[node].reg(reg) {
+                if let Some(expression) = transfers[node].reg_for(reg, isa) {
                     used.extend(expression.vars().map(|v| Reg(v.0 as u8)));
                 }
             }
         }
         if used != dependencies[node] {
             dependencies[node] = used;
-            pending.extend(cfg.predecessors[node].iter().copied());
+            pending.extend(func.predecessors[node].iter().copied());
         }
     }
     dependencies
@@ -590,10 +613,11 @@ fn address_dependencies(func: &Func, cfg: &ControlFlow) -> Vec<BTreeSet<Reg>> {
 
 fn join_relations(
     node: usize,
-    instr: &Instr,
+    op: &MachineOp,
     address_inputs: &BTreeSet<Reg>,
     incoming: &[&State],
     merged: &State,
+    isa: IsaSpec,
     context: &mut Context<'_>,
 ) -> (Registers, Vec<String>, Vec<String>) {
     let mut regs = Registers::new();
@@ -603,7 +627,11 @@ fn join_relations(
         .regs
         .keys()
         .copied()
-        .filter(|r| !merged.regs.contains_key(r) && incoming.iter().all(|p| p.regs.contains_key(r)))
+        .filter(|r| {
+            isa.is_arch_reg(*r)
+                && !merged.regs.contains_key(r)
+                && incoming.iter().all(|p| p.regs.contains_key(r))
+        })
         .collect();
     for slice in context.slices {
         for &cursor in &keys {
@@ -614,7 +642,7 @@ fn join_relations(
                 let Some(distances) = incoming
                     .iter()
                     .map(|s| {
-                        let d = s.reg(cursor)?.sub(&base)?.as_const()?;
+                        let d = s.reg_for(cursor, isa)?.sub(&base)?.as_const()?;
                         (d >= 0 && d % slice.stride == 0).then_some(d / slice.stride)
                     })
                     .collect::<Option<Vec<_>>>()
@@ -629,7 +657,7 @@ fn join_relations(
                         if !incoming
                             .iter()
                             .zip(&distances)
-                            .all(|(s, d)| s.reg(count) == count_base.add_const(-d))
+                            .all(|(s, d)| s.reg_for(count, isa) == count_base.add_const(-d))
                         {
                             continue;
                         }
@@ -653,12 +681,13 @@ fn join_relations(
         }
     }
     if regs.is_empty()
-        && let Instr::Branch {
-            op: BrOp::Bgeu | BrOp::Bltu,
+        && let MachineOp::Branch {
+            op: CondOp::Geu | CondOp::Ltu,
             rs1: cursor,
             rs2: end,
             ..
-        } = *instr
+        } = *op
+        && isa.is_arch_reg(cursor)
         && !merged.regs.contains_key(&cursor)
     {
         for slice in context.slices {
@@ -699,7 +728,7 @@ fn join_relations(
             if regs.contains_key(&related) {
                 continue;
             }
-            let Some(join) = affine_join(incoming, anchor, related) else {
+            let Some(join) = affine_join_for(incoming, anchor, related, isa) else {
                 continue;
             };
             let [mut a, mut b] = join.bases;
@@ -732,12 +761,6 @@ struct HeadInv {
     measure: Var,
 }
 
-/// The registers at the head as `g + c` of the registers at `node`, along the path
-/// from `node` to the head that stays in the body: straight-line code, branches with a
-/// single successor in the body (the other leaves the loop), no calls.
-/// An equality test on the path that leaves the loop: the operands, in terms of the
-/// registers at the join, and whether the path continues when they are equal.
-/// For each register at the head, the join register it equals plus a constant.
 type PathRegisters = BTreeMap<Reg, (Reg, i128)>;
 
 struct Exit {
@@ -747,16 +770,17 @@ struct Exit {
 }
 
 fn path_to_head(
-    func: &Func,
-    cfg: &ControlFlow,
+    func: &MachineFunc,
     body: &BTreeSet<usize>,
     head: usize,
     node: usize,
 ) -> Option<(PathRegisters, Vec<Option<Exit>>)> {
+    let isa = func.isa;
     let symbol = |r: Reg| Lin::var(Var(u32::from(r.0)));
     let mut state = State {
-        regs: Reg::all()
-            .filter(|r| *r != ZERO)
+        regs: isa
+            .arch_regs()
+            .filter(|r| !isa.is_zero(*r))
             .map(|r| (r, symbol(r)))
             .collect(),
         words: BTreeMap::new(),
@@ -767,24 +791,25 @@ fn path_to_head(
         if at == head {
             let mut out = BTreeMap::new();
             for (&reg, value) in &state.regs {
+                if !isa.is_arch_reg(reg) {
+                    continue;
+                }
                 if let Some((&var, &1)) = value.terms.first_key_value()
                     && value.terms.len() == 1
-                    && var.0 < 32
+                    && var.0 < u32::from(isa.reg_count)
                 {
                     out.insert(reg, (Reg(var.0 as u8), value.konst));
                 }
             }
             return Some((out, exits));
         }
-        let instr = &func.instrs[at].instr;
-        if matches!(
-            instr,
-            Instr::CallPair { .. } | Instr::Ecall | Instr::Jalr { .. }
-        ) || matches!(instr, Instr::Jal { rd, .. } if *rd != ZERO)
+        let point = &func.points[at];
+        if point.op.is_call()
+            || matches!(point.op, MachineOp::IndirectJump { .. } | MachineOp::Return)
         {
             return None;
         }
-        let inside: Vec<_> = cfg.successors[at]
+        let inside: Vec<_> = func.successors[at]
             .iter()
             .copied()
             .filter(|s| body.contains(s))
@@ -792,26 +817,26 @@ fn path_to_head(
         let [next] = inside[..] else {
             return None;
         };
-        if cfg.successors[at].len() > inside.len() {
+        if func.successors[at].len() > inside.len() {
             // The path continues only on one side of this branch.
-            exits.push(match *instr {
-                Instr::Branch {
-                    op: op @ (BrOp::Beq | BrOp::Bne),
+            exits.push(match point.op {
+                MachineOp::Branch {
+                    op: op @ (CondOp::Eq | CondOp::Ne),
                     rs1,
                     rs2,
-                    target: Target::Local(target),
+                    target,
                 } => state
-                    .reg(rs1)
-                    .zip(state.reg(rs2))
+                    .reg_for(rs1, isa)
+                    .zip(state.reg_for(rs2, isa))
                     .map(|(left, right)| Exit {
                         left,
                         right,
-                        continue_if_equal: (op == BrOp::Beq) == (target == next),
+                        continue_if_equal: (op == CondOp::Eq) == (target == next),
                     }),
                 _ => None,
             });
         }
-        state.step(instr, None);
+        state.step_point(point, isa, None);
         at = next;
     }
     None
@@ -837,78 +862,131 @@ fn rename(text: &str, map: &BTreeMap<String, String>) -> String {
     out
 }
 
+#[cfg(test)]
 pub fn annotate(
-    func: &Func,
+    func: &nocompiler_typed::asm::Func,
     initial: &State,
     names: &mut Names,
     slices: &[Slice],
 ) -> BTreeMap<usize, String> {
-    annotate_with(func, initial, names, slices, None)
+    annotate_with(&MachineFunc::from_rv64(func), initial, names, slices, None)
 }
 
-/// The register a straight path from `node` returns in `a0`: no branch with two successors,
-/// no call, ending at `ret`.
-fn path_to_ret(func: &Func, cfg: &ControlFlow, node: usize) -> Option<Reg> {
+/// The register a straight path from `node` returns in the target's return register:
+/// no branch with two successors, no call, ending at `ret`.
+fn path_to_ret(func: &MachineFunc, node: usize) -> Option<Reg> {
+    let isa = func.isa;
+    let ret_reg = isa.target.ret_reg(0);
     let mut state = State {
-        regs: Reg::all()
-            .filter(|r| *r != ZERO)
+        regs: isa
+            .arch_regs()
+            .filter(|r| !isa.is_zero(*r))
             .map(|r| (r, Lin::var(Var(u32::from(r.0)))))
             .collect(),
         words: BTreeMap::new(),
     };
     let mut at = node;
     for _ in 0..16 {
-        let instr = &func.instrs[at].instr;
-        if let Instr::Jalr {
-            rd: ZERO,
-            rs1,
-            off: 0,
-        } = *instr
-            && rs1 == Reg(1)
-        {
-            let value = state.reg(Reg(10))?;
+        let point = &func.points[at];
+        if matches!(point.op, MachineOp::Return) {
+            let value = state.reg_for(ret_reg, isa)?;
             let (&var, &k) = value.terms.first_key_value()?;
-            return (k == 1 && value.terms.len() == 1 && value.konst == 0 && var.0 < 32)
-                .then_some(Reg(var.0 as u8));
+            return (k == 1
+                && value.terms.len() == 1
+                && value.konst == 0
+                && var.0 < u32::from(isa.reg_count))
+            .then_some(Reg(var.0 as u8));
         }
-        if matches!(
-            instr,
-            Instr::CallPair { .. } | Instr::Ecall | Instr::Jalr { .. }
-        ) || matches!(instr, Instr::Jal { rd, .. } if *rd != ZERO)
-        {
+        if point.op.is_call() || matches!(point.op, MachineOp::IndirectJump { .. }) {
             return None;
         }
-        let [next] = cfg.successors[at][..] else {
+        let [next] = func.successors[at][..] else {
             return None;
         };
-        state.step(instr, None);
+        state.step_point(point, isa, None);
         at = next;
     }
     None
+}
+
+/// Thumb's `seed_bindings` requires every bound variable to appear as a bare variable (`Lin::var`)
+/// in at least one register binding. If `remaining` only appears with an offset or negative
+/// coefficient (e.g. `r0: int(remaining - 1)` or `r0: int(x1 - remaining)`), reparameterize with
+/// `i` equal to that register's expression so `r0: int(i)` seeds `i` directly.
+fn thumb_reparameterize_positive(
+    regs: &mut Registers,
+    bounds: &mut [String],
+    params: &mut [String],
+    remaining: Var,
+    names: &mut Names,
+) -> Option<String> {
+    if regs.values().any(|e| e.as_var() == Some(remaining)) {
+        return None;
+    }
+    let anchor = regs
+        .values()
+        .find(|e| e.coef(remaining) == 1)
+        .or_else(|| regs.values().find(|e| e.coef(remaining) == -1))?
+        .clone();
+    let coef = anchor.coef(remaining);
+    let idx_var = names.fresh("i");
+    let idx_name = names.name(idx_var).to_owned();
+    let rem_name = names.name(remaining).to_owned();
+    let replacement = if coef == 1 {
+        // `anchor = base + remaining`, so `remaining = i - base` gives `anchor = i`.
+        let base = anchor.sub(&Lin::var(remaining))?;
+        if base.vars().any(|v| v == remaining) {
+            return None;
+        }
+        Lin::var(idx_var).sub(&base)?
+    } else {
+        // `anchor = base - remaining`, so `remaining = base - i` gives `anchor = i`.
+        let base = anchor.add(&Lin::var(remaining))?;
+        if base.vars().any(|v| v == remaining) {
+            return None;
+        }
+        base.sub(&Lin::var(idx_var))?
+    };
+    let mut new_regs = Registers::new();
+    for (&r, expr) in regs.iter() {
+        new_regs.insert(r, expr.subst(remaining, &replacement)?);
+    }
+    *regs = new_regs;
+    let measure = replacement.display(names).to_string();
+    let subst_expr = format!("({measure})");
+    let map = BTreeMap::from([(rem_name.clone(), subst_expr)]);
+    for bound in bounds.iter_mut() {
+        *bound = rename(bound, &map);
+    }
+    for p in params.iter_mut() {
+        if *p == rem_name {
+            *p = idx_name.clone();
+        }
+    }
+    Some(measure)
 }
 
 /// `annotate`, with the source exit condition over `result`: a join from which a straight
 /// path returns a register gets the exit condition for that register (template; the checker
 /// validates it on every incoming edge).
 pub fn annotate_with(
-    func: &Func,
+    func: &MachineFunc,
     initial: &State,
     names: &mut Names,
     slices: &[Slice],
     ensures: Option<&str>,
 ) -> BTreeMap<usize, String> {
-    let graph = Graph::new(func);
-    let cfg = ControlFlow::new(func);
-    let loops = graph.natural_loops();
-    let has_join = func.labels.values().any(|&node| {
-        cfg.predecessors
+    let isa = func.isa;
+    let loops = func.natural_loops();
+    let has_join = func.labeled.iter().any(|&node| {
+        func.predecessors
             .get(node)
             .is_some_and(|edges| edges.len() > 1)
     });
     if loops.is_empty() && !has_join {
         return BTreeMap::new();
     }
-    let Some(schedule) = graph.order(&loops) else {
+    let Some(schedule) = func.order(&loops) else {
         return BTreeMap::new();
     };
     let fixed = if loops.is_empty() {
@@ -916,13 +994,13 @@ pub fn annotate_with(
     } else {
         analyze(func, initial.clone())
     };
-    let address_inputs = address_dependencies(func, &cfg);
+    let address_inputs = address_dependencies(func);
     let writes: BTreeMap<_, BTreeSet<_>> = loops
         .iter()
         .map(|(&head, (_, body))| {
             let regs = body
                 .iter()
-                .filter_map(|&n| func.instrs[n].instr.rd())
+                .flat_map(|&n| func.points[n].op.written_regs())
                 .collect();
             (head, regs)
         })
@@ -934,14 +1012,15 @@ pub fn annotate_with(
         prefixes: BTreeMap::new(),
         tails: BTreeMap::new(),
     };
-    let mut states = vec![State::default(); func.instrs.len()];
-    let mut facts = vec![BTreeSet::new(); func.instrs.len()];
+    let mut states = vec![State::default(); func.points.len()];
+    let mut facts = vec![BTreeSet::new(); func.points.len()];
     let mut loop_vars = BTreeMap::new();
     let mut head_invs = BTreeMap::<usize, HeadInv>::new();
     let mut annotations = BTreeMap::new();
+    let supports_join = isa.target != Target::Thumb;
     for &node in &schedule.order {
-        let ins = &func.instrs[node];
-        let label = func.labels.values().any(|&i| i == node);
+        let point = &func.points[node];
+        let label = func.labeled.contains(&node);
         let preds = &schedule.preds[node];
         let mut nonzero = BTreeSet::new();
         let mut state = if node == 0 {
@@ -951,7 +1030,9 @@ pub fn annotate_with(
                 .iter()
                 .map(|&p| {
                     let mut edge = Cow::Borrowed(&states[p]);
-                    if let Some((reg, value)) = edge.edge_constant(&func.instrs[p].instr, p, node) {
+                    if let Some((reg, value)) =
+                        edge.edge_constant_op(&func.points[p].op, p, node, isa)
+                    {
                         edge.to_mut().regs.insert(reg, value);
                     }
                     edge
@@ -968,15 +1049,16 @@ pub fn annotate_with(
             });
             for (count, &p) in preds.iter().enumerate() {
                 let mut edge: BTreeSet<Var> = facts[p].clone();
-                if let Instr::Branch {
-                    op: op @ (BrOp::Beq | BrOp::Bne),
+                if let MachineOp::Branch {
+                    op: op @ (CondOp::Eq | CondOp::Ne),
                     rs1,
-                    rs2: ZERO,
-                    target: Target::Local(t),
-                } = func.instrs[p].instr
+                    rs2,
+                    target: t,
+                } = func.points[p].op
+                    && isa.is_zero(rs2)
                     && t != p + 1
-                    && (node == t) == (op == BrOp::Bne)
-                    && let Some(v) = states[p].reg(rs1).and_then(|e| e.as_var())
+                    && (node == t) == (op == CondOp::Ne)
+                    && let Some(v) = states[p].reg_for(rs1, isa).and_then(|e| e.as_var())
                     && slices.iter().any(|s| s.length == v)
                 {
                     edge.insert(v);
@@ -987,28 +1069,28 @@ pub fn annotate_with(
                     nonzero.retain(|v| edge.contains(v));
                 }
             }
-            if label && incoming.len() > 1 && !loops.contains_key(&node) {
+            if supports_join && label && incoming.len() > 1 && !loops.contains_key(&node) {
                 let (mut regs, mut vars, mut bounds) = join_relations(
                     node,
-                    &ins.instr,
+                    &point.op,
                     &address_inputs[node],
                     &incoming,
                     &merged,
+                    isa,
                     &mut context,
                 );
-                // An address register that some incoming edge holds as an offset into a
-                // slice keeps a bounded offset across the join (template; the checker
-                // validates it on every edge). Its join variable is local to the
-                // annotation, so the analysis after the join does not use it.
                 let mut local = BTreeSet::new();
                 for &reg in &address_inputs[node] {
-                    if regs.contains_key(&reg) || merged.regs.contains_key(&reg) {
+                    if !isa.is_arch_reg(reg)
+                        || regs.contains_key(&reg)
+                        || merged.regs.contains_key(&reg)
+                    {
                         continue;
                     }
                     let Some(slice) = context.slices.iter().find(|slice| {
                         incoming.iter().any(|state| {
                             state
-                                .reg(reg)
+                                .reg_for(reg, isa)
                                 .is_some_and(|e| e.terms.get(&slice.base) == Some(&1))
                         })
                     }) else {
@@ -1028,16 +1110,13 @@ pub fn annotate_with(
                     regs.insert(reg, value);
                     local.insert(reg);
                 }
-                // A join inside a loop whose head is annotated: the head's invariant pulled
-                // back along the path from the join to the head, with the measure smaller
-                // than at the head (template; the checker validates it on every edge).
                 let innermost = loops
                     .iter()
                     .filter(|(head, (_, body))| **head != node && body.contains(&node))
                     .min_by_key(|(_, (_, body))| body.len());
                 if let Some((&head, (_, body))) = innermost
                     && let Some(inv) = head_invs.get(&head)
-                    && let Some((path, exits)) = path_to_head(func, &cfg, body, head, node)
+                    && let Some((path, exits)) = path_to_head(func, body, head, node)
                 {
                     let mut renamed = BTreeMap::new();
                     let mut fresh = Vec::new();
@@ -1062,9 +1141,6 @@ pub fn annotate_with(
                     if let (Some(pulled), Some(&(_, smaller))) = (pulled, measure)
                         && pulled.len() == inv.regs.len()
                     {
-                        // The head's constraints hold only on runs that reach it again, so an
-                        // exit test on the path guards them when it can be written in the
-                        // join's variables.
                         let join_value = |e: &Lin| {
                             e.terms
                                 .iter()
@@ -1110,7 +1186,7 @@ pub fn annotate_with(
                 }
                 if let Some(exit) = ensures
                     && loops.iter().all(|(_, (_, body))| !body.contains(&node))
-                    && let Some(reg) = path_to_ret(func, &cfg, node)
+                    && let Some(reg) = path_to_ret(func, node)
                 {
                     let var = context.names.fresh(&format!("result_j{node}"));
                     let name = context.names.name(var).to_owned();
@@ -1122,20 +1198,20 @@ pub fn annotate_with(
                 for &v in &nonzero {
                     bounds.insert(0, format!("1 <= {}", context.names.name(v)));
                 }
-                if !bounds.is_empty() {
+                if !bounds.is_empty() && (isa.target != Target::Aarch64 || !regs.is_empty()) {
                     let params = if vars.is_empty() {
                         String::new()
                     } else {
                         format!(" [{}]", vars.join(", "))
                     };
-                    let types = registers(&regs, context.names);
+                    let types = registers(&regs, context.names, isa);
                     let types = if types.is_empty() {
                         types
                     } else {
                         format!(" {types}")
                     };
                     annotations.insert(
-                        ins.line,
+                        point.line,
                         format!("\t#: join{params}{types} where {}\n", bounds.join(", ")),
                     );
                     regs.retain(|reg, _| !local.contains(reg));
@@ -1145,6 +1221,7 @@ pub fn annotate_with(
             merged
         };
         if let Some((latches, body)) = loops.get(&node) {
+            let entry_before_filter = state.clone();
             let name = if annotations.is_empty() {
                 "remaining".into()
             } else {
@@ -1156,8 +1233,9 @@ pub fn annotate_with(
             for &i in schedule.order.iter().filter(|i| body.contains(i)) {
                 let mut local = if i == node {
                     State {
-                        regs: Reg::all()
-                            .filter(|r| *r != ZERO)
+                        regs: isa
+                            .arch_regs()
+                            .filter(|r| !isa.is_zero(*r))
                             .map(|r| (r, Lin::var(Var(u32::from(r.0)))))
                             .collect(),
                         words: BTreeMap::new(),
@@ -1173,14 +1251,14 @@ pub fn annotate_with(
                 }
                 // The remaining-count recurrence uses the pre-branch state.
                 if !latches.contains(&i) {
-                    local.step(&func.instrs[i].instr, Some(Var(u32::MAX - 1 - i as u32)));
+                    local.step_point(&func.points[i], isa, Some(Var(u32::MAX - 1 - i as u32)));
                 }
                 iteration.insert(i, local);
             }
             let proposals: Vec<_> = latches
                 .iter()
                 .map(|&latch| {
-                    guards_for_latch(func, &cfg, body, node, latch)
+                    guards_for_latch(func, body, node, latch)
                         .into_iter()
                         .flat_map(|(test, guard)| {
                             [false, true]
@@ -1214,9 +1292,9 @@ pub fn annotate_with(
                 .find(|(regs, _)| {
                     latches.len() == 1
                         || latches.iter().all(|latch| {
-                            iteration
-                                .get(latch)
-                                .is_some_and(|state| decreases_on_latch(regs, state, remaining))
+                            iteration.get(latch).is_some_and(|state| {
+                                decreases_on_latch(regs, state, remaining, isa)
+                            })
                         })
                 })
                 .or_else(|| {
@@ -1265,13 +1343,47 @@ pub fn annotate_with(
                     ],
                 ))
             });
-            if label && let Some((regs, bounds)) = result {
+            if label && let Some((mut regs, mut bounds)) = result {
+                let mut measure_expr = name.clone();
+                if isa.target == Target::Thumb {
+                    if let Some(new_measure) = thumb_reparameterize_positive(
+                        &mut regs,
+                        &mut bounds,
+                        &mut params,
+                        remaining,
+                        context.names,
+                    ) {
+                        measure_expr = new_measure;
+                    }
+                    // Thumb's checker drops registers not explicitly listed in `#: inv`.
+                    // Retain loop-invariant registers and give written non-affine registers
+                    // (such as accumulators) fresh loop variables.
+                    let written = &writes[&node];
+                    for (&r, expr) in &entry_before_filter.regs {
+                        if !isa.is_arch_reg(r)
+                            || r == isa.sp_reg
+                            || regs.contains_key(&r)
+                            || expr.vars().any(|v| context.hidden(v))
+                        {
+                            continue;
+                        }
+                        if !written.contains(&r) {
+                            regs.insert(r, expr.clone());
+                        } else {
+                            let v = context.names.fresh(&format!("v{}_{}", node, r.0));
+                            let vname = context.names.name(v).to_owned();
+                            params.push(vname);
+                            param_vars.push(v);
+                            regs.insert(r, Lin::var(v));
+                        }
+                    }
+                }
                 annotations.insert(
-                    ins.line,
+                    point.line,
                     format!(
-                        "\t#: inv [{}] {} where {} decreases {name}\n",
+                        "\t#: inv [{}] {} where {} decreases {measure_expr}\n",
                         params.join(", "),
-                        registers(&regs, context.names),
+                        registers(&regs, context.names, isa),
                         bounds.join(", ")
                     ),
                 );
@@ -1288,9 +1400,11 @@ pub fn annotate_with(
                 state.regs.extend(regs);
             }
         }
-        let opaque =
-            low_bit_mask(&ins.instr).then(|| context.names.fresh(&format!("opaque{node}")));
-        state.step(&ins.instr, opaque);
+        let opaque = point
+            .op
+            .low_bit_mask()
+            .then(|| context.names.fresh(&format!("opaque{node}")));
+        state.step_point(point, isa, opaque);
         if let Some(opaque) = opaque {
             context.opaque.insert(opaque);
         }
@@ -1340,8 +1454,8 @@ countdown:
                 format!("{annotation}{text}\n")
             })
             .collect::<String>();
-        let instrumented = nocompiler_typed::asm::parse(&generated).unwrap();
-        let (_, report) = nocompiler_typed::check::check_program(&instrumented, false);
+        let program = nocompiler_typed::asm::parse(&generated).unwrap();
+        let (_, report) = nocompiler_typed::check::check_program(&program, false);
         assert!(report.ok(), "{report:?}");
     }
 
@@ -1434,5 +1548,62 @@ read:
         let instrumented = nocompiler_typed::asm::parse(&generated).unwrap();
         let (_, report) = nocompiler_typed::check::check_program(&instrumented, false);
         assert!(report.ok(), "{report:?}");
+    }
+
+    #[test]
+    fn a64_join_emits_ensures_on_return_path() {
+        let source = r#"#! target aarch64
+#: fn choose [x] in x0: u64(x) out x0: int(r) where 0 <= r <= 1 stack 0
+.type choose, @function
+choose:
+    cbz x0, .Lzero
+    mov x0, #1
+    b .Ljoin
+.Lzero:
+    mov x0, #0
+.Ljoin:
+    ret
+.size choose, .-choose
+"#;
+        let parsed = nocompiler_typed::a64::parse::parse(source).unwrap();
+        let mut names = Names::default();
+        let x = names.fresh("x");
+        let mut initial = State::default();
+        initial.regs.insert(Reg(0), Lin::var(x));
+        let annotations = annotate_with(
+            &MachineFunc::from_a64(&parsed.funcs[0]),
+            &initial,
+            &mut names,
+            &[],
+            Some("0 <= result <= 1"),
+        );
+        assert!(
+            annotations
+                .values()
+                .any(|line| line.contains("#: join") && line.contains("0 <= res")),
+            "{annotations:?}"
+        );
+        let generated = source
+            .lines()
+            .enumerate()
+            .map(|(line, text)| {
+                let annotation = annotations
+                    .get(&(line + 1))
+                    .map(String::as_str)
+                    .unwrap_or("");
+                format!("{annotation}{text}\n")
+            })
+            .collect::<String>();
+        let instrumented = nocompiler_typed::a64::parse::parse(&generated).unwrap();
+        let report = nocompiler_typed::a64::check::check_program_loops(&instrumented, None, true);
+        assert!(
+            report.ok(),
+            "{:?}\n{generated}",
+            report
+                .funcs
+                .iter()
+                .filter_map(|f| f.error.as_ref())
+                .collect::<Vec<_>>()
+        );
     }
 }

@@ -32,9 +32,9 @@ fn compile_exit_codes_for_usage_and_input_errors() {
             "both",
         ),
         (
-            &["compile", "a.c", "--function", "f", "--target", "aarch64"][..],
+            &["compile", "a.c", "--function", "f", "--target", "x86_64"][..],
             2,
-            "aarch64",
+            "x86_64",
         ),
         (&["compile", "a.c"][..], 2, "--function"),
         (
@@ -57,6 +57,9 @@ fn compile_help_documents_the_output_directory() {
     let help = String::from_utf8_lossy(&out.stdout);
     for item in [
         "nocompiler compile",
+        "riscv64",
+        "aarch64",
+        "thumb",
         "linked.elf",
         "annotated.s",
         "report.json",

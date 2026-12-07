@@ -22,21 +22,32 @@ use rustc_interface::interface::Compiler;
 use rustc_middle::mir::TerminatorKind;
 use rustc_middle::mono::MonoItem;
 use rustc_middle::ty::{self, Instance, Ty, TyCtxt, TypingEnv};
-use rustc_target::callconv::PassMode;
+use rustc_target::callconv::{ArgAttributes, ArgExtension, PassMode};
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::process::ExitCode;
 
+fn current_target() -> abi::Target {
+    env::var("NOCOMPILER_TARGET")
+        .ok()
+        .and_then(|value| abi::Target::parse(&value))
+        .unwrap_or(abi::Target::Riscv64)
+}
+
 fn word_integer(ty: Ty<'_>) -> Option<abi::Int> {
-    match ty.kind() {
-        ty::Int(ty::IntTy::I64 | ty::IntTy::Isize) => Some(abi::Int::I64),
-        ty::Uint(ty::UintTy::U64 | ty::UintTy::Usize) => Some(abi::Int::U64),
+    let target = current_target();
+    match (target.word_bits(), ty.kind()) {
+        (64, ty::Int(ty::IntTy::I64 | ty::IntTy::Isize)) => Some(abi::Int::I64),
+        (64, ty::Uint(ty::UintTy::U64 | ty::UintTy::Usize)) => Some(abi::Int::U64),
+        (32, ty::Int(ty::IntTy::I32 | ty::IntTy::Isize)) => Some(abi::Int::I32),
+        (32, ty::Uint(ty::UintTy::U32 | ty::UintTy::Usize)) => Some(abi::Int::U32),
         _ => None,
     }
 }
 
-/// An integer passed directly in one register under LP64.
+/// An integer passed directly in one register for the active target.
 fn register_integer(ty: Ty<'_>) -> Option<abi::Int> {
+    let target = current_target();
     let (bits, signed) = match ty.kind() {
         ty::Bool => (1, false),
         ty::Int(ty::IntTy::I8) => (8, true),
@@ -47,7 +58,7 @@ fn register_integer(ty: Ty<'_>) -> Option<abi::Int> {
         ty::Uint(ty::UintTy::U32) => (32, false),
         _ => return word_integer(ty),
     };
-    Some(abi::Int { bits, signed })
+    (bits <= target.word_bits()).then_some(abi::Int { bits, signed })
 }
 
 /// Integers, possibly uninitialized, and arrays of them: a borrow grants the bytes.
@@ -97,8 +108,10 @@ fn describe_fields<'tcx>(
                 )?;
             }
         }
-        ty::Uint(ty::UintTy::U64 | ty::UintTy::Usize)
-            if offset % 8 == 0 && layout.size.bytes() == 8 =>
+        ty::Uint(ty::UintTy::U64 | ty::UintTy::U32 | ty::UintTy::Usize)
+            if word_integer(ty).is_some_and(|w| !w.signed)
+                && offset % current_target().word_bytes() == 0
+                && layout.size.bytes() == current_target().word_bytes() =>
         {
             fields.push(abi::Field {
                 path: prefix.trim_end_matches('.').to_owned(),
@@ -166,8 +179,10 @@ fn capture_abi<'tcx>(
     if abi.c_variadic || !matches!(abi.conv, CanonAbi::C | CanonAbi::Rust) {
         return Err((CallingConvention, "unsupported calling convention".into()));
     }
+    let target = current_target();
+    let word_bytes = target.word_bytes();
     let word_scalar = |scalar: rustc_abi::Scalar| match scalar.primitive() {
-        Primitive::Int(size, _) => size.size().bytes() <= 8,
+        Primitive::Int(size, _) => size.size().bytes() <= word_bytes,
         Primitive::Pointer(_) => true,
         Primitive::Float(_) => false,
     };
@@ -198,8 +213,29 @@ fn capture_abi<'tcx>(
     for (index, arg) in abi.args.iter().enumerate() {
         let arg_ty = arg.layout.ty;
         let arg_desc = match (&arg.mode, arg_ty.kind()) {
-            (PassMode::Direct(_), _) if register_integer(arg_ty).is_some() => {
-                abi::Arg::Int(register_integer(arg_ty).unwrap())
+            (PassMode::Direct(attrs), _) if register_integer(arg_ty).is_some() => {
+                let mut int = register_integer(arg_ty).unwrap();
+                if target != abi::Target::Riscv64 && int.bits < target.word_bits() {
+                    int = match attrs {
+                        ArgAttributes {
+                            arg_ext: ArgExtension::Zext,
+                            ..
+                        } => abi::Int {
+                            bits: int.bits,
+                            signed: false,
+                        },
+                        ArgAttributes {
+                            arg_ext: ArgExtension::Sext,
+                            ..
+                        } => abi::Int {
+                            bits: int.bits,
+                            signed: true,
+                        },
+                        // Upper register bits are unspecified without an ABI extension.
+                        _ => abi::Int::signed_word(target),
+                    };
+                }
+                abi::Arg::Int(int)
             }
             (PassMode::Direct(_), ty::RawPtr(..)) => abi::Arg::Ptr,
             (PassMode::Direct(_), _) if arg_ty.is_box() => {
@@ -275,7 +311,7 @@ fn capture_abi<'tcx>(
         } else {
             1
         };
-        if registers > 8 {
+        if registers > target.max_arg_regs() {
             return Err((StackArguments, "arguments passed on the stack are unsupported".into()));
         }
         arguments.push(arg_desc);
@@ -478,10 +514,14 @@ impl Callbacks for DependencyCapture {
 
 /// A library crate for the verification target, compiled by Cargo as a dependency.
 fn dependency(args: &[String]) -> bool {
+    let expected = env::var("NOCOMPILER_RUST_TARGET")
+        .unwrap_or_else(|_| "riscv64imac-unknown-none-elf".into());
     let target = args
         .windows(2)
-        .any(|pair| pair[0] == "--target" && pair[1] == "riscv64imac-unknown-none-elf")
-        || args.iter().any(|arg| arg == "--target=riscv64imac-unknown-none-elf");
+        .any(|pair| pair[0] == "--target" && pair[1] == expected)
+        || args
+            .iter()
+            .any(|arg| arg.strip_prefix("--target=") == Some(expected.as_str()));
     let library = args
         .windows(2)
         .any(|pair| pair[0] == "--crate-type" && matches!(pair[1].as_str(), "lib" | "rlib"));
@@ -508,16 +548,26 @@ fn main() -> ExitCode {
                 *arg = format!("--emit={kinds},asm,llvm-ir");
             }
         }
-        args.extend(
-            [
-                "-C",
-                "target-feature=-c,-zca",
-                "-C",
-                "codegen-units=1",
-                "--sysroot",
-            ]
-            .map(String::from),
-        );
+        match current_target() {
+            abi::Target::Riscv64 => {
+                args.extend(["-C", "target-feature=-c,-zca"].map(String::from));
+            }
+            abi::Target::Aarch64 => {
+                args.extend(["-C", "target-feature=-neon"].map(String::from));
+            }
+            abi::Target::Thumb => {
+                args.extend(
+                    [
+                        "-C",
+                        "force-frame-pointers=no",
+                        "-C",
+                        "llvm-args=-align-loops=1",
+                    ]
+                    .map(String::from),
+                );
+            }
+        }
+        args.extend(["-C", "codegen-units=1", "--sysroot"].map(String::from));
         args.push(env::var("NOCOMPILER_RUST_SYSROOT").expect("rustc sysroot"));
         rustc_driver::catch_with_exit_code(|| {
             rustc_driver::run_compiler(&args, &mut DependencyCapture)

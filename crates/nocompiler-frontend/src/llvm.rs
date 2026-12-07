@@ -4,6 +4,7 @@ use crate::{
     build::output,
     contract_ir::{Expr, Input},
     llvm_ir::{self, Function, Instruction, Operand, Type},
+    target::Target,
 };
 use nocompiler_typed::{asm::Func, isa::Reg, lin::Lin};
 use serde::Deserialize;
@@ -55,7 +56,7 @@ pub struct Hints {
     pub frames: BTreeMap<String, Frame>,
 }
 
-pub fn capture(sysroot: &Path, bin: &Path, ir: &Path, dir: &Path) -> Result<Hints> {
+pub fn capture(sysroot: &Path, bin: &Path, ir: &Path, dir: &Path, target: Target) -> Result<Hints> {
     let machine = dir.join("llvm-machine.mir");
     output(
         Command::new(bin.join("llc"))
@@ -65,7 +66,7 @@ pub fn capture(sysroot: &Path, bin: &Path, ir: &Path, dir: &Path) -> Result<Hint
     )?;
     let machine = machine_functions(&fs::read_to_string(machine)?)?;
     let ir = fs::read_to_string(ir)?;
-    let functions = llvm_ir::capture(sysroot, &ir)?;
+    let functions = llvm_ir::capture(sysroot, &ir, target)?;
     let analyses: BTreeMap<_, _> = functions
         .iter()
         .filter_map(|(name, function)| Some((name.clone(), crate::llvm_loops::analyze(function)?)))
@@ -73,7 +74,7 @@ pub fn capture(sysroot: &Path, bin: &Path, ir: &Path, dir: &Path) -> Result<Hint
     let mut affine_results = BTreeMap::new();
     let mut affine_values = BTreeMap::new();
     for (name, function) in &functions {
-        if let Some((result, values)) = affine_analysis(function) {
+        if let Some((result, values)) = affine_analysis(function, target.word_bits()) {
             if let Some(result) = result {
                 affine_results.insert(name.clone(), result);
             }
@@ -124,10 +125,11 @@ pub fn capture(sysroot: &Path, bin: &Path, ir: &Path, dir: &Path) -> Result<Hint
                     return None;
                 }
                 use crate::abi::{Arg, Int, Ret};
+                let signed_word = Int::signed_word(target);
                 let output = match function.result {
                     Type::Void => Ret::Void,
                     // A returned pointer is a word; callers learn nothing about it.
-                    Type::Word | Type::NarrowInteger | Type::Pointer => Ret::Int(Int::I64),
+                    Type::Word | Type::NarrowInteger | Type::Pointer => Ret::Int(signed_word),
                     Type::Other => return None,
                 };
                 let args = function
@@ -137,9 +139,9 @@ pub fn capture(sysroot: &Path, bin: &Path, ir: &Path, dir: &Path) -> Result<Hint
                         Type::Pointer => Some(Arg::Ptr),
                         // Without an extension attribute the upper bits are unspecified.
                         Type::NarrowInteger => {
-                            Some(Arg::Int(parameter.extended.unwrap_or(Int::I64)))
+                            Some(Arg::Int(parameter.extended.unwrap_or(signed_word)))
                         }
-                        Type::Word => Some(Arg::Int(Int::I64)),
+                        Type::Word => Some(Arg::Int(signed_word)),
                         _ => None,
                     })
                     .collect::<Option<Vec<_>>>()?;
@@ -171,14 +173,15 @@ pub fn capture(sysroot: &Path, bin: &Path, ir: &Path, dir: &Path) -> Result<Hint
         ranges: functions
             .iter()
             .filter_map(|(name, function)| {
-                let (lower, upper) = crate::llvm_loops::return_range(function)?;
+                let (lower, upper) =
+                    crate::llvm_loops::return_range_for(function, target.word_bits())?;
                 Some((name.clone(), WordRange { lower, upper }))
             })
             .collect(),
         affine_results,
         affine_values,
-        trips: loop_trips(&functions, &analyses),
-        frames: frames(&machine),
+        trips: loop_trips(&functions, &analyses, target),
+        frames: frames(&machine, target),
     })
 }
 
@@ -222,12 +225,13 @@ fn machine_functions(document: &str) -> Result<Vec<MachineFunction>> {
     Ok(functions)
 }
 
-fn frames(machine: &[MachineFunction]) -> BTreeMap<String, Frame> {
+fn frames(machine: &[MachineFunction], target: Target) -> BTreeMap<String, Frame> {
+    let align = target.stack_align();
     machine
         .iter()
         .filter_map(|function| {
             let size = function.stack_size?;
-            if size <= 0 || size % 16 != 0 {
+            if size <= 0 || size % align != 0 {
                 return None;
             }
             let slots: BTreeSet<_> = function
@@ -247,12 +251,14 @@ fn frames(machine: &[MachineFunction]) -> BTreeMap<String, Frame> {
 fn loop_trips(
     functions: &BTreeMap<String, Function>,
     analyses: &BTreeMap<String, crate::llvm_loops::Analysis>,
+    target: Target,
 ) -> BTreeMap<String, Vec<LoopTrip>> {
+    let first_arg = target.first_arg_reg();
     analyses
         .iter()
         .filter_map(|(name, analysis)| {
             let function = &functions[name];
-            // Parameter i is in a{i} only if every parameter takes one register.
+            // Parameter i is in arg reg i only if every parameter takes one register.
             let one_register = function
                 .parameters
                 .iter()
@@ -269,7 +275,7 @@ fn loop_trips(
                     };
                     let count_arg = crate::llvm_regions::count_parameter(function, backedges)
                         .filter(|_| one_register)
-                        .and_then(|index| Some(Reg(10 + u8::try_from(index).ok()?)));
+                        .and_then(|index| Some(Reg(first_arg + u8::try_from(index).ok()?)));
                     Some(LoopTrip {
                         header: l.header_name.clone(),
                         iterations,
@@ -282,7 +288,10 @@ fn loop_trips(
         .collect()
 }
 
-fn affine_analysis(function: &Function) -> Option<(Option<Expr>, BTreeMap<usize, Expr>)> {
+fn affine_analysis(
+    function: &Function,
+    word_bits: u8,
+) -> Option<(Option<Expr>, BTreeMap<usize, Expr>)> {
     let size = function.blocks.len();
     let mut dependencies = vec![BTreeSet::new(); size];
     let block_index: BTreeMap<_, _> = function
@@ -384,7 +393,7 @@ fn affine_analysis(function: &Function) -> Option<(Option<Expr>, BTreeMap<usize,
                 Instruction::Shift(id, a, b) => Some((
                     id,
                     binary(a, b).and_then(|(a, b)| {
-                        if b.terms.is_empty() && (0..64).contains(&b.constant) {
+                        if b.terms.is_empty() && (0..i128::from(word_bits)).contains(&b.constant) {
                             a.scale(1i128 << b.constant)
                         } else {
                             None
@@ -422,7 +431,9 @@ pub fn affine_locations(
     func: &Func,
     entry: &crate::flow::State,
     values: &BTreeMap<String, Expr>,
+    target: Target,
 ) -> Vec<Json> {
+    let first_arg = target.first_arg_reg();
     let mut by_expression = BTreeMap::<Lin, Vec<&str>>::new();
     for (name, expr) in values {
         let lowered =
@@ -434,7 +445,7 @@ pub fn affine_locations(
                     };
                     sum.add(
                         &entry
-                            .reg(Reg(10 + u8::try_from(index).ok()?))?
+                            .reg(Reg(first_arg + u8::try_from(index).ok()?))?
                             .scale(coef)?,
                     )
                 });
@@ -443,15 +454,16 @@ pub fn affine_locations(
         }
     }
     let mut result = Vec::new();
-    for (index, state) in crate::flow::analyze(func, entry.clone())
+    for (index, state) in crate::flow::analyze_rv64(func, entry.clone())
         .into_iter()
         .enumerate()
     {
         let Some(state) = state else { continue };
         for (reg, expr) in &state.regs {
             if let Some(values) = by_expression.get(expr) {
-                result
-                    .push(json!({"instruction": index, "register": reg.name(), "values": values}));
+                result.push(
+                    json!({"instruction": index, "register": target.reg_name(*reg), "values": values}),
+                );
             }
         }
         for (&(base, offset), expr) in &state.words {

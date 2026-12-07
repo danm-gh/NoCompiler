@@ -1,4 +1,4 @@
-use crate::flow::calls;
+use crate::{flow::calls, target::Target};
 use nocompiler_typed::{
     asm::Func,
     isa::{IOp, Instr, Reg},
@@ -110,16 +110,24 @@ pub fn discover<'a>(
     specs
 }
 
-fn signature(op: &str, align: u64, spec: &Value) -> Option<String> {
+fn signature(op: &str, align: u64, spec: &Value, target: Target) -> Option<String> {
+    let uword = target.unsigned_word_type();
+    let r0 = target.reg_name(target.arg_reg(0));
+    let r1 = target.reg_name(target.arg_reg(1));
+    let r2 = target.reg_name(target.arg_reg(2));
+    let r3 = target.reg_name(target.arg_reg(3));
+    let ret0 = target.ret_reg_name(0);
     let canonical = match op {
         "allocate" => format!(
-            "[n] in a0: u64(n) borrow Heap out a0: u64(p) give p != 0 => p |-> bytes[n] rw heap where {align} | p"
+            "[n] in {r0}: {uword}(n) borrow Heap out {ret0}: {uword}(p) give p != 0 => p |-> bytes[n] rw heap where {align} | p"
         ),
-        "deallocate" => {
-            "[p, n] in a0: int(p), a1: u64(n) take p |-> bytes[n] rw heap borrow Heap".into()
-        }
+        "deallocate" => format!(
+            "[p, n] in {r0}: int(p), {r1}: {uword}(n) take p |-> bytes[n] rw heap borrow Heap"
+        ),
         "reallocate" | "reallocate_nonnull" => {
-            let base = "[p, old, n] in a0: int(p), a1: u64(old), a2: u64(n) take p |-> bytes[old] rw heap borrow Heap out a0: u64(q)";
+            let base = format!(
+                "[p, old, n] in {r0}: int(p), {r1}: {uword}(old), {r2}: {uword}(n) take p |-> bytes[old] rw heap borrow Heap out {ret0}: {uword}(q)"
+            );
             if op == "reallocate" {
                 format!(
                     "{base} give q = 0 => p |-> bytes[old] rw heap, q != 0 => q |-> bytes[n] rw heap where {align} | q"
@@ -142,27 +150,29 @@ fn signature(op: &str, align: u64, spec: &Value) -> Option<String> {
                 .collect::<Vec<_>>()
                 .join(", ");
             let limits = format!("n > 0, ({supported})");
-            let r = |canonical: &str| {
+            let typed = target.typed_target();
+            let first = target.first_arg_reg();
+            let max = target.max_arg_regs();
+            let r = |canonical: &'static str| {
                 spec["registers"][canonical]
                     .as_str()
-                    .filter(|s| matches!(s.as_bytes(), [b'a', b'0'..=b'7']))
-                    .unwrap_or(match canonical {
-                        "a0" => "a0",
-                        "a1" => "a1",
-                        "a2" => "a2",
-                        _ => "a3",
+                    .filter(|s| {
+                        typed
+                            .parse_reg(s)
+                            .is_some_and(|reg| (first..first + max).contains(&reg.0))
                     })
+                    .unwrap_or(canonical)
             };
-            let (a0, a1, a2, a3) = (r("a0"), r("a1"), r("a2"), r("a3"));
+            let (a0, a1, a2, a3) = (r(r0), r(r1), r(r2), r(r3));
             match op {
                 "rust_alloc" | "rust_alloc_zeroed" => format!(
-                    "[n, a] in {a0}: u64(n), {a1}: u64(a) borrow Heap where {limits} out a0: u64(q) give q != 0 => q |-> bytes[n] rw heap where {post}"
+                    "[n, a] in {a0}: {uword}(n), {a1}: {uword}(a) borrow Heap where {limits} out {ret0}: {uword}(q) give q != 0 => q |-> bytes[n] rw heap where {post}"
                 ),
                 "rust_dealloc" => format!(
-                    "[p, n, a] in {a0}: u64(p), {a1}: u64(n), {a2}: u64(a) borrow Heap take p |-> bytes[n] rw heap where {limits}"
+                    "[p, n, a] in {a0}: {uword}(p), {a1}: {uword}(n), {a2}: {uword}(a) borrow Heap take p |-> bytes[n] rw heap where {limits}"
                 ),
                 "rust_realloc" => format!(
-                    "[p, old, a, n] in {a0}: u64(p), {a1}: u64(old), {a2}: u64(a), {a3}: u64(n) borrow Heap take p |-> bytes[old] rw heap where old > 0, {limits} out a0: u64(q) give q = 0 => p |-> bytes[old] rw heap, q != 0 => q |-> bytes[n] rw heap where {post}"
+                    "[p, old, a, n] in {a0}: {uword}(p), {a1}: {uword}(old), {a2}: {uword}(a), {a3}: {uword}(n) borrow Heap take p |-> bytes[old] rw heap where old > 0, {limits} out {ret0}: {uword}(q) give q = 0 => p |-> bytes[old] rw heap, q != 0 => q |-> bytes[n] rw heap where {post}"
                 ),
                 _ => return None,
             }
@@ -180,6 +190,7 @@ pub fn contracts(
     specs: &Specs,
     linked: &BTreeMap<String, (u64, u64)>,
     selected: &BTreeSet<String>,
+    target: Target,
 ) -> Result<AllocatorContracts, String> {
     let mut contracts = BTreeMap::new();
     let mut budgets = BTreeMap::new();
@@ -202,7 +213,7 @@ pub fn contracts(
             .ok_or_else(|| format!("invalid alignment for {name}"))?;
         let op = spec["operation"]
             .as_str()
-            .and_then(|op| signature(op, align, spec))
+            .and_then(|op| signature(op, align, spec, target))
             .ok_or_else(|| format!("unknown allocator operation for {name}"))?;
         contracts.insert(
             name.clone(),
@@ -216,12 +227,19 @@ pub fn contracts(
     })
 }
 
-pub fn propagate(funcs: &[Func], mut uses: BTreeSet<String>) -> BTreeSet<String> {
+pub fn propagate(program: &crate::arch::Program, mut uses: BTreeSet<String>) -> BTreeSet<String> {
     loop {
-        let next: Vec<_> = funcs
-            .iter()
-            .filter(|f| !uses.contains(&f.name) && calls(f).any(|(c, _)| uses.contains(c)))
-            .map(|f| f.name.clone())
+        let next: Vec<_> = program
+            .function_names()
+            .into_iter()
+            .filter(|&name| {
+                !uses.contains(name)
+                    && program
+                        .calls_of(name)
+                        .iter()
+                        .any(|(c, _)| uses.contains(*c))
+            })
+            .map(str::to_owned)
             .collect();
         if next.is_empty() {
             return uses;

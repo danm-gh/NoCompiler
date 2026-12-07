@@ -6,31 +6,40 @@
 //! the type-based entry condition (provenance `c-pointee-type`), and the struct's word
 //! and array fields let the type invariants of `--infer-type-invariants` apply to C.
 use crate::abi::{Aggregate, Arg, Field, FieldKind, Permission};
+use crate::target::Target;
 use nocompiler_types::ctype::{Composite, Type, TypeId, Types};
 use std::{collections::BTreeMap, path::Path};
 
-/// The natural alignment of a type under LP64.
-fn alignment(types: &Types, id: TypeId, depth: u8) -> Option<u64> {
+/// The natural alignment of a type for `target`.
+fn alignment(types: &Types, id: TypeId, word_bytes: u64, depth: u8) -> Option<u64> {
     if depth == 0 {
         return None;
     }
     match types.get(types.resolve(id))? {
         Type::Int { size, .. } | Type::Float { size } => Some(u64::from(*size)),
         Type::Bool => Some(1),
-        Type::Pointer(_) => Some(8),
-        Type::Array(element, _) => alignment(types, *element, depth - 1),
+        Type::Pointer(_) => Some(word_bytes),
+        Type::Array(element, _) => alignment(types, *element, word_bytes, depth - 1),
         Type::Enum(_) => Some(4),
         Type::Composite(c) => c
             .fields
             .iter()
-            .map(|f| alignment(types, f.ty, depth - 1))
+            .map(|f| alignment(types, f.ty, word_bytes, depth - 1))
             .try_fold(1, |a, b| Some(a.max(b?))),
         _ => None,
     }
 }
 
 /// Word and fixed-array fields, with dotted paths for nested structs.
-fn fields(types: &Types, c: &Composite, prefix: &str, base: u64, out: &mut Vec<Field>, depth: u8) {
+fn fields(
+    types: &Types,
+    c: &Composite,
+    prefix: &str,
+    base: u64,
+    word_bytes: u64,
+    out: &mut Vec<Field>,
+    depth: u8,
+) {
     if depth == 0 || c.union {
         return;
     }
@@ -47,9 +56,9 @@ fn fields(types: &Types, c: &Composite, prefix: &str, base: u64, out: &mut Vec<F
         let offset = base + field.offset;
         match types.get(types.resolve(field.ty)) {
             Some(Type::Int {
-                size: 8,
+                size,
                 signed: false,
-            }) if offset % 8 == 0 => out.push(Field {
+            }) if u64::from(*size) == word_bytes && offset % word_bytes == 0 => out.push(Field {
                 path,
                 offset,
                 kind: FieldKind::Word,
@@ -60,7 +69,15 @@ fn fields(types: &Types, c: &Composite, prefix: &str, base: u64, out: &mut Vec<F
                 kind: FieldKind::Array(*count),
             }),
             Some(Type::Composite(inner)) => {
-                fields(types, inner, &format!("{path}."), offset, out, depth - 1);
+                fields(
+                    types,
+                    inner,
+                    &format!("{path}."),
+                    offset,
+                    word_bytes,
+                    out,
+                    depth - 1,
+                );
             }
             _ => {}
         }
@@ -68,7 +85,7 @@ fn fields(types: &Types, c: &Composite, prefix: &str, base: u64, out: &mut Vec<F
 }
 
 /// The borrow a pointer-to-struct parameter names, if its pointee is a complete struct.
-fn pointee(types: &Types, id: TypeId) -> Option<Arg> {
+fn pointee(types: &Types, id: TypeId, word_bytes: u64) -> Option<Arg> {
     let Type::Pointer(target) = types.get(types.resolve(id))? else {
         return None;
     };
@@ -79,9 +96,9 @@ fn pointee(types: &Types, id: TypeId) -> Option<Arg> {
     if c.union {
         return None;
     }
-    let align = alignment(types, types.resolve(*target), 8)?;
+    let align = alignment(types, types.resolve(*target), word_bytes, 8)?;
     let mut out = vec![];
-    fields(types, c, "", 0, &mut out, 8);
+    fields(types, c, "", 0, word_bytes, &mut out, 8);
     Some(Arg::Ref {
         size,
         align,
@@ -96,23 +113,22 @@ fn pointee(types: &Types, id: TypeId) -> Option<Arg> {
     })
 }
 
-/// A 64-bit unsigned integer parameter (`size_t`, `unsigned long`) is a machine word
-/// read as unsigned: `u64(x)` describes every register value, so the type adds no
-/// requirement on a caller that passes any word, and a count the code decrements
-/// to zero is then known to be nonnegative.
-fn word(types: &Types, id: TypeId) -> Option<Arg> {
+/// An unsigned machine-word parameter (`size_t`, `unsigned long`, or `unsigned int` on 32-bit).
+fn word(types: &Types, id: TypeId, target: Target) -> Option<Arg> {
     match types.get(types.resolve(id))? {
         Type::Int {
-            size: 8,
+            size,
             signed: false,
-        } => Some(Arg::Int(crate::abi::Int::U64)),
+        } if u64::from(*size) == target.word_bytes() => {
+            Some(Arg::Int(crate::abi::Int::unsigned_word(target)))
+        }
         _ => None,
     }
 }
 
 /// For each function with debug information, the struct borrow or unsigned word type of
 /// each parameter.
-pub fn struct_parameters(image: &Path) -> BTreeMap<String, Vec<Option<Arg>>> {
+pub fn struct_parameters(image: &Path, target: Target) -> BTreeMap<String, Vec<Option<Arg>>> {
     let Ok(bytes) = std::fs::read(image) else {
         return BTreeMap::new();
     };
@@ -123,6 +139,7 @@ pub fn struct_parameters(image: &Path) -> BTreeMap<String, Vec<Option<Arg>>> {
     let Some(debug) = object.debug else {
         return BTreeMap::new();
     };
+    let word_bytes = target.word_bytes();
     debug
         .functions
         .values()
@@ -135,7 +152,10 @@ pub fn struct_parameters(image: &Path) -> BTreeMap<String, Vec<Option<Arg>>> {
                 .signature
                 .parameters
                 .iter()
-                .map(|(_, ty)| pointee(&debug.types, *ty).or_else(|| word(&debug.types, *ty)))
+                .map(|(_, ty)| {
+                    pointee(&debug.types, *ty, word_bytes)
+                        .or_else(|| word(&debug.types, *ty, target))
+                })
                 .collect();
             (name, params)
         })

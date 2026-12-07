@@ -175,8 +175,127 @@ expect 2 "$nc" compile --manifest-path "$root/examples/rust-typed/fixtures/word_
 err_has 'needs --bin'
 expect 2 "$nc" compile "$tmp/src/t.c" --function f --profile dev
 err_has '--profile applies to Cargo input only'
-expect 2 "$nc" compile "$tmp/src/t.c" --function f --target aarch64
+expect 2 "$nc" compile "$tmp/src/t.c" --function f --target x86_64
 expect 0 "$nc" compile "$tmp/src/t.c" --function last --target riscv64 -o "$tmp/target-rv"
+
+echo "== AArch64: C checked + rejected + C++ + --prove"
+out=$tmp/a64-c
+expect 1 "$nc" compile --target aarch64 "$tmp/src/t.c" --function last --function too_small --function nosuch -o "$out"
+has '^last: checked \([0-9]+ queries'
+has "^too_small: REJECTED $out/runs/run-[^/]+/annotated.s:[0-9]+: \[mem-bounds\]"
+has '^nosuch: not checked \[unsupported\]'
+jq -e '.target == "aarch64-unknown-none-elf" and .frontend == "clang" and
+    .functions.last.status == "checked" and
+    .functions.too_small.status == "rejected" and .functions.too_small.error.rule == "mem-bounds" and
+    .functions.nosuch.status == "unsupported"' "$out/current/report.json"
+expect 0 "$nc" compile --target aarch64 "$tmp/src/t.c" --function last -o "$tmp/a64-last"
+expect 0 "$nc" safe check --target aarch64 "$tmp/a64-last/current/annotated.s" --image "$tmp/a64-last/current/linked.elf"
+has '^last: checked'
+out=$tmp/a64-cpp
+expect 0 "$nc" compile --target aarch64 "$tmp/src/t.cpp" --function head --function _Z5twicem -o "$out"
+has '^head: checked' && has '^_Z5twicem: checked'
+out=$tmp/a64-prove
+expect 0 "$nc" compile --target aarch64 "$tmp/src/t.c" --function last -o "$out" --prove
+has '^last: checked' && has '^prove: '
+test -s "$out/current/Proof.lean" && test -s "$out/current/Proof.lean.certs.lean"
+jq -e '.kernel_proof_requested == true and .functions.last.status == "proved"' "$out/current/report.json"
+
+if rustup +nightly-2026-09-17 target list --installed | grep -qE '^aarch64-unknown-none(-softfloat)?$'; then
+    echo "== AArch64: Rust (Cargo) + --prove"
+    out=$tmp/a64-rust
+    expect 0 "$nc" compile --target aarch64 "${word_ops[@]}" -o "$out"
+    has '^word_ops::write_first: checked' && has '^word_ops::read_word: checked'
+    jq -e '.frontend == "rust" and ([.functions[].status] == ["checked", "checked"])' "$out/current/report.json"
+    expect 0 "$nc" compile --target aarch64 "${word_ops[@]}" -o "$tmp/a64-rust-prove" --prove
+    has '^word_ops::write_first: checked' && has '^prove: '
+    jq -e '[.functions[].status] == ["proved", "proved"]' "$tmp/a64-rust-prove/current/report.json"
+else
+    echo "== AArch64: Rust skipped (install aarch64-unknown-none-softfloat for nightly-2026-09-17)"
+fi
+
+echo "== Thumb-2: C, C++, rejection, --prove, and Rust"
+cat > "$tmp/src/thumb.c" <<'C'
+#define NC(text) __attribute__((annotate("nocompiler." text)))
+unsigned int add1(unsigned int x) { return x + 1; }
+NC("borrow p 8 ro") NC("align p 4")
+unsigned int get2(const unsigned int *p) { return p[1]; }
+NC("borrow p 4 ro") NC("align p 4")
+unsigned int too_small(const unsigned int *p) { return p[1]; }
+C
+cat > "$tmp/src/thumb.cpp" <<'CPP'
+extern "C" unsigned int add3(unsigned int x) { return x + 3; }
+CPP
+out=$tmp/thumb-c
+expect 0 "$nc" compile --target thumb "$tmp/src/thumb.c" --function add1 --function get2 -o "$out"
+has '^add1: checked' && has '^get2: checked'
+jq -e '.target == "thumbv7em-none-eabi" and .frontend == "clang" and
+    .functions.add1.status == "checked" and .functions.get2.status == "checked"' "$out/current/report.json"
+expect 0 "$nc" safe check --target thumb "$out/current/annotated.s" --image "$out/current/linked.elf"
+out=$tmp/thumb-rej
+expect 1 "$nc" compile --target thumb "$tmp/src/thumb.c" --function too_small -o "$out"
+has '^too_small: REJECTED .* \[mem-bounds\]'
+jq -e '.functions.too_small.status == "rejected" and .functions.too_small.error.rule == "mem-bounds"' "$out/current/report.json"
+out=$tmp/thumb-cpp
+expect 0 "$nc" compile --target thumb "$tmp/src/thumb.cpp" --function add3 -o "$out"
+has '^add3: checked'
+out=$tmp/thumb-prove
+expect 0 "$nc" compile --target thumb "$tmp/src/thumb.c" --function get2 -o "$out" --prove
+has '^get2: checked' && has '^prove: '
+test -s "$out/current/Proof.lean"
+jq -e '.kernel_proof_requested == true and .functions.get2.status == "proved"' "$out/current/report.json"
+
+if rustup +nightly-2026-09-17 target list --installed | grep -qE '^thumbv7em-none-eabi(hf)?$'; then
+    mkdir -p "$tmp/thumb-rust/src"
+    cat > "$tmp/thumb-rust/Cargo.toml" <<'TOML'
+[package]
+name = "thumb_ops"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+TOML
+    cat > "$tmp/thumb-rust/src/main.rs" <<'RS'
+#![no_std]
+#![no_main]
+
+#[inline(never)]
+pub fn write_first(words: &mut [u32; 4], value: u32) {
+    unsafe { words.as_mut_ptr().write(value) };
+}
+
+#[inline(never)]
+pub fn read_word(word: &u32) -> u32 {
+    unsafe { core::ptr::from_ref(word).read() }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn _start() -> ! {
+    let mut words = [0u32; 4];
+    write_first(&mut words, core::hint::black_box(42));
+    core::hint::black_box(read_word(&words[0]));
+    loop {
+        core::hint::spin_loop();
+    }
+}
+
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
+    loop {
+        core::hint::spin_loop();
+    }
+}
+RS
+    thumb_rust=(--manifest-path "$tmp/thumb-rust/Cargo.toml" --bin thumb_ops
+        --function thumb_ops::write_first --function thumb_ops::read_word)
+    expect 0 "$nc" compile --target thumb "${thumb_rust[@]}" -o "$tmp/thumb-rust-out"
+    has '^thumb_ops::write_first: checked' && has '^thumb_ops::read_word: checked'
+    jq -e '.frontend == "rust" and ([.functions[].status] == ["checked", "checked"])' "$tmp/thumb-rust-out/current/report.json"
+    expect 0 "$nc" compile --target thumb "${thumb_rust[@]}" -o "$tmp/thumb-rust-prove" --prove
+    has '^thumb_ops::write_first: checked' && has '^prove: '
+    jq -e '[.functions[].status] == ["proved", "proved"]' "$tmp/thumb-rust-prove/current/report.json"
+else
+    echo "== Thumb-2: Rust skipped (install thumbv7em-none-eabihf for nightly-2026-09-17)"
+fi
 expect 3 "$nc" compile "$tmp/src/missing.c" --function f -o "$tmp/missing"
 err_has 'no such file'
 expect 3 "$nc" compile "$tmp/src/broken.c" --function broken -o "$tmp/broken"

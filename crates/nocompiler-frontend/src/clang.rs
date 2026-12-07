@@ -1,11 +1,9 @@
-use crate::{Result, build, llvm};
+use crate::{Result, build, llvm, target::Target};
 use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
 };
-
-pub const TARGET: &str = "riscv64-unknown-none-elf";
 
 #[derive(clap::Args)]
 pub struct ClangArgs {
@@ -28,7 +26,7 @@ pub struct ClangArgs {
     define: Vec<String>,
 }
 
-pub fn compile(args: &ClangArgs, debug: bool, dir: &Path) -> Result<build::Build> {
+pub fn compile(args: &ClangArgs, debug: bool, dir: &Path, target: Target) -> Result<build::Build> {
     let (_, sysroot, llvm_bin) = build::toolchain()?;
     let version = build::output(Command::new(&args.compiler).arg("--version"))?;
     let ir = dir.join("clang.ll");
@@ -39,7 +37,7 @@ pub fn compile(args: &ClangArgs, debug: bool, dir: &Path) -> Result<build::Build
         } else {
             dir.join(format!("clang-{index}.ll"))
         };
-        compile_unit(args, debug, source, &unit)?;
+        compile_unit(args, debug, source, &unit, target)?;
         units.push(unit);
     }
     if units.len() > 1 {
@@ -60,6 +58,7 @@ pub fn compile(args: &ClangArgs, debug: bool, dir: &Path) -> Result<build::Build
         build::output(
             Command::new(llvm_bin.join("llc"))
                 .args(["-O3", "--asm-verbose=false"])
+                .args(target.llc_flags())
                 .arg(format!("--filetype={kind}"))
                 .arg("-o")
                 .arg(path)
@@ -69,7 +68,9 @@ pub fn compile(args: &ClangArgs, debug: bool, dir: &Path) -> Result<build::Build
     let image = dir.join("linked.elf");
     build::output(
         Command::new(llvm_bin.join("rust-lld"))
-            .args(["-flavor", "gnu", "--no-relax", "-e", "0", "-o"])
+            .args(["-flavor", "gnu"])
+            .args(target.lld_flags())
+            .arg("-o")
             .arg(&image)
             .arg(object)
             .args(&args.link),
@@ -80,34 +81,36 @@ pub fn compile(args: &ClangArgs, debug: bool, dir: &Path) -> Result<build::Build
         dependencies: Default::default(),
         annotations: crate::llvm_ir::function_annotations(&sysroot, &fs::read_to_string(&ir)?)?,
         symbols: build::symbols(&llvm_bin, &image)?,
-        llvm_hints: llvm::capture(&sysroot, &llvm_bin, &ir, dir)?,
+        llvm_hints: llvm::capture(&sysroot, &llvm_bin, &ir, dir, target)?,
         image,
         version: version.lines().next().unwrap_or_default().into(),
+        target_triple: target.clang_target().into(),
     })
 }
 
 /// Compile one translation unit to optimized LLVM IR in the checked profile.
-fn compile_unit(args: &ClangArgs, debug: bool, source: &Path, ir: &Path) -> Result<()> {
+fn compile_unit(
+    args: &ClangArgs,
+    debug: bool,
+    source: &Path,
+    ir: &Path,
+    target: Target,
+) -> Result<()> {
     let mut clang = Command::new(&args.compiler);
-    clang.args([
-        "-target",
-        TARGET,
-        "-march=rv64ima",
-        "-mabi=lp64",
-        "-mno-relax",
-        // PC-relative addressing of data, as for Rust's RV64 target: the checker resolves
-        // `auipc %pcrel_hi` pairs against the linked image.
-        "-mcmodel=medany",
-        "-ffreestanding",
-        "-fno-pic",
-        // A switch lowered to a table is a computed jump, outside the checked profile
-        // (S1); branch trees are checked like any other conditional code.
-        "-fno-jump-tables",
-        "-O2",
-        "-S",
-        "-emit-llvm",
-        "-fno-discard-value-names",
-    ]);
+    clang
+        .args(["-target", target.clang_target()])
+        .args(target.clang_arch_flags())
+        .args([
+            "-ffreestanding",
+            "-fno-pic",
+            // A switch lowered to a table is a computed jump, outside the checked profile
+            // (S1); branch trees are checked like any other conditional code.
+            "-fno-jump-tables",
+            "-O2",
+            "-S",
+            "-emit-llvm",
+            "-fno-discard-value-names",
+        ]);
     // Debug information describes the parameters' C types; it does not change the code.
     let _ = debug;
     clang.arg("-g");
