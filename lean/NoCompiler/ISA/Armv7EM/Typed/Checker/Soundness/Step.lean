@@ -213,16 +213,11 @@ theorem Holds.setReg_expr {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
   live := by simp [State.setReg, hrd, h.live]
   it := by simp [State.setReg, Ty.setReg, hrd, h.it]
   prot := h.prot
-  regs := fun p hp => by
-    simp only [Ty.setReg, List.mem_cons, List.mem_filter, bne_iff_ne, ne_eq] at hp
-    rcases hp with rfl | ⟨hm, hne⟩
-    · simp only [State.reg, State.setReg, hrd, ↓reduceIte]; exact hv
-    · have hreg : (s.setReg rd v).reg p.1 = s.reg p.1 := by
-        simp only [State.reg, State.setReg, hrd, ↓reduceIte]
-        by_cases hpc : p.1 = Reg4.pc
-        · simp [hpc]
-        · simp [hpc, hne]
-      rw [hreg]; exact h.regs p hm
+  regs := Generic.Typed.RegsHold.set h.regs
+    (fun x hx => by
+      simp only [State.reg, State.setReg, hrd, ↓reduceIte]
+      by_cases hpc : x = Reg4.pc <;> simp [hpc, hx])
+    (by simp only [State.reg, State.setReg, hrd, ↓reduceIte]; exact hv)
   facts := h.facts
   flags := fun fl hfl => by
     obtain ⟨va, vb, hva, hvb, hN, hZ, hC, hV⟩ := h.flags fl hfl
@@ -364,7 +359,7 @@ theorem Ty.setReg_noPc {S : Ty} {rd : Reg4} {e : IExpr}
     (h : ∀ p ∈ S.regs, p.1 ≠ Reg4.pc) (hrd : rd ≠ Reg4.pc) :
     ∀ p ∈ (S.setReg rd e).regs, p.1 ≠ Reg4.pc := by
   intro p hp
-  simp only [Ty.setReg, List.mem_cons, List.mem_filter] at hp
+  simp only [Ty.setReg, Generic.Typed.setBinding, List.mem_cons, List.mem_filter] at hp
   rcases hp with rfl | ⟨hm, _⟩
   · exact hrd
   · exact h p hm

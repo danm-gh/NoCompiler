@@ -1,3 +1,4 @@
+import NoCompiler.Generic.TypedBindings
 import NoCompiler.Generic.TypedAccess
 import NoCompiler.Generic.TypedMemory
 import NoCompiler.Generic.Typed
@@ -60,10 +61,10 @@ namespace Ty
 def reg (S : Ty) (r : Reg4) : Option IExpr := S.regs.lookup r
 
 def setReg (S : Ty) (r : Reg4) (e : IExpr) : Ty :=
-  { S with regs := (r, e) :: S.regs.filter (fun p => p.1 != r) }
+  { S with regs := Generic.Typed.setBinding S.regs r e }
 
 def dropReg (S : Ty) (r : Reg4) : Ty :=
-  { S with regs := S.regs.filter (fun p => p.1 != r) }
+  { S with regs := Generic.Typed.dropBinding S.regs r }
 
 def addFacts (S : Ty) (ps : List Constr) : Ty :=
   { S with facts := ps ++ S.facts }
