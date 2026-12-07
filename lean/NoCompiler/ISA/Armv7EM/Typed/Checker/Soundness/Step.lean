@@ -452,51 +452,20 @@ theorem FieldOk.mem_congr {σ : Typed.Sig} {ι : Val} {m m' : Addr32 → Byte} {
       ∀ k < g.width, m' (fieldByte bc ι g k) = m (fieldByte bc ι g k)) :
     FieldOk σ ι m' g := by
   obtain ⟨b, bc, hb, hk, hgd, ho, hf⟩ := h
-  refine ⟨b, bc, hb, hk, hgd, ho, ?_⟩
-  have hag' := hag b bc hb hk
   have hoff : ((g.off.toNat : Nat) : Int) = g.off := Int.toNat_of_nonneg ho
-  unfold Shared.CapW.fieldHolds at hf ⊢
-  unfold fieldByte FieldFact.width at hag'
-  cases hgb : g.byte
-  · simp only [hgb, Bool.false_eq_true, ↓reduceIte, hoff] at hf hag' ⊢
-    obtain ⟨h1, h2, h3⟩ := hf
-    refine ⟨h1, h2, ?_⟩
-    unfold Shared.readW at h3 ⊢
-    rw [Shared.readLE_congr (m := m') (m' := m) hag']
-    exact h3
-  · simp only [hgb, ↓reduceIte, hoff] at hf hag' ⊢
-    obtain ⟨h1, h2⟩ := hf
-    refine ⟨h1, ?_⟩
-    have := hag' 0 (by decide)
-    simp only [BitVec.ofNat_eq_ofNat, BitVec.add_zero] at this
-    rw [this]; exact h2
+  refine ⟨b, bc, hb, hk, hgd, ho, Generic.Typed.fieldHolds_of_agree hf fun j hj => ?_⟩
+  have hj' : j < g.width := by
+    cases hgb : g.byte <;> simp_all [Generic.Typed.fieldWidth, FieldFact.width]
+  have := hag b bc hb hk j hj'
+  unfold fieldByte at this
+  rw [hoff]; exact this.symm
 
 /-- A stack byte at `sp₀ + c + i` (below `sp₀`) is in the frame region. -/
 theorem stack_byte_mem {f : Fn} {E : Env32} {c : Int} {i : Nat}
     (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
     (hc1 : -(Int.ofNat f.sig.stack) ≤ c) (hci : c + i < 0) :
-    (Spec.stackRegion E.s0 f.sig.stack).mem ((E.s0.reg Reg4.sp + BitVec.ofInt 32 c) + BitVec.ofNat 32 i) := by
-  unfold Shared.Region.mem Spec.stackRegion
-  have hst := hpre.2.2.2.2.2
-  have hspLt := (E.s0.reg Reg4.sp).isLt
-  simp only [Int.ofNat_eq_natCast] at hc1
-  have hsub : (E.s0.reg Reg4.sp + BitVec.ofInt 32 c) + BitVec.ofNat 32 i -
-      (E.s0.reg Reg4.sp - BitVec.ofNat 32 f.sig.stack) =
-      BitVec.ofInt 32 (c + (f.sig.stack : Int) + (i : Int)) := by
-    apply BitVec.eq_of_toNat_eq
-    simp only [BitVec.toNat_add, BitVec.toNat_sub, BitVec.toNat_ofInt, BitVec.toNat_ofNat]
-    have h1 : ((c % (2 ^ 32 : Int)).toNat : Int) = c % (2 ^ 32 : Int) :=
-      Int.toNat_of_nonneg (Int.emod_nonneg _ (by decide))
-    have h2 : (((c + (f.sig.stack : Int) + (i : Int)) % (2 ^ 32 : Int)).toNat : Int) =
-        (c + (f.sig.stack : Int) + (i : Int)) % (2 ^ 32 : Int) :=
-      Int.toNat_of_nonneg (Int.emod_nonneg _ (by decide))
-    omega
-  rw [hsub, BitVec.toNat_ofInt, Int.emod_eq_of_lt (by omega) (by omega)]
-  have hge0 : 0 ≤ c + (f.sig.stack : Int) + (i : Int) := by omega
-  have htn : ((c + (f.sig.stack : Int) + (i : Int)).toNat : Int) = c + (f.sig.stack : Int) + (i : Int) :=
-    Int.toNat_of_nonneg hge0
-  change (c + (f.sig.stack : Int) + (i : Int)).toNat < f.sig.stack
-  omega
+    (Spec.stackRegion E.s0 f.sig.stack).mem ((E.s0.reg Reg4.sp + BitVec.ofInt 32 c) + BitVec.ofNat 32 i) :=
+  Generic.Typed.frame_byte_mem hpre.2.2.2.2.2 hc1 hci
 
 /-- A frame store keeps every field fact. -/
 theorem Holds.fld_stackWrite {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}

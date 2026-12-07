@@ -1139,28 +1139,8 @@ theorem cap_write_disj_slot {f : Fn} {E : Env32} {a : Addr32} {w : Nat} {c : Int
     ∀ i < 4, ∀ j < w, (E.s0.reg Reg4.sp + BitVec.ofInt 32 c) + BitVec.ofNat 32 i ≠ a + BitVec.ofNat 32 j := by
   obtain ⟨b, hbm, hfp⟩ := hb
   intro i hi j hj heq
-  have hmemStack : (Spec.stackRegion E.s0 f.sig.stack).mem ((E.s0.reg Reg4.sp + BitVec.ofInt 32 c) + BitVec.ofNat 32 i) := by
-    unfold Shared.Region.mem Spec.stackRegion
-    have hst := hpre.2.2.2.2.2
-    have hspLt := (E.s0.reg Reg4.sp).isLt
-    simp only [Int.ofNat_eq_natCast] at hc1
-    have hsub : (E.s0.reg Reg4.sp + BitVec.ofInt 32 c) + BitVec.ofNat 32 i -
-        (E.s0.reg Reg4.sp - BitVec.ofNat 32 f.sig.stack) =
-        BitVec.ofInt 32 (c + (f.sig.stack : Int) + (i : Int)) := by
-      apply BitVec.eq_of_toNat_eq
-      simp only [BitVec.toNat_add, BitVec.toNat_sub, BitVec.toNat_ofInt, BitVec.toNat_ofNat]
-      have h1 : ((c % (2 ^ 32 : Int)).toNat : Int) = c % (2 ^ 32 : Int) :=
-        Int.toNat_of_nonneg (Int.emod_nonneg _ (by decide))
-      have h2 : (((c + (f.sig.stack : Int) + (i : Int)) % (2 ^ 32 : Int)).toNat : Int) =
-          (c + (f.sig.stack : Int) + (i : Int)) % (2 ^ 32 : Int) :=
-        Int.toNat_of_nonneg (Int.emod_nonneg _ (by decide))
-      omega
-    rw [hsub, BitVec.toNat_ofInt, Int.emod_eq_of_lt (by omega) (by omega)]
-    have hge0 : 0 ≤ c + (f.sig.stack : Int) + (i : Int) := by omega
-    have htn : ((c + (f.sig.stack : Int) + (i : Int)).toNat : Int) = c + (f.sig.stack : Int) + (i : Int) :=
-      Int.toNat_of_nonneg hge0
-    change (c + (f.sig.stack : Int) + (i : Int)).toNat < f.sig.stack
-    omega
+  have hmemStack : (Spec.stackRegion E.s0 f.sig.stack).mem ((E.s0.reg Reg4.sp + BitVec.ofInt 32 c) + BitVec.ofNat 32 i) :=
+    Generic.Typed.frame_byte_mem hpre.2.2.2.2.2 hc1 (by omega)
   have hdisj := hpre.2.2.2.2.1 b.cap (List.mem_append_left _ (List.mem_map.2 ⟨b, hbm, rfl⟩))
     (a + BitVec.ofNat 32 j) (hfp j hj)
   exact hdisj (heq ▸ hmemStack)
