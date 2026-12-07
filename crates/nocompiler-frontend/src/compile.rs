@@ -69,9 +69,9 @@ pub struct CompileCli {
     /// Also prove the checked functions in the Lean kernel.
     #[arg(long)]
     prove: bool,
-    /// The target architecture. Only RV64 is supported.
+    /// The target architecture (`riscv64` or `aarch64`).
     #[arg(long, value_name = "ARCH", default_value = "riscv64",
-          value_parser = clap::builder::PossibleValuesParser::new(["riscv64"]))]
+          value_parser = clap::builder::PossibleValuesParser::new(["riscv64", "aarch64"]))]
     target: String,
     #[command(flatten, next_help_heading = "Rust input (Cargo)")]
     rust: RustArgs,

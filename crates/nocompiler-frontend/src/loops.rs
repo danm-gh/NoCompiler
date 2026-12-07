@@ -837,6 +837,7 @@ fn rename(text: &str, map: &BTreeMap<String, String>) -> String {
     out
 }
 
+#[cfg(test)]
 pub fn annotate(
     func: &Func,
     initial: &State,

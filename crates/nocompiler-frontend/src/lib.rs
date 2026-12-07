@@ -5,8 +5,10 @@
 pub use compile::main as compile;
 
 // The rustc adapter encodes layouts; this binary decodes them.
+mod a64_arch;
 #[allow(dead_code)]
 mod abi;
+mod arch;
 mod build;
 mod c_types;
 mod chc;
@@ -243,6 +245,9 @@ fn select(source: &str, selected: &BTreeSet<String>, target: Target) -> (String,
         if debug {
             continue;
         }
+        if target == Target::Aarch64 && directive(line, ".loc").is_some() {
+            continue;
+        }
         if let Some((name, kind)) = symbol_kind(line)
             && target.is_function_symbol_kind(kind)
         {
@@ -277,18 +282,16 @@ fn compact_order(image: &build::Build, targets: &TextMap, target: Target) -> Opt
         .cloned()
         .collect();
     let (body, _) = select(&image.assembly, &selected, target);
-    let program = parse(&body).ok()?;
+    let program = arch::Program::parse_all(&body, target)?;
     // Callees come first: the word after a checked function, where a last call to a
     // function that never returns would return to, must lie outside its callees.
     let mut order: Vec<String> = vec![];
-    for func in &program.funcs {
-        for (callee, _) in flow::calls(func) {
-            if image.symbols.contains_key(callee)
-                && !selected.contains(callee)
-                && !order.iter().any(|n| n == callee)
-            {
-                order.push(callee.to_owned());
-            }
+    for (callee, _) in program.all_calls() {
+        if image.symbols.contains_key(callee)
+            && !selected.contains(callee)
+            && !order.iter().any(|n| n == callee)
+        {
+            order.push(callee.to_owned());
         }
     }
     order.extend(targets.values().filter(|n| selected.contains(*n)).cloned());
@@ -794,20 +797,7 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
         )
         .into());
     }
-    let parse_selected = |body: &str, selected: &BTreeSet<String>| -> Vec<asm::Func> {
-        if selected.is_empty() {
-            return vec![];
-        }
-        // The checker owns parse diagnostics and includes them in the report.
-        // A malformed or unsupported body simply receives no analysis hints.
-        parse(body)
-            .map(|program| program.funcs)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|f| selected.contains(&f.name))
-            .collect()
-    };
-    let mut funcs = parse_selected(&body, &selected);
+    let mut funcs = arch::Program::parse_selected(&body, &selected, target);
     let declared_externs = match &args.extern_contracts {
         Some(path) => extern_contracts(&fs::read_to_string(path)?)?,
         None => BTreeMap::new(),
@@ -830,7 +820,7 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
         selected.extend(closure.callees.iter().map(|(symbol, _)| symbol.clone()));
         layouts.extend(closure.layouts.clone());
         body.push_str(&closure.assembly);
-        funcs = parse_selected(&body, &selected);
+        funcs = arch::Program::parse_selected(&body, &selected, target);
     }
     // Callees in the same LLVM module with a supported layout are checked too.
     if matches!(frontend, Frontend::Clang(_)) {
@@ -838,7 +828,7 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
         let signed_word = abi::Int::signed_word(target);
         for _ in 0..64 {
             let mut next = BTreeSet::new();
-            for callee in funcs.iter().flat_map(flow::calls).map(|(c, _)| c) {
+            for (callee, _) in funcs.all_calls() {
                 if selected.contains(callee)
                     || declared_externs.contains_key(callee)
                     || image.noreturn.contains(callee)
@@ -891,7 +881,7 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
             }
             let (main, _) = select(&image.assembly, &selected, target);
             body = main + &closure.assembly;
-            funcs = parse_selected(&body, &selected);
+            funcs = arch::Program::parse_selected(&body, &selected, target);
         }
     }
     let contract_symbols: Vec<String> = args
@@ -904,9 +894,8 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
         .iter()
         .map(|name| (name.clone(), contracts::pointers(&layouts[name], target)))
         .collect();
-    let (requirements, chc_refinement) =
-        memory::requirements(&funcs, &raw, args.chc_solver.as_deref());
-    let shims: BTreeSet<_> = image
+    let (requirements, chc_refinement) = funcs.requirements(&raw, args.chc_solver.as_deref());
+    let shim_names: BTreeSet<_> = image
         .symbols
         .keys()
         .filter(|name| heap::operation(name).is_some())
@@ -914,34 +903,9 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
         .collect();
     // Parse shims independently. An unselected allocator body may use instructions
     // outside the checker profile, and only transparent forwarding is relevant here.
-    let shims: Vec<_> = shims
-        .iter()
-        .filter_map(|shim| {
-            let marker = image.assembly.lines().position(|line| {
-                symbol_kind(line).is_some_and(|(name, kind)| {
-                    name == shim.as_str() && target.is_function_symbol_kind(kind)
-                })
-            })?;
-            let body = image
-                .assembly
-                .lines()
-                .skip(marker)
-                .take_while(|line| directive(line, ".size").is_none())
-                .collect::<Vec<_>>()
-                .join("\n");
-            parse(&body)
-                .ok()?
-                .funcs
-                .into_iter()
-                .find(|func| func.name == *shim)
-        })
-        .collect();
-    let mut specs = heap::discover(
-        &funcs,
-        &shims,
-        image.symbols.keys(),
-        args.global_allocator_stack,
-    );
+    let shims = arch::Program::parse_shims(&image.assembly, &shim_names, target);
+    let mut specs =
+        funcs.discover_allocators(&shims, image.symbols.keys(), args.global_allocator_stack);
     if let Some(path) = &args.allocator_contracts {
         let overrides: heap::Specs = serde_json::from_str(&fs::read_to_string(path)?)?;
         specs.extend(overrides);
@@ -996,9 +960,9 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
     } else {
         contracts::Rules::new()
     };
-    let inferred_report = contracts::discover(&funcs, &layouts);
-    let symbolic = memory::symbolic_requirements(&funcs, &layouts);
-    let stack = memory::stack(&funcs, &requirements, budgets, target);
+    let inferred_report = funcs.discover_invariants(&layouts);
+    let symbolic = funcs.symbolic_requirements(&layouts);
+    let stack = funcs.stack(&requirements, budgets, target);
     // Contracts and annotations for every checked function under the type invariants `declared`.
     let generate = |declared: &contracts::Rules| -> Result<Generated> {
         let mut signatures = TextMap::new();
@@ -1086,17 +1050,15 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
                         .peekable();
                     if reviews.peek().is_none() {
                         if !args.no_infer_loops
-                            && let Some(func) = funcs.iter().find(|f| f.name == *name)
+                            && let Some(points) = funcs.annotate_loops(
+                                name,
+                                &baseline.state,
+                                &mut baseline.names,
+                                &baseline.slices,
+                                None,
+                            )
                         {
-                            baseline_annotations.insert(
-                                name.clone(),
-                                loops::annotate(
-                                    func,
-                                    &baseline.state,
-                                    &mut baseline.names,
-                                    &baseline.slices,
-                                ),
-                            );
+                            baseline_annotations.insert(name.clone(), points);
                         }
                         llvm_fallbacks.insert(name.clone(), baseline.text);
                     } else if reviews.all(|signature| {
@@ -1136,14 +1098,10 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
                 frame.slots.iter().map(|&(a, b)| [a as u64, b as u64]).collect::<Vec<_>>()});
             }
             if let Some(values) = image.llvm_hints.affine_values.get(name)
-                && let Some(func) = funcs.iter().find(|f| f.name == *name)
+                && let Some(locations) =
+                    funcs.affine_locations(name, &contract.state, values, target)
             {
-                source["llvm_affine_locations"] = json!(llvm::affine_locations(
-                    func,
-                    &contract.state,
-                    values,
-                    target
-                ));
+                source["llvm_affine_locations"] = json!(locations);
             }
             if let Some(summary) = summary {
                 source["mir_resolved_callees"] = json!(summary.callees);
@@ -1151,18 +1109,15 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
             source_contracts.insert(name.clone(), source);
             if selected.contains(name)
                 && !args.no_infer_loops
-                && let Some(func) = funcs.iter().find(|f| f.name == *name)
+                && let Some(points) = funcs.annotate_loops(
+                    name,
+                    &contract.state,
+                    &mut contract.names,
+                    &contract.slices,
+                    contract.ensures.as_deref(),
+                )
             {
-                annotations.insert(
-                    name.clone(),
-                    loops::annotate_with(
-                        func,
-                        &contract.state,
-                        &mut contract.names,
-                        &contract.slices,
-                        contract.ensures.as_deref(),
-                    ),
-                );
+                annotations.insert(name.clone(), points);
             }
         }
         Ok(Generated {

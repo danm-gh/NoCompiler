@@ -227,12 +227,19 @@ pub fn contracts(
     })
 }
 
-pub fn propagate(funcs: &[Func], mut uses: BTreeSet<String>) -> BTreeSet<String> {
+pub fn propagate(program: &crate::arch::Program, mut uses: BTreeSet<String>) -> BTreeSet<String> {
     loop {
-        let next: Vec<_> = funcs
-            .iter()
-            .filter(|f| !uses.contains(&f.name) && calls(f).any(|(c, _)| uses.contains(c)))
-            .map(|f| f.name.clone())
+        let next: Vec<_> = program
+            .function_names()
+            .into_iter()
+            .filter(|&name| {
+                !uses.contains(name)
+                    && program
+                        .calls_of(name)
+                        .iter()
+                        .any(|(c, _)| uses.contains(*c))
+            })
+            .map(str::to_owned)
             .collect();
         if next.is_empty() {
             return uses;

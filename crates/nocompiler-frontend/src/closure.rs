@@ -4,8 +4,7 @@
 //! dependency was compiled in the checked profile, its assembly and entry layout are
 //! available, so the callee is checked with the selection instead of being reported
 //! as a missing signature.
-use crate::{abi::Layout, flow::calls, target::Target};
-use nocompiler_typed::asm::Func;
+use crate::{abi::Layout, arch::Program, target::Target};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The most dependency functions added to one selection.
@@ -59,7 +58,7 @@ fn definitions(source: &str, target: Target) -> BTreeSet<String> {
 }
 
 pub fn close(
-    funcs: &[Func],
+    program: &Program,
     known: impl Fn(&str) -> bool,
     linked: &crate::build::Symbols,
     dependencies: &crate::build::Dependencies,
@@ -94,9 +93,9 @@ pub fn close(
         .collect();
     let mut chosen = vec![BTreeSet::new(); files.len()];
     let mut callees = vec![];
-    let mut todo: Vec<String> = funcs
-        .iter()
-        .flat_map(calls)
+    let mut todo: Vec<String> = program
+        .all_calls()
+        .into_iter()
         .map(|(callee, _)| callee.to_owned())
         .collect();
     while let Some(callee) = todo.pop() {
@@ -120,13 +119,17 @@ pub fn close(
             continue;
         };
         let (body, _) = crate::select(&files[file].1, &BTreeSet::from([callee.clone()]), target);
-        let Some(func) = crate::parse(&body)
-            .ok()
-            .and_then(|program| program.funcs.into_iter().find(|f| f.name == callee))
-        else {
+        let Some(sub) = Program::parse_all(&body, target) else {
             continue;
         };
-        todo.extend(calls(&func).map(|(next, _)| next.to_owned()));
+        if !sub.has_function(&callee) {
+            continue;
+        }
+        todo.extend(
+            sub.calls_of(&callee)
+                .into_iter()
+                .map(|(next, _)| next.to_owned()),
+        );
         chosen[file].insert(callee.clone());
         callees.push((callee.clone(), paths[&callee].clone()));
     }
