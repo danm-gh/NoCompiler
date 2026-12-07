@@ -1,4 +1,5 @@
 import NoCompiler.Rel.HandGoal
+import NoCompiler.Rel.Symbolic.BvEquiv
 open NoCompiler NoCompiler.Rel
 
 namespace RqK
@@ -145,13 +146,33 @@ syntax "rq_disch" : tactic
 macro_rules
   | `(tactic| rq_disch) => `(tactic| (
       (try simp (disch := rq_disch) only [RqK.ti_add, RqK.ti_add32, RqK.ti_srl_neg, RqK.ti_srl_nonneg, RqK.ti_mul, RqK.ti_sra, RqK.ti_sext,
-        RqK.ti_setw, BitVec.toInt_ofNat, BitVec.reduceToInt, Int.reducePow, Nat.reducePow, Int.reduceBmod,
+        RqK.ti_setw, BitVec.toInt_ofNat, BitVec.reduceToInt, BitVec.sshiftRight', BitVec.reduceSetWidth, BitVec.reduceAnd, BitVec.reduceToNat, BitVec.add_zero, BitVec.setWidth_setWidth_of_le, Int.reducePow, Nat.reducePow, Int.reduceBmod,
         Int.reduceNeg, Int.reduceDiv]) <;> omega))
 
 /-- Words to integers in `h`, then `omega`. -/
 macro "rq_int" h:ident : tactic => `(tactic| (
   simp only [RqK.beq_false, RqK.beq_true, RqK.slt_true, RqK.slt_false] at $h:ident
   simp (disch := rq_disch) only [RqK.ti_add, RqK.ti_add32, RqK.ti_srl_neg, RqK.ti_srl_nonneg, RqK.ti_mul, RqK.ti_sra, RqK.ti_sext, RqK.ti_setw,
-    BitVec.toInt_ofNat, BitVec.reduceToInt, Int.reducePow, Nat.reducePow, Int.reduceBmod, Int.reduceNeg,
+    BitVec.toInt_ofNat, BitVec.reduceToInt, BitVec.sshiftRight', BitVec.reduceSetWidth, BitVec.reduceAnd, BitVec.reduceToNat, BitVec.add_zero, BitVec.setWidth_setWidth_of_le, Int.reducePow, Nat.reducePow, Int.reduceBmod, Int.reduceNeg,
     Int.reduceDiv] at $h:ident))
 
+
+set_option hygiene false in
+/-- `goal_unfold` for deep goals: the terms are evaluated through `Bv.evp` (the primitive
+    recursor, which the kernel unfolds by iota reduction), not `Tm.eval` (`brecOn`: the kernel
+    check of the unfolding of a requant goal exceeds 8 GB). -/
+macro "goal_unfold_k" : tactic => `(tactic| (
+  intro ρ h
+  simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at h
+  simp only [NoCompiler.Rel.Bv.B_evp] at h
+  simp only [NoCompiler.Rel.Bv.evp_var, NoCompiler.Rel.Bv.evp_lit, NoCompiler.Rel.Bv.evp_rop,
+    NoCompiler.Rel.Bv.evp_rwop, NoCompiler.Rel.Bv.evp_uop, NoCompiler.Rel.Bv.evp_sh,
+    NoCompiler.Rel.Bv.evp_shw, NoCompiler.Rel.Bv.evp_b2w, NoCompiler.Rel.Bv.evp_blit,
+    NoCompiler.Rel.Bv.evp_br, NoCompiler.Rel.Bv.evp_bnot, NoCompiler.Rel.Bv.evp_ite,
+    Bool.cond_true, Bool.cond_false, Bool.cond_decide] at h
+  simp only [NoCompiler.evalBr, NoCompiler.evalR,
+    NoCompiler.evalRW, NoCompiler.evalU, NoCompiler.w32, NoCompiler.evalSh, NoCompiler.evalShW,
+    NoCompiler.bool64, NoCompiler.sext32, NoCompiler.zext32, NoCompiler.mulhUU,
+    NoCompiler.Rel.GoalBv.sll_amt, NoCompiler.Rel.GoalBv.srl_amt, NoCompiler.Rel.GoalBv.sra_amt,
+    NoCompiler.Rel.GoalBv.sll32_amt, NoCompiler.Rel.GoalBv.srl32_amt,
+    NoCompiler.Rel.GoalBv.sra32_amt] at h))
