@@ -19,13 +19,13 @@ pub mod exit {
     pub const BAD_INPUT: u8 = 3;
 }
 
-const ABOUT: &str =
-    "Build C, C++ or Rust source for RV64, generate its annotations and type-check the linked code";
+const ABOUT: &str = "Build C, C++ or Rust source for RV64, AArch64 or Thumb-2, generate its annotations and type-check the linked code";
 
 const LONG_ABOUT: &str = "\
-Build C, C++ or Rust source for RV64 (riscv64), generate the annotations from the compiler \
-(MIR, LLVM IR) and the machine code, and type-check the linked code with the checker of \
-`nocompiler safe check`. With --prove the Lean kernel also proves the checked functions.
+Build C, C++ or Rust source for RV64 (riscv64), AArch64 (aarch64) or Thumb-2 (thumb), generate \
+the annotations from the compiler (MIR, LLVM IR) and the machine code, and type-check the linked \
+code with the checker of `nocompiler safe check`. With --prove the Lean kernel also proves the \
+checked functions.
 
 Input:
   FILE.c                        C
@@ -35,7 +35,7 @@ Input:
 
 Output directory (-o DIR; default: nocompiler-out/ next to the first source file or the
 Cargo.toml). The files below are in DIR/current/:
-  linked.elf          the linked RV64 ELF the checker read
+  linked.elf          the linked ELF the checker read
   annotated.s           the annotated assembly the checker read;
                         `nocompiler safe check DIR/current/annotated.s --image DIR/current/linked.elf`
                         checks it again
@@ -44,7 +44,7 @@ Cargo.toml). The files below are in DIR/current/:
                         the generated contracts and where each condition came from
   ledger.json           the checker's ledger
   Proof.lean, Proof.lean.certs.lean
-                        with --prove: the Lean record and the proof module
+                        with --prove: the Lean record and (RV64/AArch64) the certificate module
 Each completed run is retained in DIR/runs/. DIR/current points to the latest published
 run. Pin the path printed as Artifacts when consuming multiple files concurrently.
 Build failures and checker crashes preserve the previous current generation.
@@ -69,9 +69,9 @@ pub struct CompileCli {
     /// Also prove the checked functions in the Lean kernel.
     #[arg(long)]
     prove: bool,
-    /// The target architecture (`riscv64` or `aarch64`).
+    /// The target architecture (`riscv64`, `aarch64`, or `thumb`).
     #[arg(long, value_name = "ARCH", default_value = "riscv64",
-          value_parser = clap::builder::PossibleValuesParser::new(["riscv64", "aarch64"]))]
+          value_parser = clap::builder::PossibleValuesParser::new(["riscv64", "aarch64", "thumb"]))]
     target: String,
     #[command(flatten, next_help_heading = "Rust input (Cargo)")]
     rust: RustArgs,

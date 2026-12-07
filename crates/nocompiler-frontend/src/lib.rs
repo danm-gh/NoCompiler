@@ -31,6 +31,7 @@ mod noreturn;
 mod scope;
 mod source_annotations;
 mod target;
+mod thumb_arch;
 
 use crate::target::Target;
 
@@ -1244,12 +1245,29 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
                 }
                 command.arg("--lean-dir").arg(&lean);
             }
-            let (output, attempt) =
-                checker_attempt(command.stderr(Stdio::inherit()), dir, mode.prove)?;
+            let stderr_cfg = if target == Target::Thumb {
+                Stdio::piped()
+            } else {
+                Stdio::inherit()
+            };
+            let (output, attempt) = checker_attempt(command.stderr(stderr_cfg), dir, mode.prove)?;
             let attempt_ledger = attempt.path().join("ledger.json");
             status = output.status.code().unwrap_or(2);
             checker_stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+            let checker_stderr = String::from_utf8_lossy(&output.stderr);
+            if target == Target::Thumb && !checker_stderr.is_empty() {
+                eprint!("{checker_stderr}");
+            }
             checker_attempts_ms.push(checker_started.elapsed().as_millis());
+            if target == Target::Thumb
+                && status == 1
+                && !attempt_ledger.is_file()
+                && let Some((synthesized, stdout_line)) =
+                    parse_thumb_rejection(&checker_stderr, &annotated)
+            {
+                write_json(&attempt_ledger, &synthesized)?;
+                checker_stdout.push_str(&stdout_line);
+            }
             if !matches!(status, 0 | 1) || !attempt_ledger.is_file() {
                 return Err(
                     format!("checker exited with status {status} without a usable ledger").into(),
@@ -1464,6 +1482,41 @@ fn run(frontend: &Frontend, args: &Args, dir: &Path, mode: Mode, target: Target)
     write_json(&dir.join("report.json"), &final_report)?;
     Ok(u8::from(failed))
 }
+/// Parse `thumb::cli`'s stderr rejection line (`NAME: rejected [RULE] at line N: MSG`),
+/// which exits 1 without writing a ledger file.
+fn parse_thumb_rejection(stderr: &str, annotated: &Path) -> Option<(Value, String)> {
+    for line in stderr.lines() {
+        let Some((name, rest)) = line.split_once(": rejected [") else {
+            continue;
+        };
+        let Some((rule, rest)) = rest.split_once("] at line ") else {
+            continue;
+        };
+        let Some((line_no, msg)) = rest.split_once(": ") else {
+            continue;
+        };
+        let line_no: usize = line_no.trim().parse().ok()?;
+        let ledger = json!({
+            "schema_version": 1,
+            "target": "thumb",
+            "checker_status": "rejected",
+            "status": "checker-rejected",
+            "functions": [{
+                "name": name,
+                "status": "rejected",
+                "error": {"rule": rule, "line": line_no, "msg": msg},
+            }],
+            "global_errors": [],
+        });
+        let stdout_line = format!(
+            "{name}: REJECTED {}:{line_no}: [{rule}] {msg}\n",
+            annotated.display()
+        );
+        return Some((ledger, stdout_line));
+    }
+    None
+}
+
 /// Function selectors are file and table keys, so they must be unique single lines.
 fn check_function_names(args: &Args) -> Result<()> {
     let names: BTreeSet<_> = args.function.iter().collect();
@@ -1522,5 +1575,18 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn thumb_stderr_rejection_synthesizes_ledger() {
+        let stderr = "too_small: rejected [mem-bounds] at line 12: access outside capability\n";
+        let (ledger, line) =
+            parse_thumb_rejection(stderr, Path::new("/tmp/out/annotated.s")).unwrap();
+        assert_eq!(ledger["target"], "thumb");
+        assert_eq!(ledger["functions"][0]["name"], "too_small");
+        assert_eq!(ledger["functions"][0]["status"], "rejected");
+        assert_eq!(ledger["functions"][0]["error"]["rule"], "mem-bounds");
+        assert_eq!(ledger["functions"][0]["error"]["line"], 12);
+        assert!(line.contains("too_small: REJECTED /tmp/out/annotated.s:12: [mem-bounds]"));
     }
 }
