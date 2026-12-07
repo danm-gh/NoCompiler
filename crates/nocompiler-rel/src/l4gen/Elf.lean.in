@@ -1,5 +1,6 @@
 import @P@.RegionOk
 import NoCompiler.Rel.ReplaceMixedL4
+import NoCompiler.Rel.Replacement.Mixed.Instance
 import NoCompiler.Rel.ReplaceMixedDead
 
 /-!
@@ -38,10 +39,7 @@ def textSeg : Segment := @TEXTSEG@
 noncomputable def elfL : Elf := ⟨bytesL, linux4K, 243, @ENTRY@, @PHDR@, @PHNUM@, segs⟩
 
 /-- The candidate's bytes: `codeR`'s words, little-endian. -/
-def candBytes : List UInt8 :=
-  codeR.words.toList.flatMap fun w =>
-    [UInt8.ofNat w.toNat, UInt8.ofNat (w.toNat / 256), UInt8.ofNat (w.toNat / 65536),
-      UInt8.ofNat (w.toNat / 16777216)]
+def candBytes : List UInt8 := codeLeBytes codeR
 
 theorem candBytes_length : candBytes.length = @LEN@ := by decide
 
@@ -53,34 +51,25 @@ noncomputable def elfR : Elf := patchElf elfL fo candBytes
 noncomputable def imgL : RV64Mixed.Image := textImage elfL.bytes @BASE@ @T0@ @TS@
 noncomputable def imgR : RV64Mixed.Image := textImage elfR.bytes @BASE@ @T0@ @TS@
 
-noncomputable def getL (j : Nat) : Option Byte :=
-  if j < @TS@ then (if @T0@ + j < @FS@ then getP @D@ origTree (@T0@ + j) else none).map toByte
-  else none
+/-- The original's text bytes, read from the file tree (`treeGet`). -/
+noncomputable def getL : Nat → Option Byte := treeGet @D@ origTree @T0@ @TS@ @FS@
 
-noncomputable def getR (j : Nat) : Option Byte :=
-  if j < @TS@ then
-    (if fo ≤ @T0@ + j ∧ @T0@ + j < fo + @LEN@ then candBytes[@T0@ + j - fo]?
-     else if @T0@ + j < @FS@ then getP @D@ origTree (@T0@ + j) else none).map toByte
-  else none
+noncomputable def getR : Nat → Option Byte := treePatchGet @D@ origTree @T0@ @TS@ @FS@ fo candBytes
 
-theorem imgL_get : (fun j => imgL.bytes[j]?) = getL := by
-  funext j
-  simp only [imgL, textImage_get, elfL, bytesL, treeBytes_get, origSize_eq, getL]
+theorem imgL_get : (fun j => imgL.bytes[j]?) = getL :=
+  textImage_tree_get @D@ origSize origTree @BASE@ @T0@ @TS@
 
 theorem hs : fo + candBytes.length ≤ elfL.bytes.size := by
   rw [candBytes_length]; show _ ≤ bytesL.size; rw [bytesL_size]; decide
 
-theorem imgR_get : (fun j => imgR.bytes[j]?) = getR := by
-  funext j
-  simp only [imgR, textImage_get, elfR, patchElf]
-  rw [patch_get hs, candBytes_length]
-  simp only [elfL, bytesL, treeBytes_get, origSize_eq, getR]
+theorem imgR_get : (fun j => imgR.bytes[j]?) = getR :=
+  textImage_patch_tree_get (d := @D@) (FS := origSize) hs @BASE@ @T0@ @TS@
 
-theorem fetchL : imgL.fetch = fetchG getL @BASE@ := by
-  rw [fetch_eq_fetchG, imgL_get]; rfl
+theorem fetchL : imgL.fetch = fetchG getL @BASE@ :=
+  fetch_textImage_tree @D@ origSize origTree @BASE@ @T0@ @TS@
 
-theorem fetchR : imgR.fetch = fetchG getR @BASE@ := by
-  rw [fetch_eq_fetchG, imgR_get]; rfl
+theorem fetchR : imgR.fetch = fetchG getR @BASE@ :=
+  fetch_textImage_patch_tree (d := @D@) (FS := origSize) hs @BASE@ @T0@ @TS@
 
 theorem bindL : bindB imgL codeL = true := by
   rw [bindB_eq, fetchL]; decide +kernel
@@ -92,48 +81,31 @@ theorem bindR : bindB imgR codeR = true := by
 theorem entry_ok : fnR.entry = fnL.entry := by decide +kernel
 
 /-- The fetch that straddles the region's start. -/
-theorem fetch_before : fetchG getL @BASE@ @PREV@ = fetchG getR @BASE@ @PREV@ := by
+theorem fetch_before : fetchG getL @BASE@ (@LO@ - 2) = fetchG getR @BASE@ (@LO@ - 2) := by
   decide +kernel
 
 theorem getL_getR {j : Nat} (h : ¬ (@JLO@ ≤ j ∧ j < @JHI@)) : getL j = getR j := by
-  unfold getL getR
-  rw [if_neg (show ¬ (fo ≤ @T0@ + j ∧ @T0@ + j < fo + @LEN@) by simp only [fo]; omega)]
+  unfold getL getR treeGet treePatchGet
+  rw [if_neg (show ¬ (fo ≤ @T0@ + j ∧ @T0@ + j < fo + candBytes.length) by
+    rw [candBytes_length]; simp only [fo]; omega)]
 
 theorem region_eq : regionDL fnL [] = [(@LO@, @LEN@)] := by decide +kernel
 
 theorem region_mem (pc : Word) :
     (regionDL fnL []).mem pc ↔ (pc - @LO@).toNat < @LEN@ := by
-  rw [region_eq]; simp [Shared.Dom.mem]
+  rw [region_eq]; exact dom_mem_single
 
 theorem hfetch (pc : Word) (h : ¬ (regionDL fnL []).mem pc) : imgL.fetch pc = imgR.fetch pc := by
-  rw [region_mem] at h
-  rw [fetchL, fetchR]
-  by_cases he : pc = @PREV@
-  · subst he; exact fetch_before
-  by_cases ha : aligned pc 2
-  · apply fetchG_congr
-    intro k hk
-    apply getL_getR
-    simp only [aligned] at ha
-    intro ⟨h1, h2⟩
-    have hb : ((pc - @BASE@).toNat) + k < @JHI@ := h2
-    apply h
-    bv_omega
-  · simp [fetchG, ha]
+  rw [region_eq] at h; rw [fetchL, fetchR]
+  exact fetchG_eq_outside (JLO := @JLO@) (len := @LEN@) (by decide) (by decide) (by decide)
+    (by decide) (fun _ hj => getL_getR hj) fetch_before pc h
 
 theorem seg_text (x : Word) (h1 : @BASE@ ≤ x.toNat) (h2 : x.toNat < @BASE@ + @TS@) :
     elfL.segmentAt x = some textSeg :=
   segmentAt_of_covers (elf := elfL) (show segCovers linux4K textSeg @BASE@ (@BASE@ + @TS@) segs = true by
     decide +kernel) x h1 h2
 
-theorem bytesR_size : elfR.bytes.size = @FS@ := by
-  show (bytesL.data.toList.take fo ++ candBytes ++ bytesL.data.toList.drop (fo + candBytes.length)).toArray.size = _
-  have := bytesL_size
-  have hl : bytesL.data.toList.length = bytesL.size :=
-    (by simp : bytesL.data.toList.length = bytesL.data.size).trans rfl
-  simp only [List.size_toArray, List.length_append, List.length_take, List.length_drop, hl, this,
-    candBytes_length]
-  decide
+theorem bytesR_size : elfR.bytes.size = @FS@ := (patch_size hs).trans bytesL_size
 
 theorem page_eq : elfL.page = linux4K := rfl
 
@@ -146,12 +118,8 @@ theorem byteL (i : Nat) (hi : i < @TS@) :
     (by show _ ≤ bytesL.size; rw [bytesL_size]; decide) hi
 
 theorem seg_textR (x : Word) (h1 : @BASE@ ≤ x.toNat) (h2 : x.toNat < @BASE@ + @TS@) :
-    elfR.segmentAt x = some textSeg := by
-  have h := seg_text x h1 h2
-  unfold Elf.segmentAt at h ⊢
-  rw [show elfL.segments = segs from rfl, page_eq] at h
-  rw [show elfR.segments = segs from rfl, show elfR.page = linux4K from rfl]
-  exact h
+    elfR.segmentAt x = some textSeg :=
+  (patchElf_segmentAt elfL fo candBytes x).trans (seg_text x h1 h2)
 
 theorem byteR (i : Nat) (hi : i < @TS@) :
     elfR.byte (@BASE@ + BitVec.ofNat 64 i) =
@@ -160,19 +128,6 @@ theorem byteR (i : Nat) (hi : i < @TS@) :
     (fun x h1 h2 => seg_textR x h1 h2) rfl (by decide)
     (by rw [show elfR.page = linux4K from rfl]; decide) (by rw [show elfR.page = linux4K from rfl]; decide)
     (by decide) (by rw [bytesR_size]; decide) hi
-
-/-- The code image is loaded: each image byte is in the process's initial memory. -/
-def Loaded (img : RV64Mixed.Image) (s : RV64Mixed.State) : Prop :=
-  ∀ i (h : i < img.bytes.size), s.integer.mem (img.base + BitVec.ofNat 64 i) = img.bytes[i]
-
-theorem loaded_of {elf : Elf} {img : RV64Mixed.Image} {input : Linux.Input} {ch : LinuxRV64.Choice}
-    {fp : NoCompiler.Reg → Word}
-    (hb : ∀ i, i < img.bytes.size → elf.byte (img.base + BitVec.ofNat 64 i) = img.bytes[i]?) :
-    Loaded img (initM elf input ch fp) := by
-  intro i h
-  show (elf.byte _).getD _ = _
-  rw [hb i h, Array.getElem?_eq_getElem h]
-  rfl
 
 theorem imgL_size : imgL.bytes.size = @TS@ :=
   textImage_size _ _ _ _ (by show _ ≤ bytesL.size; rw [bytesL_size]; decide)
@@ -185,7 +140,7 @@ theorem patch_ok : patchOkB elfL fo @LEN@ @LO@ = true := by decide +kernel
 /-- The replaced code bytes. -/
 abbrev Z (x : Word) : Prop := inRegion @LO@ @HI@ x.toNat = true
 
-theorem entry_eq : elfL.entry = elfR.entry := rfl
+theorem entry_eq : elfL.entry = elfR.entry := (patchElf_entry elfL fo candBytes).symm
 
 theorem same_bytes (x : Word) (hx : ¬ Z x) : elfL.byte x = elfR.byte x := by
   refine byte_patch (candBytes_length ▸ patch_ok) hs x ?_

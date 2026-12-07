@@ -62,6 +62,43 @@ pub struct ExpectedStatement {
     pub guarantees: Guarantees,
 }
 
+/// The header of a `nocompiler export` file.
+pub const EXPORT_HEADER: &str = "-- nocompiler-export: ";
+
+/// The files a `nocompiler export` file records in its first line (`EXPORT_HEADER` and a JSON
+/// object with `elf` and `candidate`, each `{path, sha256}` or null), with the recorded hashes;
+/// none for another file.
+pub fn export_artifacts(source: &[u8]) -> Result<Vec<Artifact>, String> {
+    let first = source.split(|&b| b == b'\n').next().unwrap_or_default();
+    let Some(rest) = std::str::from_utf8(first)
+        .ok()
+        .and_then(|l| l.strip_prefix(EXPORT_HEADER))
+    else {
+        return Ok(vec![]);
+    };
+    let v: serde_json::Value = serde_json::from_str(rest).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for (key, role) in [("elf", "original_elf"), ("candidate", "candidate")] {
+        match &v[key] {
+            serde_json::Value::Null => {}
+            a => {
+                let (Some(path), Some(sha)) = (a["path"].as_str(), a["sha256"].as_str()) else {
+                    return Err(format!("{key}: expected {{path, sha256}}"));
+                };
+                out.push(Artifact {
+                    role: role.into(),
+                    path: path.into(),
+                    sha256: sha.into(),
+                });
+            }
+        }
+    }
+    if out.is_empty() {
+        return Err("no elf".into());
+    }
+    Ok(out)
+}
+
 /// The source of `NcCheck.Expected`.
 pub fn expected_source(e: &ExpectedStatement) -> String {
     let mut s = String::from("import Lean\n");
@@ -163,6 +200,29 @@ pub fn check(req: &CheckRequest) -> ProofReport {
             return report;
         }
     };
+    // A `nocompiler export` file: the files it was exported from must be unchanged.
+    match export_artifacts(&source) {
+        Ok(found) => {
+            if let Some(a) = found.iter().find(|a| !a.unchanged()) {
+                report.fail(
+                    Reason::InvalidInput,
+                    format!(
+                        "export binding: {} ({}) is not the file exported (sha256 {})",
+                        a.path.display(),
+                        a.role,
+                        a.sha256
+                    ),
+                );
+                return report;
+            }
+            artifacts.extend(found);
+            report.artifacts = artifacts.clone();
+        }
+        Err(e) => {
+            report.fail(Reason::InvalidInput, format!("export header: {e}"));
+            return report;
+        }
+    }
     let temp = match lean_runtime::workspace("nocompiler-check-", None) {
         Ok(t) => t,
         Err(e) => {
@@ -254,6 +314,27 @@ pub fn check(req: &CheckRequest) -> ProofReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn export_header() {
+        assert!(export_artifacts(b"import X\n").unwrap().is_empty());
+        let dir = std::env::temp_dir().join(format!("nc-export-header-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let elf = dir.join("a.elf");
+        std::fs::write(&elf, b"elf").unwrap();
+        let sha = crate::artifact::sha256_hex(b"elf");
+        let src = format!(
+            "{EXPORT_HEADER}{}\nimport X\n",
+            serde_json::json!({"version": 1, "elf": {"path": elf, "sha256": sha}, "candidate": null})
+        );
+        let a = export_artifacts(src.as_bytes()).unwrap();
+        assert_eq!(a.len(), 1);
+        assert!(a[0].unchanged());
+        std::fs::write(&elf, b"changed").unwrap();
+        assert!(!a[0].unchanged());
+        assert!(export_artifacts(format!("{EXPORT_HEADER}{{}}\n").as_bytes()).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn expected_source_defines_the_statement() {

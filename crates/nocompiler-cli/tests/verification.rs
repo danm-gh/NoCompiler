@@ -157,15 +157,15 @@ fn regrouped_commands_and_their_aliases() {
     }
     // Hidden aliases are not listed but still parse.
     let top = help(&["--help"]);
-    assert!(!top.contains("verify "), "{top}");
-    assert!(!top.contains("replace"), "{top}");
+    assert!(!top.contains("\n  verify "), "{top}");
+    assert!(!top.contains("\n  replace "), "{top}");
     let equiv = help(&["equiv", "prove", "--help"]);
     for option in ["--scope", "--property", "--function"] {
         assert!(equiv.contains(option), "{option}\n{equiv}");
     }
     help(&["replace", "prove", "--help"]);
     help(&["replace", "export", "--help"]);
-    assert!(!help(&["safe", "--help"]).contains("link"));
+    assert!(!help(&["safe", "--help"]).contains("\n  link "));
     help(&["verify", "--help"]);
     help(&["safe", "link", "--help"]);
     help(&["safe", "skeleton", "--help"]);
@@ -181,6 +181,12 @@ fn regrouped_commands_and_their_aliases() {
     let result = report(&nc(&["proof", "export", "a.elf"], 3));
     assert_eq!(result["status"], "not-established");
     let result = report(&nc(&["proof", "export", "missing.elf:f", "c.s"], 3));
+    assert_eq!(result["reason"], "invalid-input");
+    // `export` writes one Lean file: it needs `-o`, and a readable ELF.
+    nc(&["export", "a.elf:f"], 2);
+    let result = report(&nc(&["export", "missing.elf:f", "-o", "Gen.lean"], 3));
+    assert_eq!(result["reason"], "invalid-input");
+    let result = report(&nc(&["export", "missing.elf:f", "-o", "1x.lean"], 3));
     assert_eq!(result["reason"], "invalid-input");
     nc(
         &[
@@ -230,9 +236,37 @@ fn regrouped_commands_and_their_aliases() {
     assert_eq!(result["status"], "invalid-input");
 }
 
+/// Whether `lake` runs and the Lean library is built. Tests that ask Lean skip without them
+/// (the Rust-only `test` CI job), unless NOCOMPILER_REQUIRE_LEAN or
+/// NOCOMPILER_REQUIRE_SAFETY_ORACLES is set: a job with Lean must not skip.
+fn lean_ready(test: &str) -> bool {
+    let lean = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean");
+    let lake = Command::new("lake")
+        .current_dir(&lean)
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    let built = lean.join(".lake/build/lib/lean/NoCompiler.olean").is_file();
+    let reason = match (lake, built) {
+        (true, true) => return true,
+        (false, _) => "cannot run lake --version",
+        (true, false) => "the Lean library is not built",
+    };
+    assert!(
+        std::env::var_os("NOCOMPILER_REQUIRE_LEAN").is_none()
+            && std::env::var_os("NOCOMPILER_REQUIRE_SAFETY_ORACLES").is_none(),
+        "{test}: {reason}"
+    );
+    eprintln!("SKIPPED {test}: {reason}");
+    false
+}
+
 /// `proof check` reports `proved` only for a theorem Lean accepts with the standard axioms.
 #[test]
 fn proof_check_audits_axioms() {
+    if !lean_ready("proof_check_audits_axioms") {
+        return;
+    }
     let dir = Temp::new("proof-check");
     let good = dir.path("Good.lean");
     std::fs::write(&good, "theorem good : 1 + 1 = 2 := rfl\n").unwrap();
@@ -304,6 +338,9 @@ fn safe_check_warns_about_an_unsatisfiable_precondition() {
 
 #[test]
 fn thumb_safe_check_accept_reject_and_prove() {
+    if !lean_ready("thumb_safe_check_accept_reject_and_prove") {
+        return;
+    }
     let dir = Temp::new("thumb-safe");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let example = root.join("examples/typed/thumb/copy_pair.lean");
@@ -381,6 +418,9 @@ fn thumb_safe_check_accept_reject_and_prove() {
 
 #[test]
 fn thumb_safe_link_exports_kernel_point_certificates() {
+    if !lean_ready("thumb_safe_link_exports_kernel_point_certificates") {
+        return;
+    }
     let dir = Temp::new("thumb-link");
     let caller = dir.path("caller.s");
     let callee = dir.path("callee.s");
@@ -501,6 +541,9 @@ bx lr
 
 #[test]
 fn thumb_equiv_prove_elf32_and_asm() {
+    if !lean_ready("thumb_equiv_prove_elf32_and_asm") {
+        return;
+    }
     let dir = Temp::new("thumb-equiv");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let m4 = root.join("fixtures/armv7em/kernels-cortex-m4.elf");
@@ -1103,4 +1146,50 @@ fn safety_oracles_aarch64() {
     let report = oracle.prove(false, 0);
     assert_eq!(report["proof_attempt"]["status"], "proved");
     safety_evidence(&report, "answer", "total", "meets_answer", "Meets code");
+}
+
+/// T3: `nocompiler export` writes one Lean file with the ELF binding, without any checker.
+#[test]
+fn export_writes_definitions_and_the_binding() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let elf = root.join("examples/deploy/rv64-add3_l.elf");
+    let temp = Temp::new("export");
+    let one = temp.0.join("Add3.lean");
+    let r = report(&nc(
+        &[
+            "export",
+            &format!("{}:add3", elf.display()),
+            "-o",
+            one.to_str().unwrap(),
+        ],
+        0,
+    ));
+    assert_eq!(r["status"], "exported");
+    assert_eq!(r["binding"], "Add3.binding");
+    let text = std::fs::read_to_string(&one).unwrap();
+    assert!(text.starts_with("-- nocompiler-export: {"), "{text}");
+    assert!(
+        text.contains("def codeL : Code := ⟨0x100078#64, #["),
+        "{text}"
+    );
+    assert!(
+        text.contains("theorem binding : bindB imgL codeL = true"),
+        "{text}"
+    );
+    // Without `:FUNC`: every function symbol, in its own namespace.
+    let all = temp.0.join("All.lean");
+    let r = report(&nc(
+        &[
+            "export",
+            elf.to_str().unwrap(),
+            "-o",
+            all.to_str().unwrap(),
+            "--namespace",
+            "Add3All",
+        ],
+        0,
+    ));
+    assert_eq!(r["functions"][0]["namespace"], "Add3All.add3");
+    let text = std::fs::read_to_string(&all).unwrap();
+    assert!(text.contains("namespace add3"), "{text}");
 }
