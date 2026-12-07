@@ -1,5 +1,6 @@
 import Unzip.Prog.Final
 import Unzip.Prog.Frame
+import Unzip.Prog.ProfAll
 
 /-!
 # unzip, the whole process
@@ -191,9 +192,10 @@ structure PHyps (svc : Arm64.State → Arm64.State) (l0 : Arm64.State) : Prop wh
   /-- `.text`'s obligations (`Rel.lean`: H-miss, H-exit, H-cfi, H-crc-loop) over the states the
       process reaches. -/
   text : Hyps (G svc l0)
-  /-- H-step (original): in `.text` the original executes an instruction of the profile without
-      a fault. -/
-  step : ∀ l, G svc l0 l → inL l → ∃ l', SW l l'
+  /-- H-nofault (original): in `.text` the original's machine step does not fault (its status
+      stays `Running`). That every word there is an instruction of the profile is checked by the
+      kernel (`prof_text`). -/
+  nofault : ∀ l l', G svc l0 l → inL l → A64.HwStep svc l l' → l'.status = .Running
   /-- H-libc (environment): an excursion outside `.text` from two states the same but x9, x10
       and crc32's bytes ends in two such states, with both `.text`s still in memory. -/
   env : ∀ l r, G svc l0 l → Env l → Out l r → CodeIn cWR r.mem →
@@ -223,7 +225,44 @@ theorem inL_iff {l : Arm64.State} : inL l ↔ inText l.pc = true ∧ running l :
   change (inText l.pc = true ∧ decide (l.status = .Running) = true) ↔ _
   simp
 
-/-- A machine run inside a context segment is a lowered run (H-step: the original can step). -/
+theorem instrOk_top {i : Arm64.Instr} {s : Arm64.State} (h : A64.access i s ≠ .none) :
+    A64.InstrOk (Shared.Perm.top 64) i s := by
+  unfold A64.InstrOk
+  split
+  · rename_i e; exact h e
+  · trivial
+  · exact Shared.Perm.top_canRead _ _
+  · exact Shared.Perm.top_canWrite _ _
+
+/-- In `.text`, a machine step that does not fault is the original's lowered step: the word is an
+    instruction of the profile (`prof_text`), in memory (`CodeIn`). -/
+theorem sw_of_hw {l l' : Arm64.State} (hc : CodeIn cWL l.mem) (hin : inL l)
+    (hs : A64.HwStep svc l l') (hr : l'.status = .Running) : SW l l' := by
+  obtain ⟨ht, hrun⟩ := inL_iff.mp hin
+  by_cases ha : l.pc.toNat % 4 = 0
+  · obtain ⟨i, hi, hp⟩ := prof_text ht ha
+    have hne := access_ne_of_prof hp l
+    have he : l' = A64.exec i l := by
+      cases hs with
+      | up h _ =>
+        cases h with
+        | exec _ hf => rw [fetchMem_of hc hi] at hf; cases hf; exact exec_svc hne svc
+        | halt _ hf => rw [fetchMem_of hc hi] at hf; cases hf
+      | ext _ hf => rw [fetchExt_of hc hi] at hf; cases hf
+    subst he
+    refine ⟨i, hi, instrOk_top hne, ?_⟩
+    change A64.Lower.execute i l = some (A64.exec i l)
+    unfold A64.Lower.execute
+    rw [if_pos ⟨hrun, hr⟩]
+  · exfalso
+    cases hs with
+    | up h _ =>
+      cases h with
+      | exec _ hf => simp [A64.fetchMem, ha] at hf
+      | halt _ _ => simp at hr
+    | ext _ hf => simp [A64.fetchExt, ha] at hf
+
+/-- A machine run inside a context segment is a lowered run (H-nofault). -/
 theorem runL {l0 : Arm64.State} (h : PHyps svc l0) {DL : Arm64.State → Prop}
     (sub : ∀ u, DL u → inL u) {l l' : Arm64.State} (run : Run (A64.HwStep svc) DL l l') :
     G svc l0 l → Run SW DL l l' := by
@@ -231,8 +270,7 @@ theorem runL {l0 : Arm64.State} (h : PHyps svc l0) {DL : Arm64.State → Prop}
   | done hn => intro _; exact .done hn
   | step hin hs _ ih =>
     intro g
-    obtain ⟨t, ht⟩ := h.step _ g (sub _ hin)
-    have hs' := ctx_of_hw g.2 ht hs
+    have hs' := sw_of_hw g.2 (sub _ hin) hs (h.nofault _ _ g (sub _ hin) hs)
     exact .step hin hs' (ih (G.closed l0 _ _ g hs'))
 
 /-- A lowered run of the patched program is a machine run, `.text` staying in memory. -/
