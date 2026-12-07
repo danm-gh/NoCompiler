@@ -6,8 +6,9 @@
 //!   `A64.Rel.infer`: loop-head cuts, symbolic samples, affine invariants, Houdini), its check, the
 //!   reasons of a rejection (`A64.Rel.explain`).
 //! * Stage 2: the theorem `A64.Rel.PartialEquiv codeL DL eL codeR DR eR (A64.Rel.Pre cert) …`,
-//!   by `decide +kernel` (`--kernel`, with a table of refutation certificates, each its own
-//!   theorem) or `native_decide`.
+//!   by the library tactics (`NoCompiler.Tactic`: `nocompiler_table`, one kernel check per entry of
+//!   the table of refutation certificates, `nocompiler_kernel`, `nocompiler_check`), each part in
+//!   the kernel (`--kernel`) or by `native_decide` (`set_option nocompiler.native true`).
 //!
 //! Nothing here is trusted: the verdict is a Lean theorem whose axioms are checked.
 
@@ -135,7 +136,7 @@ fn code_def(name: &str, s: &Side) -> String {
 
 fn header(l: &Side, r: &Side) -> String {
     let mut h = String::from(
-        "import NoCompiler.A64.Rel.Infer\nimport NoCompiler.A64.Rel.SigPre\nimport NoCompiler.A64.Rel.DagRun\nimport NoCompiler.A64.Sound.Main\n",
+        "import NoCompiler.A64.Rel.Infer\nimport NoCompiler.A64.Rel.SigPre\nimport NoCompiler.A64.Rel.DagRun\nimport NoCompiler.A64.Sound.Main\nimport NoCompiler.Tactic\n",
     );
     h += "set_option maxRecDepth 200000\nset_option maxHeartbeats 0\n";
     if typed(l, r) {
@@ -166,7 +167,12 @@ fn prove_cert(
     tmp: &Path,
     res: &mut Map<String, Value>,
 ) -> Result<u8, String> {
-    let mut thms = String::new();
+    // the library tactics check each part in the kernel, or by `native_decide` in native mode
+    let mut thms = if o.kernel {
+        String::new()
+    } else {
+        "set_option nocompiler.native true\n".to_string()
+    };
     // with unary facts at the cuts (typed leaf pairs): `checkU`, whose entry condition `PreU`
     // the typed checkers discharge (`equiv_of_sigU`)
     let (chk, chk_v, pre_t, snd, snd_v) = if uni {
@@ -192,38 +198,22 @@ fn prove_cert(
             thms += &format!("def ref_{k} : List (Tm × Bool) × List Typed.Cert := {e}\n");
         }
         thms += &format!("\ndef cert : Cert := {main}\n\n");
-        for k in 0..ents.len() {
-            thms += &format!(
-                "theorem tab_{k} : refCheck ref_{k}.1 ref_{k}.2 = true := by decide +kernel\n"
-            );
-        }
-        let tab = if ents.is_empty() {
-            "trivial".to_string()
-        } else {
-            let mut v: Vec<String> = (0..ents.len()).map(|k| format!("tab_{k}")).collect();
-            v.push("trivial".into());
-            format!("⟨{}⟩", v.join(", "))
-        };
         thms += &format!(
-            "theorem tab_ok : TableOk cert.table := {tab}\n\
-             theorem rel_ok : {chk_v} codeL DL eL codeR DR eR cert = true := by decide +kernel\n\
+            "theorem tab_ok : TableOk cert.table := by nocompiler_table\n\
+             theorem rel_ok : {chk_v} codeL DL eL codeR DR eR cert = true := by nocompiler_kernel\n\
              theorem partial_equiv : A64.Rel.PartialEquiv codeL DL eL codeR DR eR {pre_t}\n    \
              (A64.Rel.obsOf cert) := {snd_v} rel_ok tab_ok\n"
         );
     } else {
         thms += &format!(
             "@[irreducible] def cert : Cert := {cert}\n\n\
-             theorem rel_ok : {chk} codeL DL eL codeR DR eR cert = true := by native_decide\n\
+             theorem rel_ok : {chk} codeL DL eL codeR DR eR cert = true := by nocompiler_kernel\n\
              theorem partial_equiv : A64.Rel.PartialEquiv codeL DL eL codeR DR eR {pre_t}\n    \
              (A64.Rel.obsOf cert) := {snd} rel_ok\n"
         );
     }
     if typed(l, r) {
-        let dec = if o.kernel {
-            "decide +kernel"
-        } else {
-            "native_decide"
-        };
+        let dec = "nocompiler_kernel";
         let (uni_thms, total, total_left) = if uni {
             (
                 format!(
@@ -248,8 +238,8 @@ theorem leafR : A64.Rel.typedLeafOk fnR codeR = true := by {dec}
         };
         thms += &format!(
             "
-theorem chkL : fnL.check codeL = true := by {dec}
-theorem chkR : fnR.check codeR = true := by {dec}
+theorem chkL : fnL.check codeL = true := by nocompiler_check
+theorem chkR : fnR.check codeR = true := by nocompiler_check
 theorem pre_ok : A64.Rel.sigPreOk2 sigL sigR cert.pre = true := by {dec}
 theorem outs_ok : A64.Rel.outsOk sigL sigR cert = true := by {dec}
 {uni_thms}
@@ -420,16 +410,16 @@ end RelCheck
     let hints = crate::prove::rel_line(&r1.out, "hints")
         .unwrap_or("[]")
         .to_string();
-    let dec = if o.kernel {
-        "decide +kernel"
+    let native = if o.kernel {
+        ""
     } else {
-        "native_decide"
+        "set_option nocompiler.native true\n"
     };
     let stage2 = format!(
-        "{}{c0}
+        "{}{native}{c0}
 def C : A64.Rel.Dag.DAGCert := {{ C0 with hints := {hints} }}
 
-theorem dag_ok : A64.Rel.Dag.dagCheckA codeL DL eL codeR DR eR C = true := by {dec}
+theorem dag_ok : A64.Rel.Dag.dagCheckA codeL DL eL codeR DR eR C = true := by nocompiler_kernel
 
 /-- Any two finished runs from the same entry state where the regions are disjoint end at the
     same place with the same results, callee-saved registers and memory outside the zone. -/
