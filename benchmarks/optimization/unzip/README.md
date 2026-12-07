@@ -71,7 +71,19 @@ Files in `lean/` (library `UnzipProof`, not a default target):
 | `Unzip/Glue.lean` | `TableOk`, `byte_step`, a doubleword load as eight bytes |
 | `Unzip/Equiv.lean` | the relation, the five segments, `RelSim`, determinism of the rewrite, the theorems |
 
-Build: `cd lean && lake build Unzip.Equiv` (a few seconds once `NoCompiler` is built; under 1 GB).
+| `Unzip/ElfRead.lean`, `Unzip/Elf.lean` | the two linked files read by the kernel: both parse (`Image.parse`), hold `codeL`/`codeR` at `0x21cb0c` (`Image.rvBind`, hence `Code.LoadedA`), and differ only in crc32's 292 bytes; `crc32_elf` |
+
+**In the linked files** (`Unzip/Elf.lean`, `crc32_elf`): both ELF files parse and hold, at `0x21cb0c`, the two
+crc32s the region theorem is about. They are byte-identical except crc32's bytes (file offset `0xcb0c`, 292
+bytes). The patched region refines the original's in the form `Core.RegionRefines` takes in a replacement.
+`def_binary` cannot do this binding for a 178 KB file within 8 GB: the kernel computes the length of the whole
+flattened file at every byte access. `ElfRead.lean` restates `decode`/`valid`/`bindCheck` over a byte reader,
+equal to upstream's by `rfl`, so the reads go through the tree.
+
+Build: `cd lean && lake build Unzip.Equiv` (a few seconds once `NoCompiler` is built; under 1 GB). `Unzip.Elf`
+first needs the two files: `lean/elf.sh` copies them from the build (`build.sh`, `patch.py`) into `lean/elf/`
+(not committed). It takes about 20 s and under 4 GB. The proofs fail on other files; the ones used have
+sha256 `d93ee0b6…cfb490` (original) and `993f83a9…71b340` (patched).
 
 ## Performance is modeled, not measured
 

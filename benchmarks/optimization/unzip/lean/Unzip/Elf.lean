@@ -117,3 +117,67 @@ theorem loaded {m : Arm64.Memory} (h : Image.Holds image 0 (A64.Rel.view m))
 end Patched
 
 end NoCompiler.Unzip.Elf
+
+/-! ## The patch is in place -/
+
+namespace NoCompiler.Unzip.Elf
+open NoCompiler NoCompiler.Rel.ReplaceMixedElf
+
+/-- The two files' 8-byte leaves agree except leaves `0x1961 ..< 0x1986` (bytes `0xcb08 ..< 0xcc30`,
+    which cover crc32's 292 bytes at file offset `0xcb0c`). -/
+theorem same_leaves : ElfRead.sameExcept 15 Orig.tree Patched.tree 0 0x1961 0x1986 = true := by
+  decide +kernel
+
+theorem same_head : ∀ i, i < 4 → getP 15 Orig.tree (0xcb08 + i) = getP 15 Patched.tree (0xcb08 + i) := by
+  decide +kernel
+
+/-- **The patched file is the original outside crc32**: every byte of the file except the 292 at
+    file offset `0xcb0c` (`0x21cb0c ..< 0x21cc30` in memory) is the same. -/
+theorem same_outside (i : Nat) (out : i < 0xcb0c ∨ 0xcc30 ≤ i) :
+    Orig.bytes.data[i]? = Patched.bytes.data[i]? := by
+  have h1 : Orig.bytes.data[i]? = if i < 178856 then getP 15 Orig.tree i else none :=
+    congrFun Orig.data_fun i
+  have h2 : Patched.bytes.data[i]? = if i < 178856 then getP 15 Patched.tree i else none :=
+    congrFun Patched.data_fun i
+  rewrite [h1, h2]
+  by_cases hs : i < 178856
+  · simp only [hs, ↓reduceIte]
+    by_cases hh : 0xcb08 ≤ i ∧ i < 0xcb0c
+    · have := same_head (i - 0xcb08) (by omega)
+      rwa [show 0xcb08 + (i - 0xcb08) = i by omega] at this
+    · exact ElfRead.sameExcept_get 15 _ _ 0 _ _ same_leaves i (by omega) (by omega)
+  · simp only [hs, ↓reduceIte]
+
+end NoCompiler.Unzip.Elf
+
+/-! ## The region in the linked files -/
+
+namespace NoCompiler.Unzip.Elf
+open NoCompiler NoCompiler.Deployment NoCompiler.Unzip.Code
+
+/-- The region contract: the same state at the region entry, meeting `Pre`; at the exits the
+    observations of `obs` agree. -/
+def contract : Core.RegionContract Arm64.State where
+  Rin s t := s = t ∧ Pre s
+  Rout s _ l r := obs.Eq s l r
+
+/-- **The patched region refines the original's** (`Core.RegionRefines`): the form a region
+    proof takes in a replacement (`Rel/Replacement`). -/
+theorem crc32_regionRefines : Core.RegionRefines SL SR (A64.InD DL) (A64.InD DR) contract := by
+  rintro s t ⟨rfl, h⟩
+  refine ⟨fun _ sL sR _ runL runR => crc32_region_equiv s sL sR h runL runR, fun totL => ?_⟩
+  exact Core.Exec.mono (fun _ _ => trivial) (crc32_region_refines h totL)
+
+/-- **In the linked files**: both ELF files parse and hold, at `0x21cb0c`, the two crc32s the
+    region theorem is about; they differ only in crc32's bytes; and the patched region refines
+    the original's. -/
+theorem crc32_elf :
+    (Image.parse Orig.bytes = some Orig.image ∧ Image.rvBind Orig.image 0x21cb0c codeL = true) ∧
+    (Image.parse Patched.bytes = some Patched.image ∧
+      Image.rvBind Patched.image 0x21cb0c codeR = true) ∧
+    (∀ i, (i < 0xcb0c ∨ 0xcc30 ≤ i) → Orig.bytes.data[i]? = Patched.bytes.data[i]?) ∧
+    Core.RegionRefines SL SR (A64.InD DL) (A64.InD DR) contract :=
+  ⟨⟨Orig.parsed, Orig.binding⟩, ⟨Patched.parsed, Patched.binding⟩, same_outside,
+    crc32_regionRefines⟩
+
+end NoCompiler.Unzip.Elf

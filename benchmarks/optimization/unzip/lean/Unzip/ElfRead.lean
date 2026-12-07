@@ -100,4 +100,29 @@ theorem le_tree (d sz : Nat) (t : PTree d) : ∀ n o, Image.le (treeBytes d sz t
   | n + 1, o => by
     simp only [Image.le, leT, treeBytes_get, le_tree d sz t n (o + 1)]
 
+/-- Leaves `k ..` of `a` and `b` agree, except leaves in `[lo, hi)`. -/
+def sameExcept : (d : Nat) → PTree d → PTree d → Nat → Nat → Nat → Bool
+  | 0, a, b, k, lo, hi => decide (lo ≤ k ∧ k < hi) || Nat.beq a b
+  | d + 1, a, b, k, lo, hi => sameExcept d a.1 b.1 k lo hi && sameExcept d a.2 b.2 (k + 2 ^ d) lo hi
+
+/-- **Bytes outside the excepted leaves agree.** -/
+theorem sameExcept_get : ∀ (d : Nat) (a b : PTree d) (k lo hi : Nat), sameExcept d a b k lo hi = true →
+    ∀ i, i < 8 * 2 ^ d → (k + i / 8 < lo ∨ hi ≤ k + i / 8) → getP d a i = getP d b i
+  | 0, a, b, k, lo, hi, h, i, hi', out => by
+    have hk : i / 8 = 0 := by omega
+    simp only [sameExcept, Bool.or_eq_true, decide_eq_true_eq] at h
+    rcases h with h | h
+    · omega
+    · have e : a = b := Nat.eq_of_beq_eq_true h
+      subst e; rfl
+  | d + 1, a, b, k, lo, hi, h, i, hi', out => by
+    simp only [sameExcept, Bool.and_eq_true] at h
+    simp only [getP]
+    have hp : 2 ^ (d + 1) = 2 * 2 ^ d := by rw [Nat.pow_succ]; omega
+    split
+    · exact sameExcept_get d a.1 b.1 k lo hi h.1 i (by omega) out
+    · refine sameExcept_get d a.2 b.2 (k + 2 ^ d) lo hi h.2 (i - 8 * 2 ^ d) (by omega) ?_
+      have : (i - 8 * 2 ^ d) / 8 = i / 8 - 2 ^ d := by omega
+      omega
+
 end NoCompiler.Unzip.ElfRead
