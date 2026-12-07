@@ -150,6 +150,30 @@ inductive CertMode where
   | table (t : List (Constr × Nat × List Nat × List Cert)) (splits : List (Constr × Nat × List (Option Nat)) := []) (oks : List Constr := [])
   deriving DecidableEq, Repr
 
+/-- `Ψ ⊢ ψ` under every valuation: the entailment a residual obligation states. -/
+def Query.Valid (q : Query) : Prop :=
+  ∀ ι : Val, (∀ h ∈ q.hyps, h.holds ι) → q.goal.holds ι
+
+/-- An entailment proved outside the checker (a residual obligation: by `omega`, `bv_decide`, a
+    lemma, by hand), with its proof. A point's type may carry lemmas (`STy.lemmas`); its
+    entailments then also succeed by a lemma whose goal is the goal and whose hypotheses are
+    among the point's (`STy.byLemma`). The proof is never inspected: the checker computes with
+    the query only. -/
+structure Lemma where
+  query : Query
+  valid : query.Valid
+
+instance : DecidableEq Lemma := fun a b =>
+  decidable_of_iff (a.query = b.query) (by cases a; cases b; simp)
+
+instance : Repr Lemma := ⟨fun l n => reprPrec l.query n⟩
+
+/-- The lemmas of a list of queries, from their proofs (structural, so the kernel evaluates it
+    with the proofs left abstract). -/
+def Lemma.ofValid : (qs : List Query) → (∀ q ∈ qs, q.Valid) → List Lemma
+  | [], _ => []
+  | q :: qs, h => ⟨q, h q (.head _)⟩ :: Lemma.ofValid qs fun q hq => h q (.tail _ hq)
+
 /-- The type of a program point: Γ (a register not listed is `int`), Ψ, C. (Φ, the
     frame depth and tokens come with frames and calls.) -/
 structure STy extends Generic.Typed.Ty Reg where
@@ -161,6 +185,9 @@ structure STy extends Generic.Typed.Ty Reg where
   depth : Nat := 0
   /-- Certificates for this point's entailments (a hint; the types derived from it keep it). -/
   certs : CertMode := .search
+  /-- Entailments proved outside the checker (residual obligations; `Fn.assuming`). The types
+      derived from the point's type keep them. -/
+  lemmas : List Lemma := []
   deriving DecidableEq, Repr
 
 namespace Constr
@@ -643,13 +670,27 @@ def entFull (S : STy) (ψ : Constr) : Bool :=
     the certificates were recorded (`oks`). The checker asks many entailments that fail (its
     heuristics try them), and each one scans and normalizes every fact: cheap compiled, the
     bulk of a kernel check. -/
-def ent (S : STy) (ψ : Constr) : Bool :=
+def entC (S : STy) (ψ : Constr) : Bool :=
   match S.certs with
   | .search => S.entFull ψ
   | .log tag =>
     if S.entFull ψ then dbgTrace s!"ENT {tag} {(repr ψ).pretty 1000000000}" fun _ => true
     else false
   | .table _ _ oks => oks.contains ψ && S.entFull ψ
+
+/-- A conjunct of a hypothesis of Ψ gives `h` up to linear normal form (`coversS`). -/
+def hasHyp (S : STy) (h : Constr) : Bool :=
+  S.hyps.any fun p => p.conjuncts.any (coversS 8 · h)
+
+/-- `Ψ ⊢ ψ` by a lemma of the point (`lemmas`): its goal gives `ψ` and each of its hypotheses
+    is given by a hypothesis of Ψ, both up to linear normal form (`coversS`: `.lt a b`,
+    `.le (a + 1) b`, `b - a ≥ 1` are the same), so a lemma need not spell a hypothesis exactly
+    as the checker's record does. -/
+def byLemma (S : STy) (ψ : Constr) : Bool :=
+  S.lemmas.any fun l => coversS 8 l.query.goal ψ && l.query.hyps.all S.hasHyp
+
+/-- `Ψ ⊢ ψ`: by a lemma of the point, or under the point's certificate mode (`entC`). -/
+def ent (S : STy) (ψ : Constr) : Bool := S.byLemma ψ || S.entC ψ
 
 /-- `a ≡ b (mod 2^64)` under Ψ. -/
 def entEqMod (S : STy) (a b : IExpr) : Bool := a.same b || S.ent (Constr.eqMod a b)
