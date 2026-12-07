@@ -848,6 +848,15 @@ mod report_tests {
         let j = ok.to_json();
         assert_eq!(j["proof"]["theorem"], "chk_f");
         assert_eq!(j["guarantees"]["memory_safety"], true);
+        assert_eq!(j["proof"]["trust"], "kernel");
+        // the default native mode (docs/trust.md): the compiler's axioms, reported as such
+        let native = row_report(
+            "missing.s",
+            row(json!({"function": "f", "result": "proved",
+                "axioms": ["propext", "chk_f._native.native_decide.ax_1_1"]})),
+        );
+        assert!(native.is_proved());
+        assert_eq!(native.to_json()["proof"]["trust"], "native");
         for (bad, reason) in [
             (
                 json!({"function": "f", "result": "proved", "axioms": ["sorryAx"]}),
@@ -858,7 +867,7 @@ mod report_tests {
                 "audit-failed",
             ),
             (
-                json!({"function": "f", "result": "proved", "axioms": ["Lean.ofReduceBool"]}),
+                json!({"function": "f", "result": "proved", "axioms": ["Lean.ofReduceBool", "My.ax"]}),
                 "audit-failed",
             ),
             (json!({"function": "f", "result": "timeout"}), "timeout"),
