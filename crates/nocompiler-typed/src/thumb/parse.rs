@@ -170,6 +170,8 @@ pub enum Instr {
         /// `Some((kind, rn, amount))` for `lsl`/`lsr`/`asr rd, rn, #amount` (`lsl` amounts
         /// `0..32`, `lsr`/`asr` amounts `1..=32`).
         shift_imm: Option<(ShiftKind, u8, u8)>,
+        /// `udiv`/`sdiv`: the model faults on a zero divisor, so these need a divisor proof.
+        divide: bool,
         /// `Some((rn, mask_bits))` for `and rd, rn, #(2^k - 1)` / `uxtb` / `uxth`.
         zero_mask: Option<(u8, u8)>,
     },
@@ -831,6 +833,7 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
             set_flags,
             dsp,
             shift_imm,
+            divide: matches!(mn, "udiv" | "sdiv"),
             zero_mask,
         });
     }

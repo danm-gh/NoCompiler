@@ -1684,6 +1684,23 @@ pub(super) fn function(
                         }
                         state.regs.insert(*rd, value);
                     }
+                    Instr::PureOp {
+                        rd,
+                        set_flags,
+                        dsp: false,
+                        divide: false,
+                        ..
+                    } if *rd < SP || *rd == LR => {
+                        // Any other data-processing result (eor, orr, and, bic, mvn, mul, extends,
+                        // bitfields): a fresh value with no facts. The Lean transfer knows at
+                        // least that much (`Lower.affine`, e.g. `mvn` is `-1 - x`, else a fresh
+                        // word), so Lean's state is a subtype of this point.
+                        let value = Lin::var(names.fresh("x"));
+                        if *set_flags {
+                            state.extra = None;
+                        }
+                        state.regs.insert(*rd, value);
+                    }
                     instr => {
                         let (dest, lowered) = effect(instr).ok_or_else(|| {
                             error(
