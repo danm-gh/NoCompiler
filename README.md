@@ -79,10 +79,7 @@ export PATH="$PWD/target/release:$PATH"
 
 ## 2. Lean 4 Library
 
-The theorems are plain Lean 4 statements about the machine code. `nocompiler_safe` and
-`nocompiler_equiv` take a certificate from the Rust checkers (untrusted), check it in the kernel one
-program point at a time, and leave any goal they cannot decide for you to prove by hand. The
-result depends only on Lean's standard axioms. Full files: [examples/lean](examples/lean).
+Write memory-safety and equivalence theorems about machine code directly in Lean 4 ([examples/lean](examples/lean)).
 
 ```lean
 import NoCompiler.Tactic
