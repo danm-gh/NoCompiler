@@ -54,11 +54,7 @@ noncomputable def imgR : RV64Mixed.Image := textImage elfR.bytes @BASE@ @T0@ @TS
 /-- The original's text bytes, read from the file tree (`treeGet`). -/
 noncomputable def getL : Nat → Option Byte := treeGet @D@ origTree @T0@ @TS@ @FS@
 
-noncomputable def getR (j : Nat) : Option Byte :=
-  if j < @TS@ then
-    (if fo ≤ @T0@ + j ∧ @T0@ + j < fo + @LEN@ then candBytes[@T0@ + j - fo]?
-     else if @T0@ + j < @FS@ then getP @D@ origTree (@T0@ + j) else none).map toByte
-  else none
+noncomputable def getR : Nat → Option Byte := treePatchGet @D@ origTree @T0@ @TS@ @FS@ fo candBytes
 
 theorem imgL_get : (fun j => imgL.bytes[j]?) = getL :=
   textImage_tree_get @D@ origSize origTree @BASE@ @T0@ @TS@
@@ -66,17 +62,14 @@ theorem imgL_get : (fun j => imgL.bytes[j]?) = getL :=
 theorem hs : fo + candBytes.length ≤ elfL.bytes.size := by
   rw [candBytes_length]; show _ ≤ bytesL.size; rw [bytesL_size]; decide
 
-theorem imgR_get : (fun j => imgR.bytes[j]?) = getR := by
-  funext j
-  simp only [imgR, textImage_get, elfR, patchElf]
-  rw [patch_get hs, candBytes_length]
-  simp only [elfL, bytesL, treeBytes_get, origSize_eq, getR]
+theorem imgR_get : (fun j => imgR.bytes[j]?) = getR :=
+  textImage_patch_tree_get (d := @D@) (FS := origSize) hs @BASE@ @T0@ @TS@
 
 theorem fetchL : imgL.fetch = fetchG getL @BASE@ :=
   fetch_textImage_tree @D@ origSize origTree @BASE@ @T0@ @TS@
 
-theorem fetchR : imgR.fetch = fetchG getR @BASE@ := by
-  rw [fetch_eq_fetchG, imgR_get]; rfl
+theorem fetchR : imgR.fetch = fetchG getR @BASE@ :=
+  fetch_textImage_patch_tree (d := @D@) (FS := origSize) hs @BASE@ @T0@ @TS@
 
 theorem bindL : bindB imgL codeL = true := by
   rw [bindB_eq, fetchL]; decide +kernel
@@ -92,8 +85,9 @@ theorem fetch_before : fetchG getL @BASE@ @PREV@ = fetchG getR @BASE@ @PREV@ := 
   decide +kernel
 
 theorem getL_getR {j : Nat} (h : ¬ (@JLO@ ≤ j ∧ j < @JHI@)) : getL j = getR j := by
-  unfold getL getR treeGet
-  rw [if_neg (show ¬ (fo ≤ @T0@ + j ∧ @T0@ + j < fo + @LEN@) by simp only [fo]; omega)]
+  unfold getL getR treeGet treePatchGet
+  rw [if_neg (show ¬ (fo ≤ @T0@ + j ∧ @T0@ + j < fo + candBytes.length) by
+    rw [candBytes_length]; simp only [fo]; omega)]
 
 theorem region_eq : regionDL fnL [] = [(@LO@, @LEN@)] := by decide +kernel
 

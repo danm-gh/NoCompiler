@@ -52,11 +52,7 @@ noncomputable def imgR : RV64Mixed.Image := textImage elfR.bytes 0x100000 0x0 0x
 
 noncomputable def getL : Nat → Option Byte := treeGet 7 origTree 0x0 0xa0 600
 
-noncomputable def getR (j : Nat) : Option Byte :=
-  if j < 0xa0 then
-    (if fo ≤ 0x0 + j ∧ 0x0 + j < fo + 12 then candBytes[0x0 + j - fo]?
-     else if 0x0 + j < 600 then getP 7 origTree (0x0 + j) else none).map toByte
-  else none
+noncomputable def getR : Nat → Option Byte := treePatchGet 7 origTree 0x0 0xa0 600 fo candBytes
 
 theorem imgL_get : (fun j => imgL.bytes[j]?) = getL :=
   textImage_tree_get 7 origSize origTree 0x100000 0x0 0xa0
@@ -64,17 +60,14 @@ theorem imgL_get : (fun j => imgL.bytes[j]?) = getL :=
 theorem hs : fo + candBytes.length ≤ elfL.bytes.size := by
   rw [candBytes_length]; show _ ≤ bytesL.size; rw [bytesL_size]; decide
 
-theorem imgR_get : (fun j => imgR.bytes[j]?) = getR := by
-  funext j
-  simp only [imgR, textImage_get, elfR, patchElf]
-  rw [patch_get hs, candBytes_length]
-  simp only [elfL, bytesL, treeBytes_get, origSize_eq, getR]
+theorem imgR_get : (fun j => imgR.bytes[j]?) = getR :=
+  textImage_patch_tree_get (d := 7) (FS := origSize) hs 0x100000 0x0 0xa0
 
 theorem fetchL : imgL.fetch = fetchG getL 0x100000 :=
   fetch_textImage_tree 7 origSize origTree 0x100000 0x0 0xa0
 
-theorem fetchR : imgR.fetch = fetchG getR 0x100000 := by
-  rw [fetch_eq_fetchG, imgR_get]; rfl
+theorem fetchR : imgR.fetch = fetchG getR 0x100000 :=
+  fetch_textImage_patch_tree (d := 7) (FS := origSize) hs 0x100000 0x0 0xa0
 
 theorem bindL : bindB imgL codeL = true := by
   rw [bindB_eq, fetchL]; decide +kernel
@@ -93,8 +86,9 @@ theorem fetch_before : fetchG getL 0x100000 0x100092 = fetchG getR 0x100000 0x10
   decide +kernel
 
 theorem getL_getR {j : Nat} (h : ¬ (0x94 ≤ j ∧ j < 0xa0)) : getL j = getR j := by
-  unfold getL getR treeGet
-  rw [if_neg (show ¬ (fo ≤ 0x0 + j ∧ 0x0 + j < fo + 12) by simp only [fo]; omega)]
+  unfold getL getR treeGet treePatchGet
+  rw [if_neg (show ¬ (fo ≤ 0x0 + j ∧ 0x0 + j < fo + candBytes.length) by
+    rw [candBytes_length]; simp only [fo]; omega)]
 
 theorem region_eq : regionDL fnL [] = [(0x100094, 12)] := by decide +kernel
 
