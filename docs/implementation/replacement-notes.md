@@ -734,6 +734,13 @@ instructions) without an agreement table. The certificate observes all 31 regist
 - `patchElf elf off bytes` is the candidate ELF.
 - `agm_initial` gives `AgM Z` between the two processes from `Linux.coupled_initial`.
 
+> **2026-12-07:** candidate B2's person proofs (`RelTests/PersonL4`, `PersonL4Hyps`, `PersonL4Full`,
+> `PersonMulti`, `Requant`, `RequantRegion`) were removed, superseded by the fast candidate's
+> `Person.L4FastFull.person_l4_fast_full`. The person proofs now live in
+> `benchmarks/optimization/person/lean` (library `PersonProof`, not a default target); the scans
+> below are `Person.Cfi`, `Person.Hyps`, `Person.Addr`, `Person.Parsed`, stated for the fast
+> candidate's `fnL` (same region and entry). The text below describes B2's proofs as they were.
+
 Test `RelTests/PersonL4` covers person `MultiplyByQuantizedMultiplier`, **candidate B2**: 140 B at
 0x8dbf4, layout only.
 - `person_l4` loads `examples/deploy/person-orig.elf` and its B2 patch.
@@ -749,7 +756,7 @@ Test `RelTests/PersonL4` covers person `MultiplyByQuantizedMultiplier`, **candid
   - H-safe for person's run in the model is no longer refuted by a missing decode. It is still a
     hypothesis (input contract), not checked.
   - The syscall gap is closed by `stepM`.
-- `elfL`'s header fields were written from `readelf`; `RelTests.PersonParsed.elfL_parsed` checks in
+- `elfL`'s header fields were written from `readelf`; `RelTests.PersonParsed.elfL_parsed` (now `Person.Parsed.elfL_parsed`) checks in
   the kernel that the header-only parser (#154) reads exactly them from the file
   (`ElfHeaders.parsedFor`, about 1 s).
 - Negatives:
@@ -869,7 +876,7 @@ Cost of the scan:
   The compressed check would become a structural proof if `decodeCompressed` were not private.
 - `cfiOk_of_walks` assembles walks that cover the text into `cfiOk` at every pc.
 
-Person, `RelTests/PersonCfi`:
+Person, `RelTests/PersonCfi` (now `Person.Cfi`):
 - The text of person-orig is scanned in eight chunks of 48 KB; together they take about 5 minutes.
 - `person_l4_dyn` and `person_prefix_dyn` replace H-cfi with H-dyn.
 - The compiled check found no pc of person's text with a static successor strictly inside
@@ -948,14 +955,14 @@ pointers at system calls); deriving them needs data flow along the original's pa
 which again needs control-flow integrity of the whole program (no jump into the middle of
 `li a7, N; ecall` or of a caller's prologue-to-call path).
 
-Test `RelTests/PersonHyps`: `person_entry` (requant's 35 words, its 18 `auipc ra`+`jalr ra`
+Test `RelTests/PersonHyps` (now `Person.Hyps`, without `person_entry`/`person_sys`): `person_entry` (requant's 35 words, its 18 `auipc ra`+`jalr ra`
 call sites, `freePre`, initial pc outside the region, the strict whole-image scan
 `PersonCfi.scan_strict`; H-dyn and the input contracts H-call and H-callsp) and `person_sys` (the
 input contract H-sysmiss, environment locality). `RelTests/PersonL4Full.person_l4_full`
 is person L4 under input contracts and environment assumptions only (statement audit).
-`RelTests/PersonAddr` is the address-taken scan for person (`addr_scan`, `data_free`).
+`RelTests/PersonAddr` (now `Person.Addr`) is the address-taken scan for person (`addr_scan`, `data_free`).
 
-## 17. person L4 with everything wired (RelTests/PersonL4Full)
+## 17. person L4 with everything wired (RelTests/PersonL4Full, removed; see `Person.L4FastFull`)
 
 `person_l4_full` (total refinement) and `person_prefix_full` (prefixes, no H-term) are about person
 requant, **candidate B2**, on the parsed ELF (`PersonParsed.elfL_parsed`). They combine:
@@ -1033,7 +1040,7 @@ same size and writes the L4 theorem for it (crates/nocompiler-rel/src/l4gen.rs, 
 H-dyn, H-call, H-callsp, H-sp, H-miss-rest, H-sysmiss) and the environment assumption
 (`EnvLocal`, coupling) only; `Elf.l4` is the form with the original hypotheses, `Addr` the
 address-taken scan supporting H-call. The person instance (`--name Person`, region
-`0x8dbf4:0x8dc80`, `examples/rel/requant_b2.s`) reproduces `RelTests/PersonL4Full`.
+`0x8dbf4:0x8dc80`, `examples/rel/requant_b2.s`) reproduced `RelTests/PersonL4Full` (removed 2026-12-07).
 
 The [RV64 C1 batch evaluation](../../benchmarks/equivalence/results/l4-batch.md) records which linked ELF pairs this generator can verify and where the other pairs stop.
 

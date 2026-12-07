@@ -19,7 +19,7 @@ Corpus files under `tests/typed/corpus/` run in `crates/nocompiler-typed/tests/c
 | partial correctness | corpus `pos_partial_loop.s`, `neg_call_partial.s` | `verification.rs` `safety_oracles_rv64` (`MeetsP`) | — |
 | capability transfer | corpus `pos_give_taken.s`, `neg_double_free.s`, `neg_use_after_free.s` | — | — |
 | linked binary | `tests/object.rs`; `verification.rs` `linked_ranges_and_relational_reports` | `lean/RelTests/DeploymentMemoryRV64Sum.lean` | — |
-| deployment (whole process) | — | `lean/RelTests/L4Main.lean`, `PersonL4Full.lean` (`person_l4_full`) | `lean/L4Gen/Caller2Hand/Inc3.lean` (hand region proof in a generated L4 instance) |
+| deployment (whole process) | — | `lean/RelTests/L4Main.lean`, `benchmarks/optimization/person/lean/Person/L4FastFull.lean` (`person_l4_fast_full`, not a default target) | `lean/L4Gen/Caller2Hand/Inc3.lean` (hand region proof in a generated L4 instance) |
 
 ## AArch64
 
@@ -50,4 +50,4 @@ Corpus files under `tests/typed/corpus/` run in `crates/nocompiler-typed/tests/c
 | | RV64 | AArch64 | Thumb-2 |
 | --- | --- | --- | --- |
 | function equivalence (Lean) | `crates/nocompiler-rel/tests/fiat.sh`, `lean/RelTests/SumTotal.lean` | `crates/nocompiler-rel/tests/a64.sh`, `lean/RelTests/A64Basic.lean` | `verification.rs` `thumb_equiv_prove_elf32_and_asm`, `lean/RelTests/Armv7emEquiv.lean` (partial: finished runs) |
-| program / deployment scope (replacement) | `crates/nocompiler-rel/tests/verify.sh`, `lean/RelTests/PersonL4Full.lean` | `lean/RelTests/VerifyL2A64.lean`, `L4MainA64.lean` | `lean/RelTests/ThumbTypedReplacement.lean` |
+| program / deployment scope (replacement) | `crates/nocompiler-rel/tests/verify.sh`, `benchmarks/optimization/person/lean/Person/L4FastFull.lean` | `lean/RelTests/VerifyL2A64.lean`, `L4MainA64.lean` | `lean/RelTests/ThumbTypedReplacement.lean` |

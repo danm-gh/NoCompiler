@@ -65,12 +65,14 @@ With several, a run of region `g` may end directly inside region `h`. Two cases:
 
 Disjointness is therefore needed only up to equality: a region listed twice is harmless.
 
-## Acceptance test: person, requant and ConvPerChannel at once (`RelTests/PersonMulti`)
+## Acceptance test: person, requant and ConvPerChannel at once (removed)
 
-The candidate file is person-orig patched twice: requant by B2 (as `RelTests/PersonL4`), and
-ConvPerChannel (1,948 B at 0x8d3e8) by arbitrary candidate bytes `cb` of that length.
+`RelTests/PersonMulti` (removed 2026-12-07: its ConvPerChannel certificate was a parameter, and
+`refineMM` has generic tests in `RelTests/MixedMulti*`) patched person-orig twice: requant by
+candidate B2, and ConvPerChannel (1,948 B at 0x8d3e8) by arbitrary candidate bytes `cb` of that
+length. The person proofs are now in `benchmarks/optimization/person` (library `PersonProof`).
 
-Kernel-checked for every `cb`:
+It kernel-checked, for every `cb`:
 
 - B2's words are bound in the twice-patched image (`bindF_congr`: the fetches at requant's words
   read no byte of ConvPerChannel).

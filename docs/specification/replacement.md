@@ -209,8 +209,10 @@ Limits:
   instruction writing `sp` otherwise, an unmodelled instruction, or a dynamic jump other than a
   `ret` or an `auipc ra` call met with zone bytes still different makes the generator give up.
 
-**Person Detection** (`RelTests/PersonL4Full.person_l4_full`, requant candidate B2) is a
+**Person Detection** (`Person.L4FastFull.person_l4_fast_full`, requant replaced by the fast
+candidate; benchmarks/optimization/person, library `PersonProof`) is a
 whole-program refinement proved under explicit assumptions: the original-program obligations and
-the environment assumption of §5. A run of the original under qemu-riscv64 checked every one of
+the environment assumption of §5, and the input precondition H-pre (requant's argument
+ranges). A run of the original under qemu-riscv64 checked every one of
 those hypotheses on that single run; that run is evidence that the hypotheses are not vacuous, not
 a proof of them.
