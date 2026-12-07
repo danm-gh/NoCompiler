@@ -551,9 +551,7 @@ pub struct ParseError {
     pub msg: String,
 }
 
-const START_KW: &[&str] = &[
-    "fn", "unsafe", "extern", "partial", "exits", "inv", "join", "with",
-];
+const START_KW: &[&str] = &["fn", "unsafe", "extern", "partial", "inv", "join", "with"];
 
 struct Line<'a> {
     no: usize,

@@ -16,7 +16,10 @@ theorem slt_sgt : relCheck sltL sgtR = true := by decide +kernel
 
 theorem slt_sgt_equiv : Equiv sltL sgtR := equiv_of_check slt_sgt
 
-/-- Rejected: signed and unsigned `<` differ when exactly one operand has bit 31 set. -/
-theorem slt_ult : relCheck sltL ultR = false := by decide +kernel
+/-- Rejected: signed and unsigned `<` differ when exactly one operand has bit 31 set. With
+    `r0 = 0x80000000` and `r1 = 0` the left returns 1 (signed `r0 < r1`) and the right 0 (not
+    unsigned below): `relCheck_false_of_counter`, no refutation search in the kernel. -/
+theorem slt_ult : relCheck sltL ultR = false :=
+  relCheck_false_of_counter (entryState 0x80000000#32 0#32) (by decide +kernel)
 
 end RelTests.Armv7emWrap
