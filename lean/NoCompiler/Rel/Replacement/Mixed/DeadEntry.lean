@@ -487,6 +487,21 @@ theorem refineVSE {cL cR : Code} {D : Dom} {e : Word}
     (stepM_det E imgR _) ⟨.refl _, agV_mono (fun _ _ => rfl) ag0, hcfi.1⟩
     (exec_iff_safe_term.mpr ⟨hsafe, hterm⟩)
 
+/-- **H-sys with dead registers from H-sys**, when no pc of the dead map fetches as `ecall`: at a
+    reached `ecall` every register agrees (`vAt` is everything), so `SysHypM`'s answer, equal but
+    for memory in `Z`, agrees as the dead map allows after it. -/
+theorem sysHypV_of_sysHypM {Z : Word → Prop} {K : DeadMap}
+    (hK : ∀ p ∈ K, imgL.fetch p.1 ≠ some (.ordinary, 0x00000073))
+    (hsys : SysHypM E imgL imgR P s0 Z) : SysHypV E imgL imgR P s0 Z K := by
+  intro l r l' reach _ hf ag st
+  have hv : vAt K l.integer.pc = fun _ => true := by
+    cases hk : K.lookup l.integer.pc with
+    | none => exact vAt_none hk
+    | some ks => exact absurd hf (hK _ (lookup_mem hk))
+  rw [hv] at ag
+  obtain ⟨r', st', ag'⟩ := hsys l r l' reach hf ag st
+  exact ⟨r', st', agV_mono (fun _ _ => rfl) ag'⟩
+
 end
 
 end NoCompiler.Rel.ReplaceMixed
