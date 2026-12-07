@@ -169,7 +169,8 @@ kernel time.
   them (`Ctx.Cert.kv`, 1 111 pcs). At 164 loads `ldr …, [xB, #off]` the address is that page plus
   the offset, and the kernel checks it misses crc32 (`kmissOk`). `CtxK.lean` is `relSimOn` with
   `hmiss` given those known values (one more premise; a copy, the checker is unchanged).
-* H-miss elsewhere: 845 loads are relative to `sp` or `x29`. The stack's place comes from the
+* H-miss elsewhere: the rows' known values are pc-relative constants only (`kvList`), so a page
+  moved by `add` (`adrp; add; ldr`) is not known; following it needs a checker change. 845 loads are relative to `sp` or `x29`. The stack's place comes from the
   kernel, and every prologue moves `sp`, so missing `.text` is the loader's layout plus no stack
   overflow. The other 2 634 load through pointers held in memory or passed in registers (`malloc`,
   libc, `argv`, structure fields). Missing crc32 there is memory safety of unzip and libc. The rows

@@ -11,9 +11,9 @@ compare every byte of `.text` in both files) proves H-bind and gives the two the
 namespace NoCompiler.Unzip.Prog
 
 /-- `unzip_text_elf` without H-bind. -/
-theorem unzip_text_elf_bound := unzip_text_elf hbind
+theorem unzip_text_elf_bound : type_of% (unzip_text_elf hbind) := unzip_text_elf hbind
 
 /-- `unzip_proc_elf` without H-bind. -/
-theorem unzip_proc_elf_bound := unzip_proc_elf hbind
+theorem unzip_proc_elf_bound : type_of% (unzip_proc_elf hbind) := unzip_proc_elf hbind
 
 end NoCompiler.Unzip.Prog
