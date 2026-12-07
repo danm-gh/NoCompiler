@@ -82,6 +82,69 @@ theorem MemOk.store {f : Fn} {E : Env} {m m' : Memory} (h : MemOk f E m) (hf : f
   · rename_i b hk; rw [hk]; exact this
   · cases this
 
+/-- An accepted store address into a held writable capability is the access's number, with
+    room for the `n` bytes below `2^64`. -/
+theorem capForW_bounds {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val}
+    (C : RuleCtx f E P s ι) (h : Holds f E S s ι) {e : IExpr} {n : Nat} {w : Word}
+    (hn : 0 < n) (hw : HasInt ι w e) (hc : f.capForW S e n = true) :
+    (w.toNat : Int) = e.eval ι ∧ (w.toNat : Int) + n ≤ 2 ^ 64 := by
+  unfold Fn.capForW at hc
+  obtain ⟨c, hcm, hc⟩ := List.any_eq_true.1 hc
+  simp only [Bool.and_eq_true] at hc
+  obtain ⟨-, hc⟩ := hc
+  split at hc
+  · rename_i b hk
+    obtain ⟨⟨hg, hlo⟩, hhi⟩ := Generic.Typed.byteAccessCheck_spec.mp hc
+    have hg' := h.ent C.sigOk C.caps hg
+    have hlo' := h.ent C.sigOk C.caps hlo
+    have hhi' := h.ent C.sigOk C.caps hhi
+    obtain ⟨Fo, ho⟩ := h.own
+    have hb : 0 ≤ b.base.eval ι ∧ 0 ≤ b.len.eval ι ∧ b.base.eval ι + b.len.eval ι ≤ 2 ^ 64 := by
+      rcases List.mem_append.1 hcm with hcm | hcm
+      · have hv := h.caps C.sigOk C.caps c hcm
+        simp only [Cap.valid, hk] at hv
+        obtain ⟨h0, hl0, hend, -⟩ := hv hg'
+        exact ⟨h0, hl0, hend⟩
+      · have hv := ho.valid c hcm
+        simp only [Cap.valid, hk] at hv
+        obtain ⟨h0, hl0, hend, -⟩ := hv hg'
+        exact ⟨h0, hl0, hend⟩
+    obtain ⟨h0, hl0, hend⟩ := hb
+    simp only [Constr.holds, Constr.eval, decide_eq_true_eq, IExpr.eval_add, IExpr.eval_lit] at hlo' hhi'
+    have he : (w.toNat : Int) = e.eval ι := hw.toNat_eq (by omega) (by omega)
+    exact ⟨he, by omega⟩
+  · cases hc
+
+/-- 3c (M6): a store the static capabilities' fields keep (`Fn.storeKeeps`) keeps the memory
+    invariant; the fields are the shared rule's (`Generic.Typed.fieldsStoreOk_valid`). -/
+theorem MemOk.storeKeeps {f : Fn} {E : Env} {S : Ty} {s : Arm64.State} {ι : Val}
+    (hs : f.sigOk = true) (hE : E.CapsOk f) (h : Holds f E S s ι)
+    {sz : MemWidth} {a v : Word} {e : IExpr} {val : Option IExpr}
+    (hk : f.storeKeeps S e sz.bytes val = true)
+    (ha : (a.toNat : Int) = e.eval ι) (hAn : (a.toNat : Int) + sz.bytes ≤ 2 ^ 64)
+    (hV : ∀ x, val = some x → HasInt ι v x)
+    (hfr : ∀ x, ¬ E.P0.writable x → (s.mem.writeSized sz a v).read8 x = s.mem.read8 x) :
+    MemOk f E (s.mem.writeSized sz a v) := by
+  have hm := memMono_writeSized s.mem sz a v
+  refine ⟨fun x hx => hm.canRead1 (h.mem.rd x hx), fun x hx => hm.canWrite1 (h.mem.wr x hx),
+    fun c hc => ?_, h.mem.mono.trans hm, fun x hx => (hfr x hx).trans (h.mem.frame x hx)⟩
+  have hcv : ∀ y ∈ capVars c.cap, ι y = E.ι0 y := fun y hy =>
+    h.prot y (param_protected (capVars_params hs c hc y hy))
+  have hv := h.caps hs hE c hc
+  have hk' := List.all_eq_true.1 hk c hc
+  split at hk'
+  · rename_i b hkind
+    have hnew : Shared.CapW.valid 8 E.T ι E.F
+        (Shared.writeLE (A64.mem s) a v.toNat sz.bytes) c.cap :=
+      Generic.Typed.fieldsStoreOk_valid (w := 64) (k := 8) (by decide) (by decide)
+        (fun p hp => h.ent hs hE hp) hkind ha hAn hV hk' hv
+    have hview : (fun x => (s.mem.writeSized sz a v).read8 x) =
+        Shared.writeLE (A64.mem s) a v.toNat sz.bytes :=
+      Rel.view_writeSized s.mem sz a v
+    rw [← hview] at hnew
+    exact ((cap_congr hcv).2 _).1 hnew
+  · cases hk'
+
 /-- A store's bytes are writable: the others read as before. -/
 theorem frame_writeSized {P : Perm} (m : Memory) (sz : MemWidth) (ea v : Word)
     (hw : ∀ j < sz.bytes, P.writable (ea + BitVec.ofNat 64 j)) :
@@ -272,7 +335,15 @@ theorem strSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} 
   refine lands_next hpc hpc' ?_ (setVal_low (S := S) ι (idxVal s addr))
   apply Holds.advancePC
   have hmono := memMono_writeSized s.mem sz (evalAddrMode s addr).1 (s.readReg64 rt)
-  have hmem := h1.mem.store hf hmono
+  have hbnd : ((ea s addr).toNat : Int) = e.eval (setVal ι (f.freshAt S) (idxVal s addr)) ∧
+      ((ea s addr).toNat : Int) + sz.bytes ≤ 2 ^ 64 := by
+    rcases hcap with hcap | hcap
+    · exact capForW_bounds C0 h1 hn hea hcap
+    · obtain ⟨-, h2, h3, -⟩ := stackFor_sound C0 h1 hea hcap
+      have := (reg E.s0 Reg.sp).isLt
+      exact ⟨h3, by omega⟩
+  have hmem := MemOk.storeKeeps C0.sigOk C0.caps h1 hf hbnd.1 hbnd.2
+    (fun x hx => readTy_sound h1 hx)
     (frame_writeSized _ _ _ _ (fun j hj => C.hP0 _ (hP j hj)))
   -- the bytes written and the slots
   have hwb0 := ldrAddr_wb h1.dropFacts ha
