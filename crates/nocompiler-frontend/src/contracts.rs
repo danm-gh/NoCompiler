@@ -548,7 +548,11 @@ pub fn build(
     target: Target,
 ) -> Result<Contract, String> {
     let mut names = Names::default();
-    let mut state = entry();
+    let mut state = if target == Target::Riscv64 {
+        entry()
+    } else {
+        State::default()
+    };
     let mut slices = vec![];
     let mut params = vec![];
     let mut inputs = vec![];
