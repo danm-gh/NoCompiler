@@ -35,6 +35,24 @@ example : a64add3.code.words.size = 4 := rfl
 example : Deployment.Image.parse a64add3.elfBytes = some a64add3.image := a64add3.parsed
 example : Deployment.Image.rvBind a64add3.image 0x100080 a64add3.code = true := a64add3.binding
 
+-- ARMv7E-M / Thumb-2 (ELF32, RelTests/deployment-fixtures/thumb-replacement.elf): halfwords, the
+-- deployment binding (`Image.parse` + `thumbBind`).
+def_binary thumbRepl from "deployment-fixtures/thumb-replacement.elf" at 0x8000000 size 40
+
+example : thumbRepl.entry = 0x8000000#32 := rfl
+example : thumbRepl.code.halfwords.size = 20 := rfl
+example : Deployment.Image.parse thumbRepl.elfBytes = some thumbRepl.image := thumbRepl.parsed
+example : Deployment.Image.thumbBind thumbRepl.image 0x8000000 thumbRepl.code = true :=
+  thumbRepl.binding
+
+-- By symbol (deployment-fixtures/thumb-sym.elf keeps its symbol table): `add2`'s symbol value
+-- 0x8000005 has the Thumb bit; the function starts at 0x8000004 and is 12 bytes.
+def_binary add2 from "deployment-fixtures/thumb-sym.elf"
+
+example : add2.entry = 0x8000004#32 := rfl
+example : add2.dom = [(0x8000004#32, 12)] := rfl
+example : Deployment.Image.thumbBind add2.image 0x8000004 add2.code = true := add2.binding
+
 -- The refusals.
 /-- error: def_binary: no symbol nope in ../../examples/deploy/rv64-add3_l.elf (give `at ADDR size BYTES`) -/
 #guard_msgs (error) in
@@ -48,9 +66,13 @@ def_binary odd from "../../examples/deploy/rv64-add3_l.elf" at 0x100078 size 6
 #guard_msgs (error) in
 def_binary low from "../../examples/deploy/rv64-add3_l.elf" at 0x1 size 4
 
-/-- error: def_binary: ../../examples/deploy/add3_l.s is not a little-endian ELF64 file -/
+/-- error: def_binary: ../../examples/deploy/add3_l.s is not a little-endian ELF file -/
 #guard_msgs (error) in
 def_binary src from "../../examples/deploy/add3_l.s"
+
+/-- error: def_binary: size 3 is not a positive multiple of 2 -/
+#guard_msgs (error) in
+def_binary odd16 from "deployment-fixtures/thumb-replacement.elf" at 0x8000000 size 3
 
 -- `size` stays an identifier (a non-reserved token of the syntax): a `where` structure with a
 -- `size` field, as the typed exports write `Typed.Fn`, still parses with `def_binary` in scope.

@@ -40,8 +40,10 @@ Old spellings stay as hidden aliases: `verify`, `replace prove` (= `equiv prove`
 Use `safe link --target thumb caller.s callee.s --image linked.elf
 --prove --certs --export-lean Linked.lean` to check a closed group of Thumb
 functions against the linked executable. Identical declarations across
-files are allowed. The checker writes `Linked.lean.certs.lean` with a
-kernel decision per instruction and a closed-program safety theorem.
+files are allowed. The checker writes `Linked.lean.certs.lean`: each
+function's check by the library tactic `nocompiler_check` (a kernel check
+per instruction), each call table by its own kernel decision, and a
+closed-program safety theorem.
 The linked proof uses the current Thumb Lean certificate profile.
 
 The Thumb assembly route supports affine scalar arithmetic, scalar loads
