@@ -40,6 +40,8 @@ fn top_level_help_contains_only_top_level_commands() {
         .1
         .lines()
         .take_while(|line| !line.is_empty())
+        // a wrapped description continues on a deeper-indented line
+        .filter(|line| line.starts_with("  ") && !line.starts_with("   "))
         .filter_map(|line| line.split_whitespace().next())
         .collect();
     assert_eq!(
