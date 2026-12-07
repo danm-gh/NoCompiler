@@ -1211,7 +1211,6 @@ impl L4Args {
                 ("BASE", hex(base)),
                 ("T0", hex(t0)),
                 ("TS", hex(tsz)),
-                ("PREV", hex(lo - 2)),
                 ("JLO", hex(lo - base)),
                 ("JHI", hex(hi - base)),
                 ("NW", (len / 4).to_string()),

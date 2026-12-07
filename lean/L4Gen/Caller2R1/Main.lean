@@ -19,9 +19,7 @@ open NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceMixedElf L4Gen.Caller2R1.
 open NoCompiler.Rel.Replace.Safe (FaultFreeS TermS)
 open L4Gen.Caller2R1.R L4Gen.Caller2R1.Hyps
 
-theorem zone_below (x : Word) (h : Z x) : x.toNat < 0x1000a8 := by
-  simp only [Z, inRegion, decide_eq_true_eq] at h
-  omega
+theorem zone_below (x : Word) (h : Z x) : x.toNat < 0x1000a8 := inRegion_lt h
 
 /-- **L4 under the input contracts and environment locality.** -/
 theorem l4_contracts (E : SysEnv) {inL inR : Linux.Input} {chL chR : LinuxRV64.Choice}

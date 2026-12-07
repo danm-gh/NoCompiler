@@ -374,6 +374,30 @@ theorem fetch_textImage_tree (d FS : Nat) (t : PTree d) (base : Word) (T0 TS : N
     (ReplaceMixedElf.textImage (ReplaceMixedElf.treeBytes d FS t) base T0 TS).fetch = fetchG (treeGet d t T0 TS FS) base := by
   rw [ReplaceMixedElf.fetch_eq_fetchG, textImage_tree_get]; rfl
 
+/-- The text of an embedded file with the bytes `nb` patched in at file offset `fo`. -/
+def treePatchGet (d : Nat) (t : PTree d) (T0 TS FS fo : Nat) (nb : List UInt8) (j : Nat) :
+    Option Byte :=
+  if j < TS then
+    (if fo ≤ T0 + j ∧ T0 + j < fo + nb.length then nb[T0 + j - fo]?
+     else if T0 + j < FS then getP d t (T0 + j) else none).map toByte
+  else none
+
+/-- **The text of a patched embedded file, as a code image, reads through `treePatchGet`.** -/
+theorem textImage_patch_tree_get {d FS : Nat} {t : PTree d} {fo : Nat} {nb : List UInt8}
+    (hs : fo + nb.length ≤ (ReplaceMixedElf.treeBytes d FS t).size) (base : Word) (T0 TS : Nat) :
+    (fun j => (ReplaceMixedElf.textImage (ReplaceMixedElf.patchBytes (ReplaceMixedElf.treeBytes d FS t) fo nb)
+      base T0 TS).bytes[j]?) = treePatchGet d t T0 TS FS fo nb := by
+  funext j
+  simp only [ReplaceMixedElf.textImage_get, ReplaceMixedElf.patch_get hs,
+    ReplaceMixedElf.treeBytes_get, treePatchGet]
+
+/-- **A patched embedded file's text fetches through `treePatchGet`** (`fetchR`). -/
+theorem fetch_textImage_patch_tree {d FS : Nat} {t : PTree d} {fo : Nat} {nb : List UInt8}
+    (hs : fo + nb.length ≤ (ReplaceMixedElf.treeBytes d FS t).size) (base : Word) (T0 TS : Nat) :
+    (ReplaceMixedElf.textImage (ReplaceMixedElf.patchBytes (ReplaceMixedElf.treeBytes d FS t) fo nb)
+      base T0 TS).fetch = fetchG (treePatchGet d t T0 TS FS fo nb) base := by
+  rw [ReplaceMixedElf.fetch_eq_fetchG, textImage_patch_tree_get hs]; rfl
+
 /-- The same text read from two leaves only. -/
 def pairGet (T0 TS FS off c nxt j : Nat) : Option Byte :=
   if j < TS then (if T0 + j < FS then some (leafPair off c nxt (T0 + j)) else none).map toByte
