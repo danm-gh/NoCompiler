@@ -968,14 +968,8 @@ theorem stackCovers_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {
     have hst := hpre.2.2.2.2.2
     have hspLt := (E.s0.reg Reg4.sp).isLt
     have hea : (a.toNat : Int) = ea.eval ι := hasInt32_toNat_eq ha (by omega) (by omega)
-    have hAlign : aligned32 a align := by
-      rcases hal with hle1 | hdvd
-      · have ha1 : align = 1 := by omega
-        unfold aligned32; rw [ha1]; exact Nat.mod_one _
-      · have hd := ent_sound hdvd ι hH
-        simp only [Constr.holds, Constr.eval, decide_eq_true_eq] at hd
-        rw [← hea, ← Int.natCast_emod] at hd
-        unfold aligned32; exact_mod_cast hd
+    have hAlign : aligned32 a align :=
+      Generic.Typed.alignCheck_sound (fun p hp => ent_sound hp ι hH) halign hea hal
     refine ⟨hAlign, fun i hi => ?_⟩
     refine ⟨Spec.stackRegion E.s0 f.sig.stack, ?_, ?_⟩
     · simp [Spec.perm, Sig32.spec]
@@ -1015,86 +1009,72 @@ theorem capCovers_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D 
     (if needWrite then ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0).canWrite a width
      else ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0).canRead a width) := by
   have hH := baseFacts_hold sf he rfl hpre h
+  have hent : ∀ p, ent (f.hypsOf S) p = true → p.holds ι := fun p hp => ent_sound hp ι hH
   unfold Fn.capCovers at hc
   dsimp only at hc
   split at hc
   · cases hc
-  · rename_i hnotNotAl
-    have hal : (align ≤ 1 || ent (f.hypsOf S) (.dvd align ea)) = true := by
-      cases h1 : (decide (align ≤ 1) || ent (f.hypsOf S) (.dvd align ea))
-      · rw [h1] at hnotNotAl; contradiction
-      · rfl
-    obtain ⟨b, hbm, hbc⟩ := List.any_eq_true.1 hc
-    obtain ⟨bc, hkind, _⟩ := sf.sigF.borrowOk b hbm
-    rw [hkind] at hbc
-    simp only [Bool.and_eq_true] at hbc
-    obtain ⟨hgok, hbc⟩ := hbc
-    have hgE := (guardOk_sound sf he hpre h hbm hgok).1
-    have hbg : b.cap.guard.eval E.ιp = true := hgE
-    obtain ⟨⟨hmode, hlo⟩, hhi⟩ := Generic.Typed.byteAccessCheck_spec.mp hbc
-    simp only [Bool.or_eq_true, Bool.not_eq_true', beq_iff_eq] at hmode
-    have hlo' := ent_sound hlo ι hH
-    have hhi' := ent_sound hhi ι hH
-    simp only [Constr.holds, Constr.eval, IExpr.eval_add, IExpr.eval_lit, decide_eq_true_eq,
-      Int.ofNat_eq_natCast] at hlo' hhi'
-    have hιp : ∀ x ∈ f.sig.params, ι x = E.ιp x := fun x hx => by
-      rw [h.prot x (List.mem_append_left _ hx)]
-      exact entryVal_param (fun v hv => (sf.regVarDisj v hv).1) E.ιp E.s0 hx
-    have hvars := sf.sigF.borrowVars b hbm
-    have hbe : bc.base.eval ι = bc.base.eval E.ιp :=
-      IExpr.eval_congr_vars bc.base fun x hx => hιp x (hvars x (by simp [capVars, hkind, hx]))
-    have hle : bc.len.eval ι = bc.len.eval E.ιp :=
-      IExpr.eval_congr_vars bc.len fun x hx => hιp x (hvars x (by simp [capVars, hkind, hx]))
-    have hvalid := hpre.2.2.1 b.cap (List.mem_append_left _ (List.mem_map.2 ⟨b, hbm, rfl⟩))
-    unfold capValid32 at hvalid; rw [hkind] at hvalid
-    obtain ⟨hb0, hl0, hsum, _, _⟩ := hvalid hgE
-    have hea : (a.toNat : Int) = ea.eval ι := hasInt32_toNat_eq ha (by omega) (by omega)
-    have hAlign : aligned32 a align := by
-      simp only [Bool.or_eq_true, decide_eq_true_eq] at hal
-      rcases hal with hle1 | hdvd
-      · have ha1 : align = 1 := by omega
-        unfold aligned32; rw [ha1]; exact Nat.mod_one _
-      · have hd := ent_sound hdvd ι hH
-        simp only [Constr.holds, Constr.eval, decide_eq_true_eq] at hd
-        rw [← hea, ← Int.natCast_emod] at hd
-        unfold aligned32; exact_mod_cast hd
-    have hcov : (Shared.CapW.bytesRegion 32 E.ιp bc).covers a width :=
-      Shared.Region.ofInt_covers hb0 hl0 hsum (by omega) (by omega)
-    have hfp : ∀ i, i < width → Shared.CapW.fp E.ιp E.F b.cap (a + BitVec.ofNat 32 i) := fun i hi => by
+  rename_i hal'
+  have hal : Generic.Typed.alignCheck (ent (f.hypsOf S)) align ea = true := by simpa using hal'
+  obtain ⟨b, hbm, hbc⟩ := List.any_eq_true.1 hc
+  obtain ⟨bc, hkind, _⟩ := sf.sigF.borrowOk b hbm
+  rw [hkind] at hbc
+  simp only [Bool.and_eq_true] at hbc
+  obtain ⟨hgok, hbc⟩ := hbc
+  have hgE := (guardOk_sound sf he hpre h hbm hgok).1
+  have hbg : b.cap.guard.eval E.ιp = true := hgE
+  have hιp : ∀ x ∈ f.sig.params, ι x = E.ιp x := fun x hx => by
+    rw [h.prot x (List.mem_append_left _ hx)]
+    exact entryVal_param (fun v hv => (sf.regVarDisj v hv).1) E.ιp E.s0 hx
+  have hvars := sf.sigF.borrowVars b hbm
+  have hbe : bc.base.eval ι = bc.base.eval E.ιp :=
+    IExpr.eval_congr_vars bc.base fun x hx => hιp x (hvars x (by simp [capVars, hkind, hx]))
+  have hle : bc.len.eval ι = bc.len.eval E.ιp :=
+    IExpr.eval_congr_vars bc.len fun x hx => hιp x (hvars x (by simp [capVars, hkind, hx]))
+  have hcm : b.cap ∈ f.sig.entryCaps := List.mem_append_left _ (List.mem_map.2 ⟨b, hbm, rfl⟩)
+  have hvalid := hpre.2.2.1 b.cap hcm
+  unfold capValid32 at hvalid; rw [hkind] at hvalid
+  obtain ⟨hb0, hl0, hsum, _, _⟩ := hvalid hgE
+  obtain ⟨hmode, hea, hcov⟩ := Generic.Typed.byteAccessCheck_covers hent hwidth
+    (by rw [hbe]; exact hb0) (by rw [hle]; exact hl0) (by rw [hbe, hle]; exact hsum) ha hbc
+  have hAlign : aligned32 a align := Generic.Typed.alignCheck_sound hent halign hea hal
+  have hreg : Shared.CapW.bytesRegion 32 ι bc = Shared.CapW.bytesRegion 32 E.ιp bc := by
+    simp [Shared.CapW.bytesRegion, hbe, hle]
+  rw [hreg] at hcov
+  simp only [Bool.or_eq_true, Bool.not_eq_true', beq_iff_eq] at hmode
+  have hmemR := Generic.Typed.entryCap_region_mem (F := E.F) hcm hkind hbg
+  have hfp : ∀ i, i < width → Shared.CapW.fp E.ιp E.F b.cap (a + BitVec.ofNat 32 i) := fun i hi => by
+    refine ⟨Shared.CapW.bytesRegion 32 E.ιp bc, ?_, Shared.Region.covers_mem_add hcov i hi⟩
+    simp [Shared.CapW.regions, hbg, hkind, Constr.eval]
+  have hperm : if needWrite then ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0).canWrite a width
+      else ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0).canRead a width := by
+    cases needWrite with
+    | true =>
+      have hrw : bc.mode = .rw := hmode.resolve_left (by simp)
+      have hex : b.cap.exclusive = true := by simp [Typed.Cap.exclusive, hkind, hrw]
+      rw [if_pos hex] at hmemR
+      intro i hi
       refine ⟨Shared.CapW.bytesRegion 32 E.ιp bc, ?_, Shared.Region.covers_mem_add hcov i hi⟩
-      simp [Shared.CapW.regions, hbg, hkind, Constr.eval]
-    have hperm : if needWrite then ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0).canWrite a width
-        else ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0).canRead a width := by
-      cases needWrite with
-      | true =>
-        have hrw : bc.mode = .rw := hmode.resolve_left (by simp)
-        intro i hi
-        refine ⟨Shared.CapW.bytesRegion 32 E.ιp bc, ?_, Shared.Region.covers_mem_add hcov i hi⟩
-        simp only [Spec.perm, Sig32.spec, Shared.SigW.writeRegions, Typed.Sig.entryCaps, List.mem_append]
-        left
-        refine List.mem_flatMap.2 ⟨b.cap, List.mem_filter.2 ⟨List.mem_append_left _ (List.mem_map.2 ⟨b, hbm, rfl⟩), ?_⟩, ?_⟩
-        · simp [Typed.Cap.exclusive, hkind, hrw]
-        · simp [Shared.CapW.regions, hbg, hkind, Constr.eval]
-      | false =>
-        intro i hi
-        refine ⟨Shared.CapW.bytesRegion 32 E.ιp bc, ?_, Shared.Region.covers_mem_add hcov i hi⟩
-        simp only [Spec.perm, Sig32.spec, Shared.SigW.readRegions, Shared.SigW.writeRegions, Typed.Sig.entryCaps, List.mem_append]
-        cases hcm : bc.mode with
-        | ro =>
-          left
-          refine List.mem_flatMap.2 ⟨b.cap, List.mem_filter.2 ⟨List.mem_append_left _ (List.mem_map.2 ⟨b, hbm, rfl⟩), ?_⟩, ?_⟩
-          · simp [Typed.Cap.exclusive, hkind, hcm]
-          · simp [Shared.CapW.regions, hbg, hkind, Constr.eval]
-        | rw =>
-          right; left
-          refine List.mem_flatMap.2 ⟨b.cap, List.mem_filter.2 ⟨List.mem_append_left _ (List.mem_map.2 ⟨b, hbm, rfl⟩), ?_⟩, ?_⟩
-          · simp [Typed.Cap.exclusive, hkind, hcm]
-          · simp [Shared.CapW.regions, hbg, hkind, Constr.eval]
-    have hexcl : needWrite = true → Typed.Cap.exclusive b.cap = true := by
-      intro hnw
-      have hrw : bc.mode = .rw := hmode.resolve_left (by simp [hnw])
-      simp [Typed.Cap.exclusive, hkind, hrw]
-    exact ⟨hAlign, ⟨b, hbm, hfp, hexcl⟩, hperm⟩
+      simp only [Spec.perm, Sig32.spec, List.mem_append]
+      left; exact hmemR
+    | false =>
+      intro i hi
+      refine ⟨Shared.CapW.bytesRegion 32 E.ιp bc, ?_, Shared.Region.covers_mem_add hcov i hi⟩
+      simp only [Spec.perm, Sig32.spec, List.mem_append]
+      cases hcmode : bc.mode with
+      | ro =>
+        have hex : b.cap.exclusive = false := by simp [Typed.Cap.exclusive, hkind, hcmode]
+        rw [if_neg (by simp [hex])] at hmemR
+        left; exact hmemR
+      | rw =>
+        have hex : b.cap.exclusive = true := by simp [Typed.Cap.exclusive, hkind, hcmode]
+        rw [if_pos hex] at hmemR
+        right; left; exact hmemR
+  have hexcl : needWrite = true → Typed.Cap.exclusive b.cap = true := by
+    intro hnw
+    have hrw : bc.mode = .rw := hmode.resolve_left (by simp [hnw])
+    simp [Typed.Cap.exclusive, hkind, hrw]
+  exact ⟨hAlign, ⟨b, hbm, hfp, hexcl⟩, hperm⟩
 
 theorem memAccessOk_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D : Dom32}
     {ea : IExpr} {a : Addr32} {width align : Nat} {needWrite : Bool}
