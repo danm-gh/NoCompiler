@@ -22,6 +22,7 @@ library directly. Both kinds end in theorems the Lean kernel checks.
 
 | File | What |
 | --- | --- |
+| `examples/lean/LeanExamples/*.lean` | the library route with the tactics: automatic safety, residual goals, functional correctness, a relational proof with a hand-closed goal, composition ([guide](../docs/guides/lean-library.md#examples)) |
 | [lean/Examples/SumCorrect.lean](../lean/Examples/SumCorrect.lean) | safety of `sum` from the typed checker, then what it computes, proved by hand ([guide](../docs/guides/handwritten-proofs.md)) |
 | [rel/goals/parity.lean](rel/goals/parity.lean) | a residual goal (`HandGoal`) closed in Lean |
 | [rel/tflm/rdpot_Proof.lean](rel/tflm/rdpot_Proof.lean) | an equivalence proof for a TFLM kernel rewrite |
