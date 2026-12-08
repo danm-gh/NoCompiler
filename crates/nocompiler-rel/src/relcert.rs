@@ -1045,7 +1045,12 @@ pub fn cert_to_text(
             let name = h.get("lem").ok_or("lemma without `lem`")?.name()?;
             let args = h
                 .get("args")
-                .map(|a| a.list().iter().map(tm_of_lean).collect::<Result<Vec<_>, _>>())
+                .map(|a| {
+                    a.list()
+                        .iter()
+                        .map(tm_of_lean)
+                        .collect::<Result<Vec<_>, _>>()
+                })
                 .transpose()?
                 .unwrap_or_default();
             let args: Vec<String> = args.iter().map(|t| text(t, &none, 0)).collect();
@@ -1260,7 +1265,13 @@ fn sep_facts(rest: &str) -> Result<[String; 3], String> {
 /// the name, the number of terms, and the positions of the two constant bounds whose product
 /// must be below 2^64 (the lemma's no-overflow condition; Lean's `NLemma.bounds`).
 const LEMMAS: [(&str, usize, usize, usize, &str); 3] = [
-    ("mulLe", 6, 4, 5, "a, b, c, d, B, D: a <= b, c <= d, b <= B, d <= D => a*c <= b*d"),
+    (
+        "mulLe",
+        6,
+        4,
+        5,
+        "a, b, c, d, B, D: a <= b, c <= d, b <= B, d <= D => a*c <= b*d",
+    ),
     (
         "rowMajor",
         6,
@@ -1268,7 +1279,13 @@ const LEMMAS: [(&str, usize, usize, usize, &str); 3] = [
         5,
         "a, b, c, d, B, D: a < b, c < d, b <= B, d <= D => a*d + c < b*d (no wrap)",
     ),
-    ("mulBound", 4, 2, 3, "a, b, A, B: a <= A, b <= B => a*b <= A*B"),
+    (
+        "mulBound",
+        4,
+        2,
+        3,
+        "a, b, A, B: a <= A, b <= B => a*b <= A*B",
+    ),
 ];
 
 /// A hint: `use NAME t1, t2, …` (a lemma of `LEMMAS` and its terms).
@@ -1302,7 +1319,7 @@ fn use_hint(rest: &str, names: &BTreeMap<String, u64>) -> Result<(String, Vec<T>
                 "{name}: the bounds (terms {} and {}) must be constants whose product is below 2^64",
                 i + 1,
                 j + 1
-            ))
+            ));
         }
     }
     Ok((name.to_string(), ts))
@@ -1766,9 +1783,13 @@ mod tests {
     #[test]
     fn use_is_a_lemma_hint() {
         // a row-major index bound, written in a cut with its variable names
-        let src = "cut L 0x1000 R 0x2000\n  vars p oc\n  use rowMajor p, a2, oc, a3, 2**16, 2**16\n";
+        let src =
+            "cut L 0x1000 R 0x2000\n  vars p oc\n  use rowMajor p, a2, oc, a3, 2**16, 2**16\n";
         let c = text_to_cert(src, None, None, None, None).unwrap();
-        assert!(c.contains("lemmas := [{ lem := .rowMajor, args := ["), "{c}");
+        assert!(
+            c.contains("lemmas := [{ lem := .rowMajor, args := ["),
+            "{c}"
+        );
         // printed back as a `use` line, and the same certificate again
         let back = cert_to_text(&c, None, None).unwrap();
         assert!(back.contains("use rowMajor "), "{back}");

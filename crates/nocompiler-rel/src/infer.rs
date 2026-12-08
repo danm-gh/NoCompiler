@@ -1464,12 +1464,21 @@ mod hint_tests {
             facts: vec!["p <u a1".into(), "oc <u a3".into(), "p <=u a1".into()],
         };
         let t = inv.text();
-        assert!(t.contains("  use rowMajor p, a1, oc, a3, 0xffffffff, 0xffffffff\n"), "{t}");
-        assert!(t.contains("  use rowMajor oc, a3, p, a1, 0xffffffff, 0xffffffff\n"), "{t}");
+        assert!(
+            t.contains("  use rowMajor p, a1, oc, a3, 0xffffffff, 0xffffffff\n"),
+            "{t}"
+        );
+        assert!(
+            t.contains("  use rowMajor oc, a3, p, a1, 0xffffffff, 0xffffffff\n"),
+            "{t}"
+        );
         // and the text front end takes it
         assert!(crate::relcert::text_to_cert(&t, None, None, None, None).is_ok());
         // one strict bound: nothing to combine
-        let one = CutInv { facts: vec!["p <u a1".into()], ..inv };
+        let one = CutInv {
+            facts: vec!["p <u a1".into()],
+            ..inv
+        };
         assert!(!one.text().contains("use "));
     }
 }
