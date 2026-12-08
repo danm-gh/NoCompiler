@@ -45,7 +45,17 @@ fn word_integer(ty: Ty<'_>) -> Option<abi::Int> {
     }
 }
 
-/// An integer passed directly in one register for the active target.
+/// A 64-bit integer on a 32-bit target: an AAPCS register pair.
+fn pair_integer(ty: Ty<'_>) -> Option<abi::Int> {
+    match (current_target().word_bits(), ty.kind()) {
+        (32, ty::Int(ty::IntTy::I64)) => Some(abi::Int::I64),
+        (32, ty::Uint(ty::UintTy::U64)) => Some(abi::Int::U64),
+        _ => None,
+    }
+}
+
+/// An integer passed directly in one register (or, on Thumb, a register pair) for the
+/// active target.
 fn register_integer(ty: Ty<'_>) -> Option<abi::Int> {
     let target = current_target();
     let (bits, signed) = match ty.kind() {
@@ -56,7 +66,7 @@ fn register_integer(ty: Ty<'_>) -> Option<abi::Int> {
         ty::Uint(ty::UintTy::U8) => (8, false),
         ty::Uint(ty::UintTy::U16) => (16, false),
         ty::Uint(ty::UintTy::U32) => (32, false),
-        _ => return word_integer(ty),
+        _ => return word_integer(ty).or_else(|| pair_integer(ty)),
     };
     (bits <= target.word_bits()).then_some(abi::Int { bits, signed })
 }
@@ -307,6 +317,10 @@ fn capture_abi<'tcx>(
             _ => return Err((Argument, format!("unsupported argument {index}: {arg_ty}"))),
         };
         registers += if matches!(arg.mode, PassMode::Pair(..)) {
+            2
+        } else if arg_desc.is_pair_for(target) {
+            // AAPCS: a 64-bit argument takes the next even register pair
+            registers += registers % 2;
             2
         } else {
             1

@@ -361,6 +361,28 @@ def valInfo (S : Ty) (x : Var) (pc : Word) : Arm64.Instr → Option (Arm64.Reg �
     else none
   | _ => none
 
+/-- `2^k ∣ x ⇔ 2^k ∣ a ∧ 2^k ∣ b` (the RV64 `orBitFact`). -/
+def orBit (k : Nat) (x : Var) (a b : IExpr) : Constr :=
+  .or (.and (.dvd (2 ^ k) (.var x)) (.and (.dvd (2 ^ k) a) (.dvd (2 ^ k) b)))
+    (.and (.not (.dvd (2 ^ k) (.var x))) (.not (.and (.dvd (2 ^ k) a) (.dvd (2 ^ k) b))))
+
+/-- `orr rd, rn, rm` of two registers (`rn` not `xzr`, which is `mov`): a fresh word `x` with
+    `2^k ∣ x ⇔ 2^k ∣ a ∧ 2^k ∣ b` for `k ≤ 4` (an alignment test of both operands at once). -/
+def orrInfo (S : Ty) (x : Var) : Arm64.Instr → Option (Arm64.Reg × List Constr × IExpr)
+  | .logicalShift w .ORR rd rn rm .LSL 0 =>
+    if rn = .xzr then none
+    else match readTy S rn, readTy S rm with
+      | some a, some b =>
+        some (rd, [.le (.lit 0) (.var x), .lt (.var x) (.lit (2 ^ wBits w))] ++
+          [1, 2, 3, 4].map (fun k => orBit k x a b), .var x)
+      | _, _ => none
+  | _ => none
+
+/-- `valInfo`, else `orrInfo`. -/
+def valInfo' (S : Ty) (x : Var) (pc : Word) (i : Arm64.Instr) :
+    Option (Arm64.Reg × List Constr × IExpr) :=
+  (valInfo S x pc i).orElse fun _ => orrInfo S x i
+
 /-- A load through x0 to x30 (not sp, so no alignment check): the base, the address, the base
     register's value after the write-back, and facts about `y`, the variable that stands for a
     32-bit extended index (`[xn, wm, uxtw #k]`, `sxtw`): its low word, zero- or sign-extended. -/
@@ -409,6 +431,10 @@ structure Fn where
   callees : List (Word × Sig) := []
   /-- For each `blr`, by its index, the callees it may go to (their entry addresses). -/
   blrs : List (Nat × List Word) := []
+  /-- The last instruction may be a call (`bl` to a callee whose exit condition is false, as
+      `panic_bounds_check`): the address after the code is then a return address, kept out of
+      the callees' domains (`span`, `apartFrom`). -/
+  lastCall : Bool := false
   /-- The order τ of the points (word indices; RISC-V's natural loops): a
       loop is an interval of τ and an edge that does not go up in τ is a back edge. Empty: the
       address order. `structOk` requires τ empty or a permutation of the points. -/
@@ -554,7 +580,8 @@ def heur (S : Ty) : STy := { regs := heurRegs S, facts := S.facts }
 /-- Check the edge; the instantiation is found heuristically (untrusted, `edgeOk` re-checks). -/
 def edge (k : Option Nat) (S : Ty) (k' : Nat) : Bool :=
   match f.tyAt k' with
-  | none => decide (k' < f.size) && f.ent S .ff
+  -- no type at `k'` (past the end, after a call that does not return): the state is infeasible
+  | none => f.ent S .ff
   | some S' =>
     -- Straight-line edges generally keep the same variables. Check that
     -- witness first, without rescanning both contexts to infer an empty one.
@@ -641,6 +668,9 @@ def capForW (S : Ty) (e : IExpr) (n : Nat) : Bool :=
   (f.caps ++ S.own).any fun c => c.cap.exclusive && match c.cap.kind with
     | .bytes b => Generic.Typed.byteAccessCheck (f.ent S) (f.ent S c.cap.guard) b e (.lit n)
     | .token _ => false
+
+/-- The points a call may return to: the code, and the address after it when `lastCall`. -/
+def span : Nat := if f.lastCall then f.size + 1 else f.size
 
 /-- No capability's validity depends on the memory (bytes without fields, no tokens), so a
     store keeps them all valid. -/
@@ -1045,7 +1075,7 @@ def succs (k : Nat) (S : Ty) : Arm64.Instr → Option (List (Nat × Ty))
   -- `adr`/`adrp`: the instruction's address is known, so the result is a constant
   -- a conditional compare: flags the rules do not follow
   | .condCompareReg .. | .condCompareImm .. => some [(k + 1, { S with flags := none })]
-  | i => match valInfo S (f.freshAt S) (f.pcOf k) i with
+  | i => match valInfo' S (f.freshAt S) (f.pcOf k) i with
     | some (rd, ds, e) => (write S rd e).map fun S' => [(k + 1, S'.addFacts ds)]
     | none => match f.selSuccs k S i with
       | some r => some r
@@ -1204,7 +1234,7 @@ def callAtS (k : Nat) (S : Ty) (t : Word) : Bool :=
   match f.callees.lookup t with
   | none => false
   | some g =>
-    calleeOk g && (!g.isPartial || f.sig.isPartial) && f.fieldless && decide (k + 1 < f.size) &&
+    calleeOk g && (!g.isPartial || f.sig.isPartial) && f.fieldless && decide (k + 1 < f.span) &&
     match callInst S g, f.callStack S g with
     | some θ, some c =>
       (g.inRegs.all fun p => match S.reg p.1 with
@@ -1275,7 +1305,7 @@ def tokCallAt (k : Nat) (S : Ty) (t : Word) : Bool :=
   match f.callees.lookup t with
   | none => false
   | some g =>
-    tokCalleeOk g && (!g.isPartial || f.sig.isPartial) && f.fieldless && decide (k + 1 < f.size) &&
+    tokCalleeOk g && (!g.isPartial || f.sig.isPartial) && f.fieldless && decide (k + 1 < f.span) &&
     match callInst S g, f.callStack S g with
     | some θ, some c =>
       (g.inRegs.all fun p => match S.reg p.1 with
@@ -1527,10 +1557,10 @@ abbrev Lib := List (Word × Sig × Dom)
 namespace Fn
 variable (f : Fn)
 
-/-- `f`'s code lies outside `Dg`: each range of `Dg` ends before `f`'s code starts, counting
+/-- `f`'s code (and the return address after it, `span`) lies outside `Dg`: each range of `Dg` ends before `f`'s code starts, counting
     around the address space from the range's base. -/
 def apartFrom (Dg : Dom) : Bool :=
-  Dg.all fun r => decide (r.2 ≤ (f.entry - r.1).toNat ∧ (f.entry - r.1).toNat + 4 * f.size ≤ 2 ^ 64)
+  Dg.all fun r => decide (r.2 ≤ (f.entry - r.1).toNat ∧ (f.entry - r.1).toNat + 4 * f.span ≤ 2 ^ 64)
 
 /-- `f`'s domain: its code and its callees' domains. -/
 def domIn (L : Lib) : Dom :=

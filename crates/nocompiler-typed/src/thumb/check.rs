@@ -1,6 +1,6 @@
 //! Lower the Thumb profile and check it with the shared point walker.
 
-use super::parse::{AddrMode, Cond, Func, Instr};
+use super::parse::{AddrMode, Cond, Func, Instr, it_conditions};
 use crate::cfg::{Step, check_points};
 use crate::diagnostic::{CheckError, Rule};
 use crate::formula::Formula;
@@ -94,6 +94,63 @@ fn condition(state: &Ty, base: &[Formula], cond: Cond) -> Option<(Formula, Formu
         }),
         _ => None,
     }
+}
+
+/// IT blocks: each instruction an `it` covers is a predicated `mov` with the block's condition
+/// for its slot, no predicated instruction stands outside a block, and no edge enters a block
+/// except from its `it`. Then the checker's split of a predicated instruction into a taken and a
+/// skipped edge is the Lean checker's IT tracking (`Ty.it`).
+fn check_it_blocks(func: &Func, successors: &[Vec<usize>]) -> Result<(), CheckError> {
+    let mut slots = BTreeMap::new();
+    for (index, p) in func.instrs.iter().enumerate() {
+        if let Instr::It { it_state, .. } = p.instr {
+            for (k, cond) in it_conditions(it_state).into_iter().enumerate() {
+                slots.insert(index + 1 + k, (index, cond));
+            }
+        }
+    }
+    for (index, p) in func.instrs.iter().enumerate() {
+        let bad = |msg: &str| Err(CheckError::new(Rule::Profile, p.line, msg));
+        match (&p.instr, slots.get(&index)) {
+            (Instr::Predicated { cond, instr }, Some((_, slot))) => {
+                if cond != slot {
+                    return bad("predicated instruction does not match its IT condition");
+                }
+                if !matches!(
+                    **instr,
+                    Instr::MovImm {
+                        set_flags: false,
+                        ..
+                    } | Instr::MovReg {
+                        set_flags: false,
+                        ..
+                    }
+                ) {
+                    return bad("unsupported instruction in an IT block");
+                }
+            }
+            (Instr::Predicated { .. }, None) => {
+                return bad("predicated instruction outside an IT block");
+            }
+            (_, Some(_)) => return bad("unsupported instruction in an IT block"),
+            _ => {}
+        }
+    }
+    for (from, next) in successors.iter().enumerate() {
+        for to in next {
+            if let Some((it, _)) = slots.get(to)
+                && from + 1 != *to
+                && from != *it
+            {
+                return Err(CheckError::new(
+                    Rule::Cfg,
+                    func.instrs[from].line,
+                    "edge enters the middle of an IT block",
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn conditional_edges(
@@ -957,7 +1014,8 @@ pub(super) fn function(
             }
             Ok(next)
         })
-        .collect::<Result<_, CheckError>>()?;
+        .collect::<Result<Vec<_>, CheckError>>()?;
+    check_it_blocks(func, &successors)?;
     let layout = crate::cfg::interval_layout(successors, |_, _| Ok::<_, CheckError>(()))?;
     let spans = crate::cfg::loop_spans(&layout.bodies, |index| index);
     if let Some(head) = crate::cfg::crossing_loop(&spans) {
@@ -1297,6 +1355,53 @@ pub(super) fn function(
             },
             transfer: &mut |(names, _), index, mut state| {
                 let p = &func.instrs[index];
+                let store = |state: &mut Ty,
+                             names: &mut Names,
+                             address: &Lin,
+                             rt: u8,
+                             width: u8,
+                             align: u8,
+                             line: usize|
+                 -> Result<(), CheckError> {
+                    let address = address.clone();
+                    let access = Access {
+                        address: &address,
+                        width: width as i128,
+                    };
+                    let region =
+                        memory_region(&*state, &base, sig, &stack_start, access, align, true)
+                            .ok_or_else(|| {
+                                error(
+                                    Rule::MemWrite,
+                                    line,
+                                    "store is not covered by an aligned writable range",
+                                )
+                            })?;
+                    if !address.add_const(width as i128).is_some_and(|end| {
+                        preserves_readonly_fields(sig, &address, &end, |goal| {
+                            entails(&*state, &base, &goal)
+                        })
+                    }) {
+                        return Err(error(
+                            Rule::MemWrite,
+                            line,
+                            "store may overwrite a read-only field",
+                        ));
+                    }
+                    let stored = state.regs.get(&rt).cloned();
+                    write_fields(&mut *state, &base, names, &address, width, stored.as_ref())
+                        .ok_or_else(|| error(Rule::MemWrite, line, "overflow in field update"))?;
+                    if matches!(region, Memory::Stack) {
+                        let offset = slot(&address);
+                        let value = offset
+                            .filter(|off| off % 4 == 0)
+                            .and_then(|_| state.regs.get(&rt))
+                            .cloned();
+                        state.slots.wide =
+                            slots_after_write(&state.slots.wide, offset, width as i128, 4, value);
+                    }
+                    Ok(())
+                };
                 match &p.instr {
                     Instr::Bx { rm: LR, cond: None } => {
                         if !state
@@ -1386,6 +1491,38 @@ pub(super) fn function(
                             crate::transfer::branch_guards(zero, !nz)
                         });
                         return Ok(conditional_edges(&state, target, index + 1, guards));
+                    }
+                    Instr::It { .. } => {}
+                    Instr::Predicated { cond, instr } => {
+                        // Taken: the move with the condition's fact; skipped: the state with the
+                        // negated fact. Both continue at the next instruction (flags unchanged).
+                        let (rd, value) = match **instr {
+                            Instr::MovImm { rd, imm, .. } => {
+                                (rd, Some(Lin::konst((imm as i128).rem_euclid(WORD))))
+                            }
+                            Instr::MovReg { rd, rm, .. } if rm < SP => {
+                                (rd, state.regs.get(&rm).cloned())
+                            }
+                            _ => (PC, None),
+                        };
+                        let value = value.filter(|_| rd < SP).ok_or_else(|| {
+                            error(
+                                Rule::Profile,
+                                p.line,
+                                "unsupported predicated instruction or unknown operand",
+                            )
+                        })?;
+                        let guards = condition(&state, &base, *cond);
+                        let (yes, no) =
+                            guards.map_or((None, None), |(yes, no)| (Some(yes), Some(no)));
+                        let mut taken = state.clone();
+                        taken.regs.insert(rd, value);
+                        let mut edges = Vec::new();
+                        for (mut point, fact) in [(taken, yes), (state, no)] {
+                            point.facts.splice(0..0, fact);
+                            edges.push((index + 1, point));
+                        }
+                        return Ok(Step::Edges(edges));
                     }
                     Instr::BCond { cond, target } => {
                         return Ok(conditional_edges(
@@ -1519,50 +1656,89 @@ pub(super) fn function(
                                     "unsupported or unknown Thumb store address",
                                 )
                             })?;
-                        let access = Access {
-                            address: &address,
-                            width: *width as i128,
-                        };
-                        let region =
-                            memory_region(&state, &base, sig, &stack_start, access, *align, true)
-                                .ok_or_else(|| {
-                                error(
-                                    Rule::MemWrite,
-                                    p.line,
-                                    "store is not covered by an aligned writable range",
-                                )
-                            })?;
-                        if !address.add_const(*width as i128).is_some_and(|end| {
-                            preserves_readonly_fields(sig, &address, &end, |goal| {
-                                entails(&state, &base, &goal)
-                            })
-                        }) {
-                            return Err(error(
-                                Rule::MemWrite,
-                                p.line,
-                                "store may overwrite a read-only field",
-                            ));
-                        }
-                        let stored = state.regs.get(rt).cloned();
-                        write_fields(&mut state, &base, names, &address, *width, stored.as_ref())
-                        .ok_or_else(|| error(Rule::MemWrite, p.line, "overflow in field update"))?;
-                        if matches!(region, Memory::Stack) {
-                            let offset = slot(&address);
-                            let value = offset
-                                .filter(|off| off % 4 == 0)
-                                .and_then(|_| state.regs.get(rt))
-                                .cloned();
-                            state.slots.wide = slots_after_write(
-                                &state.slots.wide,
-                                offset,
-                                *width as i128,
-                                4,
-                                value,
-                            );
-                        }
+                        store(&mut state, names, &address, *rt, *width, *align, p.line)?;
                         if let Some((reg, value)) = writeback {
                             state.regs.insert(reg, value);
                         }
+                    }
+                    Instr::MulLong { lo, hi } if *lo < SP && *hi < SP && lo != hi => {
+                        // As the Lean transfer (`wideMultiply`, `writeUnknowns`): two fresh
+                        // words in [0, 2^32); the flags are unchanged.
+                        for reg in [*lo, *hi] {
+                            let value = Lin::var(names.fresh("x"));
+                            state
+                                .facts
+                                .splice(0..0, Formula::unsigned_bounds(&value, WORD).unwrap());
+                            state.regs.insert(reg, value);
+                        }
+                    }
+                    Instr::Strd { rt, rt2, mode } if *rt < SP && *rt2 < SP => {
+                        // As the Lean `storeDual`: a word store at the address (4-aligned), one
+                        // at address + 4, then the writeback (the base must be neither source).
+                        let (address, writeback) = memory_address(&state, &base, mode, *rt)
+                            .filter(|(_, wb)| wb.as_ref().is_none_or(|(reg, _)| reg != rt2))
+                            .ok_or_else(|| {
+                                error(
+                                    Rule::Profile,
+                                    p.line,
+                                    "unsupported or unknown Thumb store address",
+                                )
+                            })?;
+                        let second = address.add_const(4).ok_or_else(|| {
+                            error(Rule::Syntax, p.line, "overflow in an index expression")
+                        })?;
+                        store(&mut state, names, &address, *rt, 4, 4, p.line)?;
+                        store(&mut state, names, &second, *rt2, 4, 1, p.line)?;
+                        if let Some((reg, value)) = writeback {
+                            state.regs.insert(reg, value);
+                        }
+                    }
+                    Instr::PureOp {
+                        rd,
+                        set_flags,
+                        dsp: false,
+                        shift_imm: Some((kind, rn, amount)),
+                        ..
+                    } if (*rd < SP || *rd == LR) && *rn < SP => {
+                        // Shift by an immediate, as the Lean transfer (`Lower.affine` of the
+                        // lowered `shiftImm`): `lsl #k` is the affine `rn·2^k` (mod 2^32, like
+                        // every register value here); `lsr`/`asr`, or an `lsl` of an unknown
+                        // register, is a fresh word in [0, 2^32).
+                        let shifted = match kind {
+                            super::parse::ShiftKind::Lsl => state
+                                .regs
+                                .get(rn)
+                                .and_then(|value| value.scale(1i128 << *amount)),
+                            _ => None,
+                        };
+                        let value = shifted.unwrap_or_else(|| {
+                            let value = Lin::var(names.fresh("x"));
+                            state
+                                .facts
+                                .splice(0..0, Formula::unsigned_bounds(&value, WORD).unwrap());
+                            value
+                        });
+                        if *set_flags {
+                            state.extra = None;
+                        }
+                        state.regs.insert(*rd, value);
+                    }
+                    Instr::PureOp {
+                        rd,
+                        set_flags,
+                        dsp: false,
+                        divide: false,
+                        ..
+                    } if *rd < SP || *rd == LR => {
+                        // Any other data-processing result (eor, orr, and, bic, mvn, mul, extends,
+                        // bitfields): a fresh value with no facts. The Lean transfer knows at
+                        // least that much (`Lower.affine`, e.g. `mvn` is `-1 - x`, else a fresh
+                        // word), so Lean's state is a subtype of this point.
+                        let value = Lin::var(names.fresh("x"));
+                        if *set_flags {
+                            state.extra = None;
+                        }
+                        state.regs.insert(*rd, value);
                     }
                     instr => {
                         let (dest, lowered) = effect(instr).ok_or_else(|| {

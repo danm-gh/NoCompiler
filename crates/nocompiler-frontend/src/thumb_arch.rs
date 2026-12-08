@@ -299,9 +299,13 @@ impl ThumbState {
                     .and_then(|v| Lin::konst(i128::from(*imm)).sub(&v));
                 self.set(*rd, out);
             }
-            Instr::PureOp { rd, lsl_imm, .. } => {
-                let out =
-                    lsl_imm.and_then(|(rn, sh)| self.reg(rn).and_then(|v| v.scale(1i128 << sh)));
+            Instr::PureOp { rd, shift_imm, .. } => {
+                let out = match *shift_imm {
+                    Some((ShiftKind::Lsl, rn, sh)) => {
+                        self.reg(rn).and_then(|v| v.scale(1i128 << sh))
+                    }
+                    _ => None,
+                };
                 self.set(*rd, out);
             }
             Instr::Load { rt, mode, .. } => {
@@ -342,6 +346,14 @@ impl ThumbState {
             | Instr::Cbz { .. }
             | Instr::Bx { .. }
             | Instr::It { .. } => {}
+            Instr::MulLong { lo, hi } => {
+                self.set(*lo, None);
+                self.set(*hi, None);
+            }
+            Instr::Predicated { instr, .. } => match **instr {
+                Instr::MovImm { rd, .. } | Instr::MovReg { rd, .. } => self.set(rd, None),
+                _ => {}
+            },
         }
     }
 
