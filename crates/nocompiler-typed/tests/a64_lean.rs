@@ -45,6 +45,37 @@ fn a64_corpus_proves() {
         let obj = tmp.path().join(format!("{stem}.o"));
         let elf = tmp.path().join(format!("{stem}.elf"));
         let ok = |c: &mut Command| c.output().is_ok_and(|o| o.status.success());
+        // a `#: extern fn` callee (e.g. o2_crc32's get_crc_table) is not in the file: link a
+        // one-instruction stub so the callee is present in the image with a known size
+        let externs: Vec<&str> = src
+            .lines()
+            .filter_map(|l| l.strip_prefix("#: extern fn "))
+            .filter_map(|l| l.split_whitespace().next())
+            .collect();
+        let mut objs = vec![obj.clone()];
+        if !externs.is_empty() {
+            let stub = tmp.path().join(format!("{stem}_stubs.s"));
+            let stub_obj = tmp.path().join(format!("{stem}_stubs.o"));
+            let text: String = externs
+                .iter()
+                .map(|e| {
+                    format!(
+                        "\t.text\n\t.globl {e}\n\t.p2align 2\n\t.type {e},@function\n{e}:\n\tret\n\t.size {e}, .-{e}\n"
+                    )
+                })
+                .collect();
+            std::fs::write(&stub, text).unwrap();
+            if !ok(Command::new("clang")
+                .args(["--target=aarch64-unknown-elf", "-c"])
+                .arg(&stub)
+                .arg("-o")
+                .arg(&stub_obj))
+            {
+                failures.push(format!("{stem}: assembling extern stubs failed"));
+                continue;
+            }
+            objs.push(stub_obj);
+        }
         if !ok(Command::new("clang")
             .args([
                 "--target=aarch64-unknown-elf",
@@ -62,7 +93,7 @@ fn a64_corpus_proves() {
                     "-o",
                 ])
                 .arg(&elf)
-                .arg(&obj))
+                .args(&objs))
         {
             failures.push(format!("{stem}: assemble or link failed"));
             continue;

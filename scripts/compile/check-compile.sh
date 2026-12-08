@@ -9,6 +9,11 @@ cd "$(dirname "$0")/../.."
 root=$PWD
 bin=$(cd "${NOCOMPILER_BIN_DIR:-target/release}" && pwd)
 nc=$bin/nocompiler
+# a binary older than the sources (e.g. another checkout's target/) gives failures that the
+# current code does not have: say so before the first case
+if [ -n "$(find crates -name '*.rs' -newer "$nc" -print -quit 2>/dev/null)" ]; then
+    echo "WARNING: $nc is older than crates/ sources; rebuild (cargo build --release -p nocompiler-cli) or set NOCOMPILER_BIN_DIR" >&2
+fi
 tmp=$(mktemp -d)
 echo "compile artifacts: $tmp"
 
