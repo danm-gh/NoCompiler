@@ -589,7 +589,9 @@ jobs:
         run: ./scripts/toolkit/check-determinism.sh
       - name: Recall (G8)
         run: |
-          RUNS=1 SKIP=rizin OUT="$GITHUB_WORKSPACE/target/recall.json" ./benchmarks/reverse-engineering/toolkit/compare-tools.sh
+          # only the portable fixtures: the system binaries are not gated here (--portable-only)
+          mapfile -t bins < <(jq -r '.binaries | to_entries[] | select(.value.portable) | "fixtures/build/" + .key' benchmarks/reverse-engineering/toolkit/bench-budget.json)
+          RUNS=1 SKIP=rizin OUT="$GITHUB_WORKSPACE/target/recall.json" ./benchmarks/reverse-engineering/toolkit/compare-tools.sh "${bins[@]}"
           ./benchmarks/reverse-engineering/toolkit/check-bench-budget.py "$GITHUB_WORKSPACE/target/recall.json" --portable-only --no-timing
 
   # `install.sh` is what people pipe into a shell, and nothing else in this

@@ -125,7 +125,12 @@ def check(
             continue
         got = rows.get(name)
         if got is None:
-            notes.append(f"{name}: not in this run, not checked")
+            if portable_only:
+                # a portable fixture is built on every machine: missing means its build broke,
+                # and a gate that measured nothing must not pass
+                failures.append(f"{name}: portable fixture not in this run")
+            else:
+                notes.append(f"{name}: not in this run, not checked")
             continue
 
         if not timing:
