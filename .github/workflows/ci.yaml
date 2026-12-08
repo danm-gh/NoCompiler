@@ -345,35 +345,9 @@ jobs:
         env:
           NOCOMPILER_VERIFY_BIN: target/release/nocompiler
           REL_MEM: 4G
-
-  # The L4 proof audit's fail-closed negatives (crates/nocompiler-rel/tests/proof_audit.rs): a
-  # hand region proof with `sorry`, a custom axiom, a native axiom in kernel-only mode, an
-  # elaboration-changing module or a proof about another instance must be rejected. Heavy (one
-  # multi-region L4 Lean build per case), so a job of its own beside the others.
-  proof-audit:
-    needs: lean
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          # only main saves (see `on:`); pull requests restore main's cache
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Oracles (clang, ld.lld, llvm-mc)
-        run: |
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -q
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends clang jq lld llvm
-      - name: Lean (elan; the build comes from the lean job)
-        uses: ./.github/actions/lean
-        with:
-          restore-build: 'false'
-      - uses: actions/download-artifact@v4
-        with:
-          name: lean-build
-          path: ${{ runner.temp }}/lean-build
-      - run: scripts/ci/lean-build-artifact.sh unpack "$RUNNER_TEMP/lean-build"
+      # The L4 proof audit's fail-closed negatives: a hand region proof with `sorry`, a custom
+      # axiom, a native axiom in kernel-only mode, an elaboration-changing module or a proof about
+      # another instance must be rejected (about 1.5 min).
       - name: L4 proof audit negatives
         run: cargo test --locked --release -p nocompiler-rel --test proof_audit -- --nocapture
         env:
@@ -387,13 +361,13 @@ jobs:
   # leaves that failure here too).
   core:
     if: always()
-    needs: [changes, lean, lean-tests, rel-tests, negatives, rv-oracles, rel-regressions, proof-audit]
+    needs: [changes, lean, lean-tests, rel-tests, negatives, rv-oracles, rel-regressions]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - env:
           CHANGES: ${{ needs.changes.result }}
-          RESULTS: ${{ needs.lean.result }} ${{ needs.lean-tests.result }} ${{ needs.rel-tests.result }} ${{ needs.negatives.result }} ${{ needs.rv-oracles.result }} ${{ needs.rel-regressions.result }} ${{ needs.proof-audit.result }}
+          RESULTS: ${{ needs.lean.result }} ${{ needs.lean-tests.result }} ${{ needs.rel-tests.result }} ${{ needs.negatives.result }} ${{ needs.rv-oracles.result }} ${{ needs.rel-regressions.result }}
         run: |
           [ "$CHANGES" = success ] || { echo "::error::job changes ended with $CHANGES"; exit 1; }
           for result in $RESULTS; do

@@ -19,7 +19,7 @@ fn root() -> PathBuf {
 /// One Lean build at a time (memory; Lake's lock on the project).
 static LEAN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Whether to run: `NOCOMPILER_LEAN_TESTS=1` (CI's `proof-audit` job sets it). Without it each
+/// Whether to run: `NOCOMPILER_LEAN_TESTS=1` (CI sets it in rel-regressions). Without it each
 /// test prints SKIPPED; with it, a missing input fails the test instead of passing silently.
 fn enabled() -> bool {
     if std::env::var("NOCOMPILER_LEAN_TESTS").as_deref() != Ok("1") {
