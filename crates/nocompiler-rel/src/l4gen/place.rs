@@ -482,4 +482,85 @@ mod tests {
             .is_err()
         );
     }
+
+    #[test]
+    fn find_free_space_discovers_dead_helper_and_rejects_live_in_real_elfs() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for rel_path in [
+            "examples/l4gen/caller_oop.elf",
+            "examples/l4gen/caller_oop_a64.elf",
+        ] {
+            let path = root.join(rel_path);
+            if !path.exists() {
+                continue;
+            }
+            let elf = crate::l4gen::parse_elf(std::fs::read(&path).unwrap()).unwrap();
+            let isa = crate::l4gen::isa::isa_for_machine(elf.machine).unwrap();
+            let ts = elf.segs.iter().find(|s| s.flags & 1 != 0).unwrap();
+            let text = Text {
+                bytes: &elf.bytes,
+                base: ts.vaddr,
+                off: ts.off,
+                size: ts.filesz,
+            };
+            let (inc3_lo, inc3_sz) = crate::l4gen::find_symbol(&elf.bytes, "inc3").unwrap();
+            let (mul5_lo, mul5_sz) = crate::l4gen::find_symbol(&elf.bytes, "mul5").unwrap();
+            let (dead_lo, _) = crate::l4gen::find_symbol(&elf.bytes, "unused_helper").unwrap();
+            let reserved = vec![(inc3_lo, inc3_lo + inc3_sz)];
+
+            // Automatic discovery picks `unused_helper`.
+            let pl = find_free_space(
+                &elf,
+                &text,
+                isa,
+                inc3_lo,
+                inc3_lo + inc3_sz,
+                20,
+                &reserved,
+                None,
+            )
+            .unwrap();
+            assert_eq!(pl.start, dead_lo, "{rel_path}: expected unused_helper");
+            assert_eq!(pl.source_symbol.as_deref(), Some("unused_helper"));
+
+            // Negative: explicit placement over live `mul5` is rejected.
+            let err_live = find_free_space(
+                &elf,
+                &text,
+                isa,
+                inc3_lo,
+                inc3_lo + inc3_sz,
+                12,
+                &reserved,
+                Some(mul5_lo),
+            )
+            .unwrap_err();
+            assert!(
+                err_live.contains("reachable") || err_live.contains("dead"),
+                "{rel_path}: unexpected error {err_live}"
+            );
+
+            // Negative: reserving `unused_helper` leaves no space for a second 20B placement.
+            let reserved2 = vec![
+                (inc3_lo, inc3_lo + inc3_sz),
+                (mul5_lo, mul5_lo + mul5_sz),
+                (dead_lo, dead_lo + 64),
+            ];
+            let err_full = find_free_space(
+                &elf,
+                &text,
+                isa,
+                inc3_lo,
+                inc3_lo + inc3_sz,
+                20,
+                &reserved2,
+                None,
+            )
+            .unwrap_err();
+            assert!(
+                err_full.contains("no unused .text space"),
+                "{rel_path}: unexpected error {err_full}"
+            );
+        }
+    }
 }
