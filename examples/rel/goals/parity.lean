@@ -4,7 +4,7 @@ low_bit_parity)`. `prove … --lemmas parity.lem` checks that the theorem states
 (`hg_low_bit_ok : HandGoal hg_low_bit := @…low_bit_parity`). Standard axioms only, so the proof
 also serves `--kernel`.
 -/
-import NoCompiler.Rel.HandGoal
+import NoCompiler.Rel.Symbolic.HandGoal
 
 open NoCompiler NoCompiler.Rel
 

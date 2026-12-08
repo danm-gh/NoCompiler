@@ -1,6 +1,6 @@
 import RelTests.ReplaceZone
 import RelTests.ReplaceRV64Facts
-import NoCompiler.Rel.ReplaceCtxRV64
+import NoCompiler.Rel.Replacement.Context.RV64
 
 /-!
 Whole-program replacement with a stack zone: `examples/rel/replace_zone_{l,r}.s`. The candidate

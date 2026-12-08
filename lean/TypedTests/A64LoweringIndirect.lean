@@ -1,4 +1,4 @@
-import NoCompiler.A64.Lower.IndirectFlow
+import NoCompiler.ISA.AArch64.Lower.IndirectFlow
 
 namespace TypedTests.A64LoweringIndirect
 

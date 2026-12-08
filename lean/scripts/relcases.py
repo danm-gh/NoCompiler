@@ -130,7 +130,7 @@ def tables(prelude):
                 key = f"{name}"
                 jobs.append(key)
                 lines.append(f'#eval IO.println s!"TBL {key} {{(withTable {" ".join(args)} ({cert})).toLean}}"')
-    src = prelude.replace("import NoCompiler.Rel.Main", "import NoCompiler.Rel.Infer") + "\n".join(lines) + "\nend RelTests.Basic\n"
+    src = prelude.replace("import NoCompiler.Rel.Checker.Soundness", "import NoCompiler.Rel.Certificate.Infer") + "\n".join(lines) + "\nend RelTests.Basic\n"
     with tempfile.TemporaryDirectory() as d:
         f = os.path.join(d, "Gen.lean")
         open(f, "w").write(src)
@@ -147,7 +147,7 @@ def tables(prelude):
 
 
 def main():
-    out = ['''import NoCompiler.Rel.Main
+    out = ['''import NoCompiler.Rel.Checker.Soundness
 /-!
 # Relational checker: straight-line and branching code
 

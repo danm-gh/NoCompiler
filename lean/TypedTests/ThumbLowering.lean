@@ -1,4 +1,4 @@
-import NoCompiler.Armv7em.Check
+import NoCompiler.ISA.Armv7EM.Typed.Checker
 
 namespace TypedTests.ThumbLowering
 

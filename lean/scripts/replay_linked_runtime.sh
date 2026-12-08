@@ -55,11 +55,11 @@ for variant in Left Right; do
     fi
     clang --target=riscv64-unknown-elf -march=rv64im "${pad[@]}" -c "$tmp/runtime.S" -o "$tmp/$variant.o"
     ld.lld --no-relax -m elf64lriscv -e copy_caller "-Ttext=$base" "$tmp/$variant.o" -o "$tmp/$variant.elf"
-    "$cli" safe image-proof "$tmp/$variant.elf" --start "$base" --end "$end" --namespace "$variant" -o "$tmp/$variant.lean"
+    "$cli" typed image-proof "$tmp/$variant.elf" --start "$base" --end "$end" --namespace "$variant" -o "$tmp/$variant.lean"
 
     cat > "$tmp/${variant}Call.lean" <<LEAN
 import $variant
-import NoCompiler.Rel.Compose
+import NoCompiler.Rel.Composition
 
 open NoCompiler
 

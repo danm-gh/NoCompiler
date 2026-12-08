@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Check that every annotated file tests/typed/corpus/musl-a64/<name>.s is the compiled code:
-# build the functions fresh (build.sh), then `nocompiler safe verify-text` against each fresh
+# build the functions fresh (build.sh), then `nocompiler typed verify-text` against each fresh
 # object: the file is exactly the skeleton annotated with ann/<name>.ann, it assembles to the
 # object's bytes with the same relocations and data, and its `// <off>: <word>` comments are
 # the object's words. A function without an annotated file has its skeleton checked instead.
@@ -18,9 +18,9 @@ while read -r name src sym extra; do
   [ -s "$OUT/$name.text" ] || continue
   if [ -f "$DIR/$name.s" ]; then
     n=$((n+1))
-    "$NC" safe verify-text "$DIR/$name.s" "$OUT/$name.o" --function "$sym" --ann "$DIR/ann/$name.ann" || fail=1
+    "$NC" typed verify-text "$DIR/$name.s" "$OUT/$name.o" --function "$sym" --ann "$DIR/ann/$name.ann" || fail=1
   else
-    "$NC" safe verify-text "$OUT/$name.skel.s" "$OUT/$name.o" --function "$sym" || fail=1
+    "$NC" typed verify-text "$OUT/$name.skel.s" "$OUT/$name.o" --function "$sym" || fail=1
   fi
 done < "$HERE/functions.txt"
 echo "$n annotated files checked"; exit $fail

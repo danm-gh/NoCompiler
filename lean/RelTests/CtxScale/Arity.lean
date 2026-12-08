@@ -1,4 +1,4 @@
-import NoCompiler.Rel.ReplaceCtxSeg
+import NoCompiler.Rel.Replacement.Context.Seg
 
 /-!
 Opaque destinations (`Ctx.Cert.ar`, `relSim`'s `har`): a 32-bit toy with one opaque operation

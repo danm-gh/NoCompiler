@@ -1,7 +1,7 @@
 import RelTests.Elf.KeywordStateShiftBl
 import RelTests.Elf.KeywordMemmovePlt
-import NoCompiler.Rel.Compose
-import NoCompiler.A64.Sound.Values
+import NoCompiler.Rel.Composition
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Values
 
 /-! The first measured Keyword INT8 SVDF state-shift call on AArch64, through the shared
 `Core.CallContract` interface.
@@ -9,8 +9,8 @@ import NoCompiler.A64.Sound.Values
 ELF: `keyword-base.elf` (the measured original Clang -O3 build, 242.938 ms),
 SHA-256 `64fc16fe924051f46a5a985d89c78d9e66ccd4fd260e2832c6d26cb4a52f3f78`.
 `RelTests/Elf/*.lean` were generated unchanged by
-  `nocompiler safe image-proof keyword-base.elf --start 0x25444c --end 0x254450 --namespace KeywordStateShiftBl`
-  `nocompiler safe image-proof keyword-base.elf --start 0x2b5f50 --end 0x2b5f60 --namespace KeywordMemmovePlt`
+  `nocompiler typed image-proof keyword-base.elf --start 0x25444c --end 0x254450 --namespace KeywordStateShiftBl`
+  `nocompiler typed image-proof keyword-base.elf --start 0x2b5f50 --end 0x2b5f60 --namespace KeywordMemmovePlt`
 Exact ranges: the BL at `0x25444c` in `EvalIntegerSvdfReference<int8>` and the four-word
 `.iplt` stub at `0x2b5f50` (ADRP, LDR from the GOT slot `0x2dc628`, ADD, BR x17).
 

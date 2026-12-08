@@ -1,5 +1,5 @@
 import RelTests.L4Main
-import NoCompiler.Rel.ReplaceInPlaceRV64
+import NoCompiler.Rel.Replacement.RV64.InPlace
 
 /-!
 # L4, in place, with untyped shared code (RV64 static `ET_EXEC`)

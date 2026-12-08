@@ -1,5 +1,5 @@
-import NoCompiler.Rel.Compose
-import NoCompiler.A64.Sound.Call
+import NoCompiler.Rel.Composition
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Call
 
 /-! Two exact AdvSIMD ADD instructions composed with V0 live across the cut. -/
 open NoCompiler.A64 Arm64

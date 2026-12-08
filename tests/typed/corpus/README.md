@@ -82,4 +82,4 @@ Open rejections are the corpus files whose expected verdict is a rejection.
 
 The build scripts pin the musl source (`musl-tree.sha256`) and the compiler flags. Annotated
 sources are `examples/musl/ann/*.ann`, `musl-a64/ann/*.ann` and `examples/typed/ann/*.ann`,
-merged into the compiled skeletons with `nocompiler safe annotate` (docs/reference/cli.md).
+merged into the compiled skeletons with `nocompiler typed annotate` (docs/reference/cli.md).

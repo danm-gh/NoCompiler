@@ -44,7 +44,5 @@ import NoCompiler.Rel.Replacement.Spec
 /-!
 `NoCompiler.Rel.Replacement`: replacement of code regions (docs/specification/replacement.md): the
 meaning (`Rel.Replacement.Spec`), composition (L3), the context checker, the mixed-machine
-whole-program results and their checker adapters. Formerly `NoCompiler/Replacement/`; the old
-module names are shims. (This module name was a shim for `Replacement.Spec`; it now imports the
-whole family, which includes it.)
+whole-program results and their checker adapters.
 -/

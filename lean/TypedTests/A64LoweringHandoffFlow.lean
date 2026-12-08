@@ -1,4 +1,4 @@
-import NoCompiler.A64.Lower.HandoffFlow
+import NoCompiler.ISA.AArch64.Lower.HandoffFlow
 
 namespace TypedTests.A64LoweringHandoffFlow
 

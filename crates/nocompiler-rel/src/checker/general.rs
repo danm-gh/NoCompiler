@@ -112,7 +112,7 @@ pub(crate) struct GoalItem {
     pub(crate) found: Option<String>,
 }
 
-pub(crate) const GOAL_IMPORTS: [&str; 1] = ["import NoCompiler.Rel.HandGoal"];
+pub(crate) const GOAL_IMPORTS: [&str; 1] = ["import NoCompiler.Rel.Symbolic.HandGoal"];
 
 /// Try the tactics on a goal (`bv_decide` only for a native proof).
 pub(crate) fn auto_goal(
@@ -672,11 +672,11 @@ pub(crate) fn general(
     } else {
         load_goals(o, tmp)?
     };
-    let mut base_head = header(l, r, typed, "NoCompiler.Rel.InferTyped");
+    let mut base_head = header(l, r, typed, "NoCompiler.Rel.Certificate.InferTyped");
     // the proofs use the library tactics; native mode checks each part by `native_decide`
     base_head = base_head.replacen(
-        "import NoCompiler.Rel.InferTyped\n",
-        "import NoCompiler.Rel.InferTyped\nimport NoCompiler.Tactic\n",
+        "import NoCompiler.Rel.Certificate.InferTyped\n",
+        "import NoCompiler.Rel.Certificate.InferTyped\nimport NoCompiler.Tactic\n",
         1,
     );
     if !o.kernel {

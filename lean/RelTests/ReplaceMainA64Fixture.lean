@@ -1,4 +1,4 @@
-import NoCompiler.A64.Sound.Prog
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Prog
 
 /-! Exported by `nocompiler safe check --export-lean` (AArch64). The record is a hint:
     `A64.Fn.check` re-checks it against the decoded image. -/

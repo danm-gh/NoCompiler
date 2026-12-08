@@ -19,7 +19,7 @@ pub struct Style {
     /// rather than GNU objdump: arithmetic immediates in signed decimal
     /// (`#94`, `mov w8, #-1`), `hs`/`lo` for the carry conditions, and
     /// `// =N` after an immediate shifted by `lsl #12`. Logical immediates
-    /// stay hex, as LLVM prints them. `nocompiler safe skeleton` uses it so
+    /// stay hex, as LLVM prints them. `nocompiler typed skeleton` uses it so
     /// its text matches what clang users read.
     pub llvm: bool,
 }

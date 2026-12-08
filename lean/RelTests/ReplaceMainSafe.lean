@@ -1,5 +1,5 @@
 import RelTests.ReplaceMainCtx
-import NoCompiler.Rel.ReplaceSafeRV64
+import NoCompiler.Rel.Replacement.Composition.SafeRV64
 
 /-!
 Safety beside equivalence for `RelTests/ReplaceMainCtx` (`examples/rel/replace_main_{l,r}.s`,

@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.Main
+import NoCompiler.Typed.Checker.Soundness
 /-! A function with a frame (Lemma 7): the prologue, `ra` saved in a slot, a store and a load
     through the frame's address-taken range, the epilogue, the return. Assembled by clang;
     the record is written by hand. Not part of the core library. -/

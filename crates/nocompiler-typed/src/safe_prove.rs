@@ -675,8 +675,8 @@ mod memory_tests {
     #[test]
     fn the_record_imports_the_tactic_after_its_import() {
         for import in [
-            "import NoCompiler.Typed.Prog",
-            "import NoCompiler.A64.Sound.Prog",
+            "import NoCompiler.Typed.Checker.Prog",
+            "import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Prog",
         ] {
             let body = format!("-- Generated\n{import}\n\nnamespace R\nend R\n");
             let out = super::with_tactic_import(&body);
@@ -688,7 +688,7 @@ mod memory_tests {
 
     #[test]
     fn the_thumb_record_names_its_functions_and_profile() {
-        let body = "import NoCompiler.Armv7em.Sound.Main\nimport NoCompiler.Tactic\n\n\
+        let body = "import NoCompiler.ISA.Armv7EM.Typed.Checker.Soundness\nimport NoCompiler.Tactic\n\n\
                     namespace NoCompiler.Armv7em.Export.dc\n\
                     def code : Code := ⟨0x200b4#32, #[0x4770#16]⟩\n\
                     def sig_inc : NoCompiler.Typed.Sig := {}\n\

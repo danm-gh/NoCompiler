@@ -1,4 +1,4 @@
-import NoCompiler.Rel.Arith
+import NoCompiler.Rel.Symbolic.Arith
 
 /-! Arithmetic refutations recorded by the deployment memory checker and minimized
 with the production certificate generator. The kernel checks each entry before

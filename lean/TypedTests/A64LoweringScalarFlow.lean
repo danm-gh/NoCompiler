@@ -1,4 +1,4 @@
-import NoCompiler.A64.Lower.ScalarFlow
+import NoCompiler.ISA.AArch64.Lower.ScalarFlow
 
 open NoCompiler NoCompiler.A64 NoCompiler.A64.Lower
 

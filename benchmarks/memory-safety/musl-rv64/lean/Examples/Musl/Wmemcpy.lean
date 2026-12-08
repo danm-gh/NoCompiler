@@ -1,5 +1,5 @@
 import Examples.Musl.WmemcpyCerts
-import NoCompiler.Typed.Sound.TrackArgs
+import NoCompiler.Typed.Checker.Soundness.TrackArgs
 
 /-!
 # musl `wmemcpy`: functional correctness on top of the type check (hand-written part, T)

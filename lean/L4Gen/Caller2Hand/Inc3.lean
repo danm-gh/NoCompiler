@@ -1,5 +1,5 @@
 import L4Gen.Caller2R1.Elf
-import NoCompiler.Rel.RegionHand
+import NoCompiler.Rel.Composition.RegionHand
 
 /-!
 **A hand-proved region equivalence** for the multi-region example (docs/specification/replacement.md,

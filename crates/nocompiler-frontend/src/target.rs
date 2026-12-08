@@ -174,7 +174,7 @@ impl Target {
         matches!(self, Self::Riscv64)
     }
 
-    /// Whether `nocompiler safe check --prove` accepts `--certs` for this target.
+    /// Whether `nocompiler safe prove` accepts `--certs` for this target.
     pub fn prove_uses_certs(self) -> bool {
         matches!(self, Self::Riscv64 | Self::Aarch64)
     }

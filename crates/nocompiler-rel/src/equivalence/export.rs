@@ -47,7 +47,7 @@ pub(crate) fn code_def(name: &str, s: &Side, typed: bool) -> String {
 pub fn header(l: &Side, r: &Side, typed: bool, import: &str) -> String {
     let mut parts = vec![format!("import {import}")];
     if typed {
-        parts.push("import NoCompiler.Typed.Sound.Main".into());
+        parts.push("import NoCompiler.Typed.Checker.Soundness".into());
     }
     parts.push("set_option maxRecDepth 200000".into());
     parts.push("set_option maxHeartbeats 0".into());

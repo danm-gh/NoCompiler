@@ -170,7 +170,7 @@ pub fn link(args: LinkArgs) -> ExitCode {
             return input_error("Thumb link inputs must all target Thumb");
         }
         if target == Target::Aarch64 && args.prove && args.export_lean.is_none() {
-            return input_error("AArch64 safe link --prove requires --export-lean");
+            return input_error("AArch64 safe prove of a group requires --export-lean");
         }
         let args = CheckArgs {
             file: files[0].0.clone(),
@@ -196,7 +196,7 @@ pub fn link(args: LinkArgs) -> ExitCode {
         return crate::thumb::cli::check_sources(&args.file, sources, &args);
     }
     if args.certs {
-        return input_error("safe link --certs is available for AArch64 and Thumb-2");
+        return input_error("--certs is available for AArch64 and Thumb-2");
     }
     let r = crate::link::link(
         &files,
@@ -765,7 +765,10 @@ pub(crate) fn check_thumb_lean(
         .join("\n");
 
     let mut base_module = String::new();
-    let _ = writeln!(base_module, "import NoCompiler.Armv7em.Sound.Main");
+    let _ = writeln!(
+        base_module,
+        "import NoCompiler.ISA.Armv7EM.Typed.Checker.Soundness"
+    );
     // the proofs use the library tactics `nocompiler_check` / `nocompiler_decide` (one guarded
     // `native_decide`; one kernel check per point under kernel-only)
     if args.prove {

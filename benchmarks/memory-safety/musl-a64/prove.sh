@@ -24,7 +24,7 @@ for n in "${names[@]}"; do
   flags=(); [ -n "${CERTS:-}" ] && flags=(--certs)
   /usr/bin/time -f "%e s %M KB" -o "$OUT/$n.time" \
     systemd-run --user --scope -q -p MemoryMax=12G -p MemorySwapMax=0 \
-    "$BIN" safe check "$DIR/$n.s" --image "$OUT/$n.elf" --export-lean "$OUT/$n.lean" --prove "${flags[@]}" \
+    "$BIN" safe prove "$DIR/$n.s" --image "$OUT/$n.elf" --export-lean "$OUT/$n.lean" "${flags[@]}" \
     --lean-dir "$ROOT/lean" > "$OUT/$n.prove" 2>&1
   rc=$?
   printf '%-10s rc=%d %s | %s\n' "$n" $rc "$(cat "$OUT/$n.time" | tail -1)" "$(grep -c '^prove: ' "$OUT/$n.prove") prove lines; $(grep -v '^prove: ' "$OUT/$n.prove" | head -2 | tr '\n' ' ' | cut -c1-200)"

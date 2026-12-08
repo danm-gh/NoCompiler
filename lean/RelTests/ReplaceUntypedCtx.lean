@@ -1,6 +1,6 @@
 import RelTests.ReplaceTwo
 import RelTests.ReplaceRV64Facts
-import NoCompiler.Rel.ReplaceUntypedRV64
+import NoCompiler.Rel.Replacement.RV64.Untyped
 
 /-!
 Whole-program replacement with **untyped shared code** (M4 (c), the shape of person: a static

@@ -1,4 +1,4 @@
-import NoCompiler.Typed.CheckBase
+import NoCompiler.Typed.Checker.Base
 /-! Tests of the entailment procedure (not part of the core library), checked by the
     kernel (`decide`). -/
 open NoCompiler.Typed

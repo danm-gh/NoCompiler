@@ -1,4 +1,4 @@
-import NoCompiler.Armv7em.Rel.Main
+import NoCompiler.ISA.Armv7EM.Rel.Main
 
 namespace RelTests.Armv7emRelFlow
 open NoCompiler NoCompiler.Armv7em

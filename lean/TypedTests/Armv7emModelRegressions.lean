@@ -1,4 +1,4 @@
-import NoCompiler.Armv7em.Machine
+import NoCompiler.ISA.Armv7EM.Machine
 
 /-!
 Regressions found by the differential test against qemu-arm `-cpu cortex-m4`/`cortex-m7`

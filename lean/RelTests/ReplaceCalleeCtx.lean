@@ -1,6 +1,6 @@
 import RelTests.ReplaceCall3
 import RelTests.ReplaceRV64Facts
-import NoCompiler.Rel.ReplaceCtxRV64
+import NoCompiler.Rel.Replacement.Context.RV64
 
 /-!
 Whole-program replacement with an unchanged typed callee: `examples/rel/replace_call3_{l,r}.s`.

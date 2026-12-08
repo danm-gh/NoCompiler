@@ -1,5 +1,5 @@
 import NoCompiler.Generic.Rel.Invariant
-import NoCompiler.Armv7em.Rel.Main
+import NoCompiler.ISA.Armv7EM.Rel.Main
 
 namespace RelTests.MOpPreservedState
 

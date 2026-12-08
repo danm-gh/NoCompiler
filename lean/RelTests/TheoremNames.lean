@@ -1,5 +1,5 @@
-import NoCompiler.Replacement.Composition.L3
-import NoCompiler.Replacement.Mixed
+import NoCompiler.Rel.Replacement.Composition.L3
+import NoCompiler.Rel.Replacement.Mixed
 import NoCompiler.Deployment.LinuxReplacementA64
 
 /-! The descriptive theorem names are the L-level results, with the same statements. -/

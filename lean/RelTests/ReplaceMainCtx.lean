@@ -1,6 +1,6 @@
 import RelTests.ReplaceMain
 import RelTests.ReplaceRV64Facts
-import NoCompiler.Rel.ReplaceCtxRV64
+import NoCompiler.Rel.Replacement.Context.RV64
 
 /-!
 Whole-program replacement with a typed original (P1-A item 3): `examples/rel/replace_main_{l,r}.s`,

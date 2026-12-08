@@ -585,7 +585,7 @@ pub fn lean_check_file(lemmas: &[Lemma]) -> Result<Option<String>, String> {
     if files.is_empty() {
         return Ok(None);
     }
-    let mut imports = vec!["import NoCompiler.Machine".to_string()];
+    let mut imports = vec!["import NoCompiler.ISA.RV64.Machine".to_string()];
     let mut bodies = String::new();
     for (i, f) in files.iter().enumerate() {
         let src = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;

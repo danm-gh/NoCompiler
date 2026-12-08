@@ -1,5 +1,5 @@
-import NoCompiler.Rel.ReplaceCtx
-import NoCompiler.Armv7em.Lower
+import NoCompiler.Rel.Replacement.Context
+import NoCompiler.ISA.Armv7EM.Lower
 
 /-!
 The context checker (`Rel/ReplaceCtx`, shared `MOp` form) on a real ISA: Thumb-2 through

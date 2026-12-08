@@ -1,4 +1,4 @@
-import NoCompiler.Rel.ReplaceCtxSeg
+import NoCompiler.Rel.Replacement.Context.Seg
 
 /-!
 A 32-bit toy ISA lowered to `Shared.MOp` (8 registers, 4-byte instructions), for the scaling

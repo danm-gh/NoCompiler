@@ -286,7 +286,7 @@ mod tests {
     fn spec() -> AuditSpec {
         AuditSpec {
             imports: vec!["L4Gen.X.Main".into()],
-            trusted: vec!["NoCompiler.Rel.ReplaceMixedMiss".into()],
+            trusted: vec!["NoCompiler.Rel.Replacement.Mixed.Miss".into()],
             untrusted: vec!["Hand.Proof".into()],
             theorem: Some(("L4Gen.X.Main.l4_contracts".into(), "L4Gen.X.Main".into())),
             expected: None,

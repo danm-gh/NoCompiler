@@ -113,7 +113,7 @@ fn code_def(name: &str, s: &Side) -> String {
 
 fn header(l: &Side, r: &Side) -> String {
     format!(
-        "import NoCompiler.Armv7em.Rel.Infer\n\
+        "import NoCompiler.ISA.Armv7EM.Rel.Infer\n\
          import NoCompiler.Tactic\n\
          set_option maxRecDepth 200000\n\
          set_option maxHeartbeats 0\n\

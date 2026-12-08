@@ -1,5 +1,5 @@
 import RelTests.Elf.CortexM4Kernels
-import NoCompiler.Armv7em.Sound.Main
+import NoCompiler.ISA.Armv7EM.Typed.Checker.Soundness
 
 /-!
 Thumb-2 struct fields (M1 of `docs/implementation/isa.md`) on the linked Cortex-M4 `copy_pair`

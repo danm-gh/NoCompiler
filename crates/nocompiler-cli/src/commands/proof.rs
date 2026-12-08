@@ -126,10 +126,6 @@ pub struct CheckArgs {
     /// With --for: the candidate replacement (`CAND.s[:FUNCTION]`).
     #[arg(long, value_name = "CAND", requires = "for_")]
     pub candidate: Option<PathBuf>,
-    /// Trust the Lean compiler (`native_decide`, `bv_decide`): the default; kept for old
-    /// command lines. `--kernel-only` accepts the standard axioms only.
-    #[arg(long, hide = true)]
-    pub native: bool,
     /// The Lean project (default: the installed or source-tree lean/).
     #[arg(long, value_name = "DIR")]
     pub lean_dir: Option<PathBuf>,

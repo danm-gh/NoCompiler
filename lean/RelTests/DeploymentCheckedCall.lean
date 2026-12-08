@@ -1,6 +1,6 @@
 import RelTests.DeploymentFixtures
 import TypedTests.Frame
-import NoCompiler.Rel.Main
+import NoCompiler.Rel.Checker.Soundness
 
 /-! Exercise the ordinary checker on a real callee reached from the
 deployment-constructed start state, using the linked JAL and ELF bytes. -/

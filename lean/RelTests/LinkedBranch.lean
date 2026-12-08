@@ -1,4 +1,4 @@
-import NoCompiler.Rel.LinkedBranch
+import NoCompiler.Rel.Composition.LinkedBranch
 
 open NoCompiler NoCompiler.Rel
 namespace LinkedBranchTests

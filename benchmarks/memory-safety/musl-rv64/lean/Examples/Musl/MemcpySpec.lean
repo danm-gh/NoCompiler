@@ -1,6 +1,6 @@
 import Examples.Musl.MemcpyRecord
-import NoCompiler.Typed.Sound.Values
-import NoCompiler.Typed.Track
+import NoCompiler.Typed.Checker.Soundness.Values
+import NoCompiler.Typed.Checker.Track
 
 /-!
 # musl `memcpy`: the functional specification (hand-written part, T)

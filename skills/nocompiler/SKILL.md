@@ -49,7 +49,7 @@ nocompiler safe check annotated.s --image program.elf \
   --export-lean Proof.lean --prove --certs --ledger ledger.json
 ```
 
-Use `nocompiler safe link A.s B.s ...` to check across assembly files. Read the
+Use `nocompiler safe check A.s B.s ...` to check across assembly files. Read the
 [proof export and linking guide](../../docs/implementation/checker.md) for whole-program
 proofs and [the Lean checker guide](../../docs/implementation/checker.md) for the
 machine model and theorems. Report Rust checker acceptance (`checked`), Lean

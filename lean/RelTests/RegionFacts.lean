@@ -1,4 +1,4 @@
-import NoCompiler.A64.Rel.FactTransfer
+import NoCompiler.ISA.AArch64.Rel.FactTransfer
 
 /-! Fact transfer across region frames: what transfers, and the reported reason for what does
 not (a store over a loaded word, an unpreserved register, unknown memory, a fact never checked). -/

@@ -1,5 +1,5 @@
-import NoCompiler.Rel.ImageStep
-import NoCompiler.Rel.Compose
+import NoCompiler.Rel.Composition.ImageStep
+import NoCompiler.Rel.Composition
 
 /-! Exact RV64 call, leaf, return and continuation composed under two permissions. -/
 namespace RelTests.ImageCall

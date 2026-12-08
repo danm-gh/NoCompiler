@@ -1,5 +1,5 @@
 import Examples.Musl.MemcpyRecord
-import NoCompiler.Typed.Sound.TrackStep
+import NoCompiler.Typed.Checker.Soundness.TrackStep
 
 /-
 The table producer for a copy's value invariant (untrusted; `tabOk` checks its output in the

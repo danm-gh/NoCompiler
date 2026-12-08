@@ -1,5 +1,5 @@
 import RelTests.Elf.SpeechReshapeMemcpy
-import NoCompiler.Rel.RV64Mixed
+import NoCompiler.ISA.RV64.Mixed
 
 /-! A measured RV64 Micro Speech memcpy call through the shared `Core.CallContract` interface,
 in the mixed-width model (memcpy uses RV64C; the caller is fixed width).
@@ -7,7 +7,7 @@ in the mixed-width model (memcpy uses RV64C; the caller is fixed width).
 ELF: `speech-orig.elf` (the measured original Clang 15 -O3 baseline, 43.124 ms),
 SHA-256 `a22541b725729e802bdb8dd3a1a388131ba1c51337c9144a6548463940c7f7c8`.
 `RelTests/Elf/SpeechReshapeMemcpy.lean` was generated unchanged by
-  `nocompiler safe image-proof speech-orig.elf --start 0x78978 --end 0x78984 --namespace SpeechReshapeMemcpy`
+  `nocompiler typed image-proof speech-orig.elf --start 0x78978 --end 0x78984 --namespace SpeechReshapeMemcpy`
 Exact range: `auipc ra,68; jalr -752(ra)` in `tflite::micro::EvalReshapeReference` (executed
 by every Micro Speech inference) and the continuation `mv a0,s1` at the return `0x78980`.
 The callee domain is the linked `memcpy` (0xbc688, 0x94 bytes) and the two `_wordcopy_*`

@@ -1,4 +1,4 @@
-import NoCompiler.Rel.Main
+import NoCompiler.Rel.Checker.Soundness
 import Std.Tactic.BVDecide
 
 namespace RoundingDivideByPOT

@@ -58,10 +58,7 @@ jobs:
   # and regression suites. It ran out of the runner's memory during `lake build` (killed,
   # exit 143, 18-24 min in), so its "Save the Lean build" never ran and every run started
   # Lean from scratch again. Now:
-  #   lean           lake build NoCompiler NoCompilerCompat; saves it (on main) and hands it on
-  #                  as an artifact. NoCompilerCompat too: the Rust generators and tests still
-  #                  import the old module names (NoCompiler.Typed.Sound.Prog, ...), which are
-  #                  its shims; unbuilt, a restored older cache would serve stale .oleans for them
+  #   lean           lake build NoCompiler; saves it (on main) and hands it on as an artifact
   #   lean-tests     the other default Lake targets (TypedTests; GuideExamples), each with its
   #                  own build cache
   #   rel-tests      RelTests, and the statement audit, which reads its modules
@@ -86,7 +83,7 @@ jobs:
       - name: Lean library and the old module names
         id: lake
         working-directory: lean
-        run: ../scripts/ci/lake.sh build NoCompiler NoCompilerCompat
+        run: ../scripts/ci/lake.sh build NoCompiler
       # Saved as soon as the library builds, before anything that uses it: a failing test
       # does not lose it. Only runs on main save (a push to main, or a run started by hand
       # on main), so the 10 GB quota holds main's caches, which every pull request restores
@@ -111,7 +108,7 @@ jobs:
           retention-days: 1
           compression-level: 1
 
-  # The default Lake targets other than NoCompiler, NoCompilerCompat and RelTests, on top of
+  # The default Lake targets other than NoCompiler and RelTests, on top of
   # the `lean` job's build. Each group keeps its own build cache (saved on main), restored
   # first and then overwritten by the artifact, so only the group's own modules are rebuilt.
   lean-tests:

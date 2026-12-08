@@ -1,4 +1,4 @@
-import NoCompiler.A64.Rel.Main
+import NoCompiler.ISA.AArch64.Rel.Main
 
 namespace RelTests.A64RelatedEntry
 open NoCompiler NoCompiler.Rel NoCompiler.A64.Rel

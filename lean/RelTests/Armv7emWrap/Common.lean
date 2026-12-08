@@ -1,4 +1,4 @@
-import NoCompiler.Armv7em.Rel.Main
+import NoCompiler.ISA.Armv7EM.Rel.Main
 
 /-!
 Shared scaffolding for the 32-bit wraparound tests of the Thumb-2 relational checker

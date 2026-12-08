@@ -1,5 +1,5 @@
-import NoCompiler.A64.Lower
-import NoCompiler.Rel.ReplaceSafe
+import NoCompiler.ISA.AArch64.Lower
+import NoCompiler.Rel.Replacement.Composition.Safe
 
 namespace RelTests.FaultingAccessMemSafe
 

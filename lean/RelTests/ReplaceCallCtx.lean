@@ -1,6 +1,6 @@
 import RelTests.ReplaceCall
 import RelTests.ReplaceRV64Facts
-import NoCompiler.Rel.ReplaceCtxRV64
+import NoCompiler.Rel.Replacement.Context.RV64
 
 /-!
 Whole-program replacement where the **replaced function calls an unchanged one** (M4 (b)):

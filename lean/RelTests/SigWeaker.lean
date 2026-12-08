@@ -1,5 +1,5 @@
-import NoCompiler.Rel.SigPre
-import NoCompiler.A64.Rel.SigPre
+import NoCompiler.Rel.Checker.SigPre
+import NoCompiler.ISA.AArch64.Rel.SigPre
 
 open NoCompiler NoCompiler.Typed
 

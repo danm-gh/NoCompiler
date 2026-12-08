@@ -35,7 +35,7 @@ run() {
     local name=$1 expect_code=$2 expect_status=$3
     shift 3
     local rc=0 json
-    json=$("$bin" verify "$@" --keep "$tmp/$name") || rc=$?
+    json=$("$bin" equiv verify "$@" --keep "$tmp/$name") || rc=$?
     if [[ $rc != "$expect_code" ]] ||
         ! jq -e --arg status "$expect_status" '.status == $status' <<< "$json" >/dev/null; then
         echo "FAIL $name (exit $rc): $json" >&2

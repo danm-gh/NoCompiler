@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Check that every annotated file examples/musl/<name>.s is the compiled code, unchanged:
 # build the functions fresh (build.sh, pinned source and flags), then
-# `nocompiler safe verify-text` against each fresh object: the file is exactly the skeleton
+# `nocompiler typed verify-text` against each fresh object: the file is exactly the skeleton
 # annotated with examples/musl/ann/<name>.ann, it assembles to the object's bytes with the
 # same relocations and data, and its `# <off>: <word>` comments are the object's words.
 # Also writes OUT/<name>.ann.o (the assembled file) for run-harness.sh.
@@ -17,7 +17,7 @@ while read -r name src sym extra; do
   [[ -z "$name" || "$name" == \#* ]] && continue
   f="$ROOT/examples/musl/$name.s"; [ -f "$f" ] || continue
   ann=(); [ -f "$ROOT/examples/musl/ann/$name.ann" ] && ann=(--ann "$ROOT/examples/musl/ann/$name.ann")
-  "$NC" safe verify-text "$f" "$OUT/$name.o" --function "$sym" "${ann[@]}" || fail=1
+  "$NC" typed verify-text "$f" "$OUT/$name.o" --function "$sym" "${ann[@]}" || fail=1
   clang --target=riscv64-linux-musl -march=rv64im_zba_zbb -mabi=lp64 -mno-relax -c "$f" -o "$OUT/$name.ann.o"
 done < "$HERE/functions.txt"
 # The corpus copies (tests/typed/corpus/musl/*.s) must be byte copies of examples/musl/*.s.

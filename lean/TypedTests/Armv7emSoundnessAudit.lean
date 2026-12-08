@@ -1,8 +1,8 @@
-import NoCompiler.Armv7em.Sound.Main
-import NoCompiler.Armv7em.Rel.Main
-import NoCompiler.Armv7em.CallProof
-import NoCompiler.A64.Rel.Main
-import NoCompiler.Rel.Main
+import NoCompiler.ISA.Armv7EM.Typed.Checker.Soundness
+import NoCompiler.ISA.Armv7EM.Rel.Main
+import NoCompiler.ISA.Armv7EM.CallProof
+import NoCompiler.ISA.AArch64.Rel.Main
+import NoCompiler.Rel.Checker.Soundness
 
 /-!
 The ARMv7E-M (Thumb-2) soundness theorems, and the shared relational checker they are built on,

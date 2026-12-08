@@ -1,12 +1,12 @@
 import RelTests.Elf.CortexM4Kernels
 import RelTests.Elf.CortexM7Kernels
-import NoCompiler.Armv7em.Sound.Main
-import NoCompiler.Armv7em.Rel.Main
+import NoCompiler.ISA.Armv7EM.Typed.Checker.Soundness
+import NoCompiler.ISA.Armv7EM.Rel.Main
 
 /-!
 Typed memory safety of actual linked ARMv7E-M functions (`fixtures/armv7em`, clang/lld 15,
 `-mcpu=cortex-m4` and `-mcpu=cortex-m7`, soft float), checked by the Lean Thumb-2 checker
-(`Fn.check`) against the images `safe image-proof` bound to the ELF bytes, and lifted by
+(`Fn.check`) against the images `typed image-proof` bound to the ELF bytes, and lifted by
 `Fn.check_sound` (`Armv7em/Sound/Main.lean`) to `Meets` for any token environment.
 
 * `copy_pair` (`ldrd r2, r1, [r1]`; `strd r2, r1, [r0]`; `bx lr`, 0x800000c): borrows 8 bytes

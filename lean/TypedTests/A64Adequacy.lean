@@ -1,4 +1,4 @@
-import NoCompiler.A64.Adequacy
+import NoCompiler.ISA.AArch64.Adequacy
 import TypedTests.A64Sum
 
 /-

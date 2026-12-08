@@ -1,9 +1,9 @@
 import RelTests.DeploymentFixtures
-import NoCompiler.A64.Rel.Main
+import NoCompiler.ISA.AArch64.Rel.Main
 import NoCompiler.Deployment.LinuxA64
 import NoCompiler.Deployment.AArch64
-import NoCompiler.A64.Sound.Call
-import NoCompiler.A64.Sound.Load
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Call
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Load
 
 namespace NoCompiler.Deployment.Fixtures.Arm
 open Arm64 NoCompiler.A64 NoCompiler.Deployment.AArch64

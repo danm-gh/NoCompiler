@@ -27,7 +27,7 @@ fail. The symbol lookup is a hint: the theorems are about the stated address and
 
 RV64 (`e_machine` 243) and AArch64 (183), ELF64 little-endian, the range inside one executable
 `PT_LOAD` segment. For AArch64 the binding is the deployment one (`Image.parse` + `Image.rvBind`,
-as `nocompiler verify` level 2 writes it): `NAME.parsed : Image.parse NAME.elfBytes = some
+as `nocompiler equiv verify` level 2 writes it): `NAME.parsed : Image.parse NAME.elfBytes = some
 NAME.image` and `NAME.binding : Image.rvBind NAME.image ADDR NAME.code = true` (no mixed-width
 image: `img`, `get`, `fetch_eq` are RV64 only).
 

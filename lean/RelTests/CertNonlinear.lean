@@ -1,4 +1,4 @@
-import NoCompiler.Rel.Main
+import NoCompiler.Rel.Checker.Soundness
 
 /-! # Nonlinear lemma hints in certificates (docs/implementation/relational-checker.md)
 

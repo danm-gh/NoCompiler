@@ -1,5 +1,5 @@
 import RelTests.ReplaceMain
-import NoCompiler.Rel.ReplaceMixedSafe
+import NoCompiler.Rel.Replacement.Mixed.Safe
 
 /-!
 H-safe and H-term **derived from the typed check** (docs/specification/replacement.md, option (b)) on a

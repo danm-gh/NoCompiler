@@ -1,5 +1,5 @@
 import RelTests.DeploymentFixtures
-import NoCompiler.Lemmas
+import NoCompiler.ISA.RV64.Lemmas
 
 namespace NoCompiler.Deployment.Fixtures
 open RV64

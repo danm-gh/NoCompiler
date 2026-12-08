@@ -172,13 +172,15 @@ fn executable_words(bytes: &[u8], target: Target, start: u64) -> Result<Vec<u32>
 fn render(target: Target, elf: &Elf<'_>, start: u64, words: &[u32], namespace: &str) -> String {
     let imports = match target {
         Target::Riscv64 => {
-            "import NoCompiler.Rel.LinkedBranch\nimport NoCompiler.Rel.LinkedRegion\nimport NoCompiler.Rel.LinkedData\nimport NoCompiler.Rel.Runtime.Memcpy"
+            "import NoCompiler.Rel.Composition.LinkedBranch\nimport NoCompiler.Rel.Composition.LinkedRegion\nimport NoCompiler.Rel.Composition.LinkedData\nimport NoCompiler.ISA.RV64.Rel.Runtime.Memcpy"
         }
-        Target::Aarch64 => "import NoCompiler.Rel.LinkedBranch\nimport NoCompiler.Rel.LinkedRegion",
+        Target::Aarch64 => {
+            "import NoCompiler.Rel.Composition.LinkedBranch\nimport NoCompiler.Rel.Composition.LinkedRegion"
+        }
         Target::Thumb => unreachable!("Thumb ELF32 is handled by thumb::generate"),
     };
     let mut module = format!(
-        "import NoCompiler.Rel.RegionSlice\n{imports}\n\nnamespace «{namespace}»\nopen NoCompiler\n"
+        "import NoCompiler.Rel.Composition.RegionSlice\n{imports}\n\nnamespace «{namespace}»\nopen NoCompiler\n"
     );
     let (ty, decoder) = match target {
         Target::Riscv64 => ("Instr", "NoCompiler.decode"),
@@ -546,7 +548,7 @@ theorem linked_memcpy_word_{i} {{c : Code}} (h : binds c) :
 
 fn render_mixed(start: u64, bytes: &[u8], namespace: &str) -> Result<String, String> {
     let mut module = format!(
-        "import NoCompiler.Rel.RV64Mixed\n\nnamespace «{namespace}»\nopen NoCompiler NoCompiler.Rel NoCompiler.Rel.RV64Mixed\n"
+        "import NoCompiler.ISA.RV64.Mixed\n\nnamespace «{namespace}»\nopen NoCompiler NoCompiler.Rel NoCompiler.Rel.RV64Mixed\n"
     );
     let array = bytes
         .iter()

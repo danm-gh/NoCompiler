@@ -1,4 +1,4 @@
-import NoCompiler.Rel.ImageStep
+import NoCompiler.Rel.Composition.ImageStep
 
 namespace «KeywordStateShiftBl»
 open NoCompiler

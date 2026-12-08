@@ -4,8 +4,8 @@ import RelTests.Sum
 import RelTests.SumTotal
 import RelTests.A64Basic
 import TypedTests.A64Sum
-import NoCompiler.A64.Sound.Store
-import NoCompiler.A64.Sound.Call
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Store
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Call
 
 namespace NoCompiler.Deployment.Fixtures.Memory
 

@@ -57,7 +57,7 @@ fn lean_semantics_agree_with_sail() {
     std::fs::create_dir_all(&dir).unwrap();
     let ld = dir.join("link.ld");
     std::fs::write(&ld, LINK).unwrap();
-    let mut lean = String::from("import NoCompiler.Run\nopen NoCompiler\n\n");
+    let mut lean = String::from("import NoCompiler.ISA.RV64.Run\nopen NoCompiler\n\n");
     let mut want = Vec::new();
     for p in 0..n {
         let asm = dir.join(format!("p{p}.S"));

@@ -1,6 +1,6 @@
-import NoCompiler.Rel.DagNRun
-import NoCompiler.Rel.RegionPair
-import NoCompiler.A64.Rel.DagRun
+import NoCompiler.Rel.Symbolic.DagNRun
+import NoCompiler.Rel.Composition.RegionPair
+import NoCompiler.ISA.AArch64.Rel.DagRun
 
 /-! Address-region decisions and a reordered load/store through each DAG checker. -/
 

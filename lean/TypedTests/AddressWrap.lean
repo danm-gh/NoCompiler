@@ -1,5 +1,5 @@
-import NoCompiler.Armv7em.Machine
-import NoCompiler.Machine
+import NoCompiler.ISA.Armv7EM.Machine
+import NoCompiler.ISA.RV64.Machine
 import Arm64.Trusted.ISA.Memory
 
 namespace TypedTests.AddressWrap

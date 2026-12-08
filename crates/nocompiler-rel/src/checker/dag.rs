@@ -60,9 +60,9 @@ pub(crate) fn prove_dag(
         vec![false]
     } {
         let import = if safe {
-            "NoCompiler.Rel.DagSig"
+            "NoCompiler.Rel.Symbolic.DagSig"
         } else {
-            "NoCompiler.Rel.DagSound"
+            "NoCompiler.Rel.Symbolic.DagSound"
         };
         let mut body = header(l, r, safe, import)
             + &format!(
@@ -139,8 +139,10 @@ theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR (RegionsOk C.region
 // ---------------------------------------------------------------------------------------------
 // Lemmas: named Lean proofs, else bv_decide / omega, else a sorry slot
 
-pub(crate) const LEMMA_IMPORTS: [&str; 2] =
-    ["import NoCompiler.Machine", "import Std.Tactic.BVDecide"];
+pub(crate) const LEMMA_IMPORTS: [&str; 2] = [
+    "import NoCompiler.ISA.RV64.Machine",
+    "import Std.Tactic.BVDecide",
+];
 pub(crate) const AUTO_TACTICS: [(&str, &str); 2] = [
     (
         "bv_decide",
@@ -472,7 +474,7 @@ theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR (PreN C) ⟨C.outs,
         && sig_regions(l).is_some()
         && safe_size_ok(l, r, res)
     {
-        let body = mk_head(true, "NoCompiler.Rel.DagSig")
+        let body = mk_head(true, "NoCompiler.Rel.Symbolic.DagSig")
             + &core
             + &rules_valid(&rs)
             + partial
@@ -508,7 +510,7 @@ theorem partial_equiv : PartialEquiv codeL DL eL codeR DR eR (PreN C) ⟨C.outs,
             res.insert("safe_error".into(), json!(e));
         }
     }
-    let mut body = mk_head(false, "NoCompiler.Rel.DagNRun") + &core;
+    let mut body = mk_head(false, "NoCompiler.Rel.Symbolic.DagNRun") + &core;
     if theorem {
         body += &rules_valid(&rs);
         body += partial;
