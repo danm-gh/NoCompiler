@@ -331,17 +331,28 @@ fn root() -> PathBuf {
 }
 
 /// `lean/.lake/build/bin/a64exec`, built if needed; `None` without lake or a built project.
+/// Built once per test binary: two `lake build`s of one workspace at once fail.
 fn driver_bin() -> Option<PathBuf> {
+    static BIN: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    BIN.get_or_init(build_driver).clone()
+}
+
+fn build_driver() -> Option<PathBuf> {
     let lean = root().join("lean");
     if !have("clang") || !have("ld.lld") || !have("lake") || !lean.join(".lake/build").exists() {
         return None;
     }
-    let ok = Command::new("lake")
+    let built = Command::new("lake")
         .args(["build", "a64exec"])
         .current_dir(&lean)
         .output()
-        .is_ok_and(|o| o.status.success());
-    assert!(ok, "lake build a64exec failed");
+        .expect("lake runs");
+    assert!(
+        built.status.success(),
+        "lake build a64exec failed:\n{}\n{}",
+        String::from_utf8_lossy(&built.stdout),
+        String::from_utf8_lossy(&built.stderr)
+    );
     Some(lean.join(".lake/build/bin/a64exec"))
 }
 
