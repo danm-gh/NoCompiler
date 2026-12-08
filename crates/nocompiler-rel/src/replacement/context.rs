@@ -126,15 +126,6 @@ pub struct VerifyArgs {
     /// Write the generated Lean modules without building them (no theorem).
     #[arg(long)]
     pub(crate) no_build: bool,
-    /// (deprecated: the ISA comes from the ELF) Thumb-2 firmware pair.
-    #[arg(long, hide = true, conflicts_with_all = ["in_place", "a64_l4"])]
-    pub(crate) thumb_l4: bool,
-    /// (deprecated: --certificate) Thumb-2 certificate module.
-    #[arg(long, hide = true)]
-    pub(crate) thumb_l4_certificate: Option<String>,
-    /// (deprecated: --certificate) AArch64 certificate module.
-    #[arg(long, hide = true, value_name = "MODULE", conflicts_with = "in_place")]
-    pub(crate) a64_l4: Option<String>,
     /// Several functions of one RV64 ELF (`ORIG.elf:F1,F2 C1.s,C2.s`): a hand-written region
     /// equivalence `FUNC=Module.theorem` used for FUNC in place of the checks (repeatable;
     /// docs/specification/replacement.md).
@@ -146,9 +137,6 @@ pub struct VerifyArgs {
     /// Several functions: the Lean project directory.
     #[arg(long, default_value = "lean")]
     pub(crate) lean: String,
-    /// (deprecated: modules are built unless --no-build)
-    #[arg(long, hide = true)]
-    pub(crate) build: bool,
     /// Several functions: replace existing generated modules.
     #[arg(long)]
     pub(crate) overwrite: bool,
@@ -499,17 +487,13 @@ pub fn verify_main(args: &[String]) -> std::process::ExitCode {
 
 impl VerifyArgs {
     pub fn run(&self) -> std::process::ExitCode {
-        // the ISA from the original ELF; the certificate module (or a deprecated flag's)
+        // the ISA from the original ELF and the certificate module
         let left_elf = crate::deploy::elf_path(&self.left)
             .or_else(|| elf_machine(&self.left).map(|_| self.left.as_str()));
         let right_elf = crate::deploy::elf_path(&self.right)
             .or_else(|| elf_machine(&self.right).map(|_| self.right.as_str()));
         let machine = left_elf.and_then(elf_machine);
-        let certificate = self
-            .certificate
-            .as_deref()
-            .or(self.a64_l4.as_deref())
-            .or(self.thumb_l4_certificate.as_deref());
+        let certificate = self.certificate.as_deref();
         let invalid = |error: String| {
             let res = serde_json::Map::from_iter([
                 ("status".into(), json!("invalid-input")),
@@ -524,9 +508,7 @@ impl VerifyArgs {
             ));
         } else if multi.is_some() {
             Route::MultiRegion
-        } else if self.thumb_l4
-            || machine == Some(EM_ARM)
-            || (certificate.is_some() && machine == Some(EM_AARCH64))
+        } else if machine == Some(EM_ARM) || (certificate.is_some() && machine == Some(EM_AARCH64))
         {
             Route::Certificate
         } else if matches!(machine, Some(EM_RISCV | EM_AARCH64))
@@ -569,14 +551,12 @@ impl VerifyArgs {
                 let (elf, fs) = multi.expect("route");
                 Some(self.run_multi(elf, &fs))
             }
-            Route::Certificate if self.thumb_l4 || machine == Some(EM_ARM) => {
-                Some(crate::deploy::verify_thumb_l4(
-                    left_elf.unwrap_or(&self.left),
-                    right_elf.unwrap_or(&self.right),
-                    certificate,
-                    self.keep.as_deref(),
-                ))
-            }
+            Route::Certificate if machine == Some(EM_ARM) => Some(crate::deploy::verify_thumb_l4(
+                left_elf.unwrap_or(&self.left),
+                right_elf.unwrap_or(&self.right),
+                certificate,
+                self.keep.as_deref(),
+            )),
             Route::Certificate => Some(crate::deploy::verify_a64_l4(
                 left_elf.unwrap_or(&self.left),
                 right_elf.unwrap_or(&self.right),

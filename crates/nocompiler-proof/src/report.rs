@@ -1,5 +1,6 @@
 //! The unified proof report (schema version 2), one shape for every proof path: `safe prove`,
-//! `equiv prove`, `replace prove` (L4, multi-region, certificate), deployment, `proof check`.
+//! `equiv prove` (two functions; program scope: L4, multi-region, certificate), deployment,
+//! `proof check`.
 //!
 //! ```json
 //! { "schema_version": 2,

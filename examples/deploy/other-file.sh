@@ -8,7 +8,7 @@ set -uo pipefail
 bin=$1 left=$2 right=$3 from=$4 to=$5
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-status=$("$bin/nocompiler" verify "$left" "$right" --keep "$work/v" 2>/dev/null | tail -1 |
+status=$("$bin/nocompiler" equiv verify "$left" "$right" --keep "$work/v" 2>/dev/null | tail -1 |
     sed -n 's/.*"status":"\([^"]*\)".*/\1/p')
 if [[ "$status" != proved ]]; then
     echo "setup: $left $right is $status, not proved"

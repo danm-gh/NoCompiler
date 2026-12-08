@@ -22,12 +22,12 @@ checker_internal_heads = [
 ]
 
 # ---------------------------------------------------------------------------------------------
-# L1, emitted by `nocompiler verify` (crates/nocompiler-rel/src/checker/general.rs, `o.replacement`).
+# L1, emitted by `nocompiler equiv verify` (crates/nocompiler-rel/src/checker/general.rs, `o.replacement`).
 
 [[theorem]]
 name = "RelTests.VerifyReplacement.verified_replacement"
 module = "RelTests.VerifyReplacement"
-about = "L1 RV64 replacement: `nocompiler verify ORIG NEW` (RelCheck.verified_replacement); instance on examples/rel/sum.s vs sum_endptr.s. The candidate is safe under the original's permissions, both runs finish, both meet the original's contract, the observations agree"
+about = "L1 RV64 replacement: `nocompiler equiv verify ORIG NEW` (RelCheck.verified_replacement); instance on examples/rel/sum.s vs sum_endptr.s. The candidate is safe under the original's permissions, both runs finish, both meet the original's contract, the observations agree"
 template = "crates/nocompiler-rel/src/checker/general.rs"
 
 [[theorem.hypothesis]]
@@ -182,7 +182,7 @@ source = "caller's permission grant fits the pages Linux maps for every legal in
 type = "∀ (a : NoCompiler.Deployment.Linux.Input) (w : NoCompiler.Deployment.LinuxA64.Choice), NoCompiler.Deployment.Linux.Legal policy elf a w.toLayout → NoCompiler.Deployment.Linux.GrantFits elf w.toLayout (grant a (NoCompiler.Deployment.LinuxA64.initial elf a w))"
 
 # ---------------------------------------------------------------------------------------------
-# L2, emitted by `nocompiler verify` on linked ELF files (crates/nocompiler-rel/src/deploy.rs);
+# L2, emitted by `nocompiler equiv verify` on linked ELF files (crates/nocompiler-rel/src/deploy.rs);
 # checked-in instances RelTests.VerifyL2 (RV64 ET_EXEC) and RelTests.VerifyL2A64 (AArch64 PIE).
 # The template is a format string with per-ISA parts, so the instances carry no template drift
 # check: regenerate them when deploy.rs changes (their headers say how).
@@ -294,7 +294,7 @@ source = "the deployment: the same argv, envp, AT_RANDOM bytes, layout (equal-la
 type = "NoCompiler.Deployment.Linux.CoupledA64 inL inR cL cR"
 
 # ---------------------------------------------------------------------------------------------
-# In-place replacement (Deployment/InPlace.lean; `nocompiler verify --in-place`).
+# In-place replacement (Deployment/InPlace.lean; `nocompiler equiv verify --in-place`).
 
 [[theorem]]
 name = "NoCompiler.Deployment.Elf.sameOutside_sound"

@@ -1,4 +1,4 @@
-//! `nocompiler verify` on linked ELF files (level 2, docs/deployment.md).
+//! `nocompiler equiv verify` on linked ELF files (level 2, docs/deployment.md).
 //!
 //! A side is `FILE.elf:FUNCTION` (a symbol) or `FILE.elf:0xSTART:0xEND` (a region of `.text`,
 //! end exclusive; the form for stripped files). The relational proof is the one `prove` emits on
@@ -785,7 +785,7 @@ pub(crate) fn verify_thumb_l4(
     (result, 0)
 }
 
-/// `nocompiler verify LEFT.elf:… RIGHT.elf:…`: the JSON verdict and the exit code.
+/// `nocompiler equiv verify LEFT.elf:… RIGHT.elf:…`: the JSON verdict and the exit code.
 pub fn verify(
     left: &str,
     right: &str,

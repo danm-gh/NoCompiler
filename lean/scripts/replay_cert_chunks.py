@@ -15,7 +15,7 @@ LEAN_DIR = Path(__file__).resolve().parents[1]
 def split_certificate(text):
     pieces = MARKER.split(text)
     if len(pieces) == 1:
-        raise ValueError("no certificate chunks; regenerate the file with safe check --prove --certs")
+        raise ValueError("no certificate chunks; regenerate the file with safe prove --certs")
     record = [pieces[0]]
     # Imports do not bring `open` directives into the importing source file.
     opens = "\n".join(line for line in pieces[0].splitlines() if line.startswith("open "))

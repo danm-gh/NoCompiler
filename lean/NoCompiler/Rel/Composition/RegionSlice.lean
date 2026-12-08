@@ -9,7 +9,7 @@ image. A slice needs two facts, both decided by the kernel without native code:
 * every instruction word of the slice image is fetched unchanged from the containing image
   (`Code.Binds` of the slice's own `entries`), so the containing image *embeds* the slice.
 
-The second check is the same `Binds` judgement that `nocompiler safe image-proof` emits for an
+The second check is the same `Binds` judgement that `nocompiler typed image-proof` emits for an
 ELF address range: a slice generated from one ELF range embeds in every image that binds the
 words of that range. Neither check names a PC, a word count or a benchmark shape.
 

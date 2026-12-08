@@ -9,7 +9,7 @@ import NoCompiler.Rel.ReplaceMixedMiss
 `person_l4_fast` (`Person.L4Fast`) with H-cfi, H-entry, H-miss, H-exit and H-sys reduced, by the
 generic lemmas of `Rel/Replacement/Mixed`, to what scans of the two images establish
 (docs/specification/replacement.md). The scans are hypotheses **checked by the
-tool** (`nocompiler equiv l4`'s Rust precheck, like H-bind in benchmarks/optimization/unzip): the
+tool** (`nocompiler-rel l4`'s Rust precheck, like H-bind in benchmarks/optimization/unzip): the
 same trust as the tool that produced the dead map `K`, the jumps `J` and the call sites `C` they
 are stated for. The opt-in library `PersonScan` checks all of them in the kernel for person's `K`,
 `J`, `C` and instantiates the theorem (`PersonScan.Final.person_l4_fast_full_kernel`).

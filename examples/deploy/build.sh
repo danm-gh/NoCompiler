@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Linked ELF pairs for `nocompiler verify` at level 2 (crates/nocompiler-rel/src/deploy.rs):
+# Linked ELF pairs for `nocompiler equiv verify` at level 2 (crates/nocompiler-rel/src/deploy.rs):
 # RV64 ET_EXEC (add3_*.s here; the Linux loader model applies) and dynamically linked AArch64 PIEs
 # (ET_DYN + PT_INTERP + PT_DYNAMIC: the relocation assumption stays a hypothesis), from the typed
 # examples in examples/rel. Symbols are kept (FILE.elf:FUNCTION); the *-stripped.elf copy needs

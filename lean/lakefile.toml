@@ -69,7 +69,7 @@ globs = ["TypedTests.+"]
 name = "deploymentFixtures"
 path = "RelTests/deployment-fixtures"
 
-# The linked pairs of `nocompiler verify` at level 2 (RelTests.VerifyL2*, via `elf_file`) and
+# The linked pairs of `nocompiler equiv verify` at level 2 (RelTests.VerifyL2*, via `elf_file`) and
 # person-orig.elf (PersonProof, via `file_tree`).
 [[input_dir]]
 name = "deployExamples"

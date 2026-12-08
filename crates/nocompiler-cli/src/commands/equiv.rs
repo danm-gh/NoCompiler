@@ -75,13 +75,9 @@ pub enum EquivCommand {
     /// `equiv check --left … --right …` (linked ranges), after alias normalization.
     #[command(hide = true)]
     CheckRanges(rel::CheckArgs),
-    /// `equiv prove` at program or deployment scope, after alias normalization (also the old
-    /// `verify` and `replace prove`).
+    /// `equiv prove` at program or deployment scope, after alias normalization.
     #[command(hide = true)]
     Verify(VerifyArgs),
-    /// Deprecated: `equiv prove ORIG.elf CANDIDATE --function FUNC`.
-    #[command(hide = true)]
-    L4(nocompiler_rel::l4gen::L4Args),
 }
 
 impl EquivCommand {
@@ -120,7 +116,6 @@ impl EquivCommand {
             Self::Sig { source } => R::Sig { source }.run(),
             Self::CheckRanges(args) => R::Check(args).run(),
             Self::Verify(args) | Self::Export(args) => R::Verify(args).run(),
-            Self::L4(args) => R::L4(args).run(),
         }
     }
 }

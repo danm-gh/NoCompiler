@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# `nocompiler verify` at level 2 on the linked pairs of build.sh, from the repository root:
+# `nocompiler equiv verify` at level 2 on the linked pairs of build.sh, from the repository root:
 #   examples/deploy/check.sh [BIN_DIR]   (default target/release)
 # positive: RV64 ET_EXEC (Linux model, no hypothesis) and the dynamically linked AArch64 PIE, by
 # symbol and by region of a stripped file; semantic negative: a pair that is not equivalent, and
@@ -15,7 +15,7 @@ fail=0
 expect() { # STATUS NAME ARGS...
     local want=$1 name=$2; shift 2
     local out status
-    out=$("$bin/nocompiler" verify "$@" --keep "$work/$name" 2>/dev/null | tail -1)
+    out=$("$bin/nocompiler" equiv verify "$@" --keep "$work/$name" 2>/dev/null | tail -1)
     status=$(printf '%s' "$out" | sed -n 's/.*"status":"\([^"]*\)".*/\1/p')
     if [[ "$status" == "$want" ]]; then echo "ok   $name: $status"; else echo "FAIL $name: $status (want $want)"; fail=1; fi
 }

@@ -9,12 +9,12 @@ import NoCompiler.ISA.AArch64.Rel.Spec
 Equivalence proved on the function's own range of a linked image, read in the whole image.
 With the code-image binding (`Deployment.Bind*`), the whole image is in turn bound to the ELF file.
 
-`nocompiler verify --replacement` on two linked ELFs (the original and a patched copy that
+`nocompiler equiv verify --replacement` on two linked ELFs (the original and a patched copy that
 differs only inside one function) proves the relational theorem on a *slice*: the words of the
 function's address range, `⟨start, words⟩`, nothing else of the image. The images themselves are
 never written as Lean terms (a whole unzip text is about 25,000 words). Here: whatever an image
 fetches inside the slice's range is what the slice fetches, as soon as the image holds the
-slice's words at their addresses (`Code.Binds part.entries`, the judgement `safe image-proof`
+slice's words at their addresses (`Code.Binds part.entries`, the judgement `typed image-proof`
 and `Slice` use). So a run inside the domain is the same run in the slice and in the image, and
 `PartialEquiv` of the slices is `PartialEquiv` of every pair of images that hold them
 (`Rel.PartialEquiv.ofBinds` for RV64, `A64.Rel.PartialEquiv.ofBinds` for AArch64).

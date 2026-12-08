@@ -9,7 +9,7 @@ Sixteen freestanding Cortex-M4 / Cortex-M7 kernels modelled on CMSIS-DSP (basic 
 ```sh
 fixtures/armv7em/cmsis/build.sh OUT
 nocompiler equiv prove OUT/cmsis-cortex-m4-O2.elf:arm_copy_q31 OUT/cmsis-cortex-m7-O2.elf:arm_copy_q31 --outs "" --zone 0 --kernel-only
-nocompiler safe check fixtures/armv7em/cmsis/cmsis_base_m4.lean --target thumb --image OUT/cmsis-cortex-m4-O2.elf --prove
+nocompiler safe prove fixtures/armv7em/cmsis/cmsis_base_m4.lean --target thumb --image OUT/cmsis-cortex-m4-O2.elf
 ```
 
 ### Equivalence

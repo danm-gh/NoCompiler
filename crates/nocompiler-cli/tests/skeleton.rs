@@ -1,4 +1,4 @@
-//! `nocompiler safe skeleton | annotate | verify-text` on small objects of both instruction
+//! `nocompiler typed skeleton | annotate | verify-text` on small objects of both instruction
 //! sets, compiled here by clang (the tests print SKIPPED without it), and the negative cases:
 //! an edited instruction, a wrong relocation, a wrong encoding comment, a line that is
 //! neither skeleton nor annotation, a label the skeleton lacks. The musl corpora are checked by
@@ -64,7 +64,7 @@ impl Case {
         std::fs::write(self.dir.join(name), text).unwrap();
         let file = self.path(name);
         let obj = self.obj();
-        let mut args = vec!["safe", "verify-text", file.as_str(), obj.as_str()];
+        let mut args = vec!["typed", "verify-text", file.as_str(), obj.as_str()];
         args.extend(extra);
         nc(&args)
     }
@@ -114,7 +114,7 @@ fn compile(isa: &str, tag: &str) -> Option<Case> {
 
 fn skeleton(c: &Case) -> String {
     let obj = c.obj();
-    let out = nc(&["safe", "skeleton", &obj, "--function", "f"]);
+    let out = nc(&["typed", "skeleton", &obj, "--function", "f"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
     String::from_utf8(out.stdout).unwrap()
 }
@@ -150,7 +150,7 @@ fn image_proof_exports_fixed_width_linked_ranges() {
             .unwrap();
         assert!(link.status.success(), "{}", text(&link));
         let out = nc(&[
-            "safe",
+            "typed",
             "image-proof",
             &elf,
             "--start",
@@ -170,7 +170,7 @@ fn image_proof_exports_fixed_width_linked_ranges() {
         assert!(module.contains("def dom : Dom := [(0x1000#64, 4)]"));
         assert!(module.contains("theorem slice"));
         let composed = nc(&[
-            "safe",
+            "typed",
             "image-proof",
             &elf,
             "--start",
@@ -187,7 +187,15 @@ fn image_proof_exports_fixed_width_linked_ranges() {
             (&elf, "0x1001", "0x1004"),
             (&elf, "0x0", "0x4"),
         ] {
-            let invalid = nc(&["safe", "image-proof", input, "--start", start, "--end", end]);
+            let invalid = nc(&[
+                "typed",
+                "image-proof",
+                input,
+                "--start",
+                start,
+                "--end",
+                end,
+            ]);
             assert_eq!(invalid.status.code(), Some(3), "{}", text(&invalid));
         }
     }
@@ -234,7 +242,7 @@ fn image_proof_exports_mixed_width_rv64_ranges() {
         .unwrap();
     assert!(link.status.success(), "{}", text(&link));
     let out = nc(&[
-        "safe",
+        "typed",
         "image-proof",
         &elf,
         "--start",
@@ -250,7 +258,7 @@ fn image_proof_exports_mixed_width_rv64_ranges() {
     assert!(module.contains("access_1002"));
     assert!(module.contains("access_1006"));
     let truncated = nc(&[
-        "safe",
+        "typed",
         "image-proof",
         &elf,
         "--start",
@@ -299,7 +307,7 @@ fn round_trip(isa: &str) {
     // -o and the default --function (the first .globl)
     let (obj, s2) = (c.obj(), c.path("skel2.s"));
     assert_eq!(
-        nc(&["safe", "skeleton", &obj, "--function", "f", "-o", &s2])
+        nc(&["typed", "skeleton", &obj, "--function", "f", "-o", &s2])
             .status
             .code(),
         Some(0)
@@ -313,7 +321,7 @@ fn round_trip(isa: &str) {
         "riscv64"
     };
     let out = nc(&[
-        "safe",
+        "typed",
         "skeleton",
         &obj,
         "--function",
@@ -326,7 +334,7 @@ fn round_trip(isa: &str) {
     let spec = "# header comment\n#: fn f [p, n]\n\n[at f]\n#: a note\n";
     std::fs::write(c.dir.join("f.ann"), spec).unwrap();
     let (sk, ann, annotated) = (c.path("skel.s"), c.path("f.ann"), c.path("f.s"));
-    let out = nc(&["safe", "annotate", &sk, &ann, "-o", &annotated]);
+    let out = nc(&["typed", "annotate", &sk, &ann, "-o", &annotated]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
     let a = std::fs::read_to_string(&annotated).unwrap();
     assert!(
@@ -348,7 +356,7 @@ fn round_trip(isa: &str) {
     // a label the skeleton lacks
     std::fs::write(c.dir.join("bad.ann"), "[at .Lnowhere]\n#: x\n").unwrap();
     let bad = c.path("bad.ann");
-    let out = nc(&["safe", "annotate", &sk, &bad]);
+    let out = nc(&["typed", "annotate", &sk, &bad]);
     assert_eq!(out.status.code(), Some(3), "{}", text(&out));
     assert!(
         text(&out).contains("bad.ann:1: [spec] label .Lnowhere is not in the skeleton"),
@@ -523,7 +531,7 @@ data:
         ),
     ] {
         build(&input.replace(".Lbase+4", anchor));
-        let out = nc(&["safe", "skeleton", &c.obj(), "--function", "f"]);
+        let out = nc(&["typed", "skeleton", &c.obj(), "--function", "f"]);
         assert_eq!(out.status.code(), Some(3), "{}", text(&out));
         assert!(text(&out).contains(reason), "{}", text(&out));
     }
@@ -546,12 +554,12 @@ fn bad_inputs_exit_3() {
     let not_elf = dir.join("x.o");
     std::fs::write(&not_elf, "not an object").unwrap();
     let p = not_elf.to_str().unwrap();
-    let out = nc(&["safe", "skeleton", p, "--function", "f"]);
+    let out = nc(&["typed", "skeleton", p, "--function", "f"]);
     assert_eq!(out.status.code(), Some(3), "{}", text(&out));
     assert!(text(&out).contains("not an ELF file"));
-    let out = nc(&["safe", "skeleton", "/nonexistent.o", "--function", "f"]);
+    let out = nc(&["typed", "skeleton", "/nonexistent.o", "--function", "f"]);
     assert_eq!(out.status.code(), Some(3));
-    let out = nc(&["safe", "skeleton", p]);
+    let out = nc(&["typed", "skeleton", p]);
     assert_eq!(out.status.code(), Some(2), "{}", text(&out));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -562,7 +570,7 @@ fn missing_symbol_is_bad_input() {
         return;
     };
     let obj = c.obj();
-    let out = nc(&["safe", "skeleton", &obj, "--function", "nosuch"]);
+    let out = nc(&["typed", "skeleton", &obj, "--function", "nosuch"]);
     assert_eq!(out.status.code(), Some(3), "{}", text(&out));
     assert!(
         text(&out).contains("no defined symbol `nosuch`"),
@@ -581,7 +589,7 @@ fn image_proof_exports_armv7em_thumb_ranges() {
         let elf = elf.to_str().unwrap();
         // copy_pair: ldrd (32), strd (32), bx lr (16).
         let out = nc(&[
-            "safe",
+            "typed",
             "image-proof",
             elf,
             "--start",
@@ -612,7 +620,7 @@ fn image_proof_exports_armv7em_thumb_ranges() {
         assert!(module.contains("theorem step_2 "), "{module}");
         assert!(!module.contains("step_3"), "{module}");
         let suffix = nc(&[
-            "safe",
+            "typed",
             "image-proof",
             elf,
             "--start",
@@ -623,7 +631,7 @@ fn image_proof_exports_armv7em_thumb_ranges() {
         assert!(suffix.status.success(), "{}", text(&suffix));
         // Semantic negative: starting at the second halfword of ldrd.
         let middle = nc(&[
-            "safe",
+            "typed",
             "image-proof",
             elf,
             "--start",
@@ -648,7 +656,7 @@ fn image_proof_exports_armv7em_thumb_ranges() {
             ),
         ] {
             let out = nc(&[
-                "safe",
+                "typed",
                 "image-proof",
                 elf,
                 "--start",
@@ -679,7 +687,7 @@ fn image_proof_rejects_non_executable_arm_elf() {
         let path = dir.join(format!("kernels-{name}.elf"));
         std::fs::write(&path, &patched).unwrap();
         let out = nc(&[
-            "safe",
+            "typed",
             "image-proof",
             path.to_str().unwrap(),
             "--start",

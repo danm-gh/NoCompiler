@@ -66,11 +66,7 @@ fn verification_usage_is_checked_before_inputs_are_opened() {
                 .contains("--mem")
         );
     }
-    // `safe check --prove` is `safe prove`; a linked proof needs both --image and --export-lean.
-    nc(
-        &["safe", "check", "missing.s", "--prove", "--image", "a.elf"],
-        2,
-    );
+    // A linked proof needs both --image and --export-lean.
     nc(&["safe", "prove", "missing.s", "--image", "a.elf"], 2);
     nc(
         &[
@@ -137,7 +133,7 @@ fn verification_usage_is_checked_before_inputs_are_opened() {
     assert_eq!(result["status"], "invalid-input");
 }
 
-/// The command groups, their verbs, and the old spellings that still run.
+/// The command groups and their verbs; the old spellings are usage errors.
 #[test]
 fn regrouped_commands_and_their_aliases() {
     let help = |args: &[&str]| String::from_utf8(nc(args, 0).stdout).unwrap();
@@ -155,27 +151,31 @@ fn regrouped_commands_and_their_aliases() {
             assert!(text.contains(verb), "{group}: {verb}\n{text}");
         }
     }
-    // Hidden aliases are not listed but still parse.
     let top = help(&["--help"]);
     assert!(!top.contains("\n  verify "), "{top}");
-    assert!(!top.contains("\n  replace "), "{top}");
     let equiv = help(&["equiv", "prove", "--help"]);
     for option in ["--scope", "--property", "--function"] {
         assert!(equiv.contains(option), "{option}\n{equiv}");
     }
-    help(&["replace", "prove", "--help"]);
-    help(&["replace", "export", "--help"]);
-    assert!(!help(&["safe", "--help"]).contains("\n  link "));
-    help(&["verify", "--help"]);
-    help(&["safe", "link", "--help"]);
-    help(&["safe", "skeleton", "--help"]);
-    help(&["safe", "annotate", "--help"]);
-    help(&["safe", "verify-text", "--help"]);
-    help(&["safe", "image-proof", "--help"]);
+    // The hidden route behind `equiv prove` at program scope.
     help(&["equiv", "verify", "--help"]);
-    help(&["equiv", "l4", "--help"]);
-    // `safe link` is `safe check` over a group; single-file options are refused there.
-    nc(&["safe", "link", "a.s", "b.s", "--ledger", "l.json"], 2);
+    // The old spellings are gone: each is a usage error, not a silent rewrite.
+    for old in [
+        &["verify", "--help"][..],
+        &["replace", "prove", "--help"],
+        &["replace", "export", "--help"],
+        &["safe", "link", "--help"],
+        &["safe", "skeleton", "--help"],
+        &["safe", "annotate", "--help"],
+        &["safe", "verify-text", "--help"],
+        &["safe", "image-proof", "--help"],
+        &["equiv", "l4", "--help"],
+        &["safe", "check", "a.s", "--prove"],
+    ] {
+        nc(old, 2);
+    }
+    // `safe check` over a group: single-file options are refused there.
+    nc(&["safe", "check", "a.s", "b.s", "--ledger", "l.json"], 2);
     // A proof command never succeeds without a checked proof: bad targets are invalid input,
     // `--for` needs the candidate, `inspect` needs a theorem.
     let result = report(&nc(&["proof", "export", "a.elf"], 3));
@@ -778,7 +778,7 @@ fn linked_ranges_and_relational_reports() {
         let result = report(&nc(
             &[
                 "equiv",
-                "prove",
+                "check",
                 &spec,
                 &spec,
                 "--sides",

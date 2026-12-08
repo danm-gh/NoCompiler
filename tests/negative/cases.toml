@@ -9,78 +9,78 @@
 timeout = 300
 
 # ---------------------------------------------------------------------------------------------
-# RV64 replacement, `nocompiler verify ORIG NEW` (fixtures: tests/negative/identity, from
+# RV64 replacement, `nocompiler equiv verify ORIG NEW` (fixtures: tests/negative/identity, from
 # crates/nocompiler-rel/tests/verify.sh; identity: a1 := a0, observed registers a0, a1).
 
 [[case]]
 id = "verify-rv64-shorter"
 label = "positive"
 what = "the candidate drops a nop"
-run = ["{bin}/nocompiler", "verify", "tests/negative/identity/original.s", "tests/negative/identity/shorter.s"]
+run = ["{bin}/nocompiler", "equiv", "verify", "tests/negative/identity/original.s", "tests/negative/identity/shorter.s"]
 
 [[case]]
 id = "verify-rv64-changed-a0"
 label = "semantic-negative"
 plan = "§4 composition: clobbered caller-used registers"
 what = "the candidate writes a0 := 1 (an observed register)"
-run = ["{bin}/nocompiler", "verify", "tests/negative/identity/original.s", "tests/negative/identity/changed-a0.s"]
+run = ["{bin}/nocompiler", "equiv", "verify", "tests/negative/identity/original.s", "tests/negative/identity/changed-a0.s"]
 
 [[case]]
 id = "verify-rv64-changed-a1"
 label = "semantic-negative"
 what = "the candidate returns a1 := 1 instead of a0"
-run = ["{bin}/nocompiler", "verify", "tests/negative/identity/original.s", "tests/negative/identity/changed-a1.s"]
+run = ["{bin}/nocompiler", "equiv", "verify", "tests/negative/identity/original.s", "tests/negative/identity/changed-a1.s"]
 
 [[case]]
 id = "verify-rv64-stronger-pre"
 label = "semantic-negative"
 plan = "§4 composition: a changed signature without contract refinement"
 what = "the candidate's contract requires 1 ≤ n where the original accepts 0 ≤ n"
-run = ["{bin}/nocompiler", "verify", "tests/negative/identity/original.s", "tests/negative/identity/stronger.s"]
+run = ["{bin}/nocompiler", "equiv", "verify", "tests/negative/identity/original.s", "tests/negative/identity/stronger.s"]
 
 [[case]]
 id = "verify-rv64-partial"
 label = "semantic-negative"
 plan = "§4 composition: a changed signature without contract refinement"
 what = "the candidate's contract is partial (gives up the termination guarantee)"
-run = ["{bin}/nocompiler", "verify", "tests/negative/identity/original.s", "tests/negative/identity/partial.s"]
+run = ["{bin}/nocompiler", "equiv", "verify", "tests/negative/identity/original.s", "tests/negative/identity/partial.s"]
 
 [[case]]
 id = "verify-rv64-nonterminating"
 label = "semantic-negative"
 plan = "§4 composition: a non-terminating candidate"
 what = "the candidate jumps back to its entry instead of returning"
-run = ["{bin}/nocompiler", "verify", "tests/negative/identity/original.s", "tests/negative/identity/loop.s"]
+run = ["{bin}/nocompiler", "equiv", "verify", "tests/negative/identity/original.s", "tests/negative/identity/loop.s"]
 
 [[case]]
 id = "verify-rv64-larger"
 label = "semantic-negative"
 what = "in-place replacement: the candidate (one more nop) does not fit the original's region"
-run = ["{bin}/nocompiler", "verify", "tests/negative/identity/original.s", "tests/negative/identity/larger.s"]
+run = ["{bin}/nocompiler", "equiv", "verify", "tests/negative/identity/original.s", "tests/negative/identity/larger.s"]
 
 [[case]]
 id = "verify-rv64-wrong-size"
 label = "semantic-negative"
 what = "the candidate's symbol size leaves its ret outside the function region"
-run = ["{bin}/nocompiler", "verify", "tests/negative/identity/original.s", "tests/negative/identity/wrong-size.s"]
+run = ["{bin}/nocompiler", "equiv", "verify", "tests/negative/identity/original.s", "tests/negative/identity/wrong-size.s"]
 
 [[case]]
 id = "verify-rv64-wrong-sum"
 label = "semantic-negative"
 what = "examples/rel/sum.s against sum_wrong.s (a different result)"
-run = ["{bin}/nocompiler", "verify", "examples/rel/sum.s", "examples/rel/sum_wrong.s"]
+run = ["{bin}/nocompiler", "equiv", "verify", "examples/rel/sum.s", "examples/rel/sum_wrong.s"]
 
 [[case]]
 id = "verify-rv64-stronger-post"
 label = "unsupported"
 what = "the candidate's contract promises more (out a1: int(n)); a valid refinement verify does not accept yet"
-run = ["{bin}/nocompiler", "verify", "tests/negative/identity/original.s", "tests/negative/identity/changed-contract.s"]
+run = ["{bin}/nocompiler", "equiv", "verify", "tests/negative/identity/original.s", "tests/negative/identity/changed-contract.s"]
 
 [[case]]
 id = "verify-aarch64"
 label = "unsupported"
 what = "verify on AArch64 (P1-B milestone 5)"
-run = ["{bin}/nocompiler", "verify", "examples/rel/a64/sum.s", "examples/rel/a64/sum_idx.s"]
+run = ["{bin}/nocompiler", "equiv", "verify", "examples/rel/a64/sum.s", "examples/rel/a64/sum_idx.s"]
 
 # ---------------------------------------------------------------------------------------------
 # RV64 zone toy (tests/negative/zone-toy, from archive/2026-12-06/person/tests-p1
@@ -426,7 +426,7 @@ id = "elf-changed-rodata"
 label = "semantic-negative"
 plan = "§4 binding: changed .rodata"
 what = "verify --in-place: the slot replacement of l2-inplace, plus a changed constant in .rodata (outside the slot): not in place"
-run = ["{bin}/nocompiler", "verify", "examples/deploy/rv64-inplace_l.elf:add3", "examples/deploy/rv64-inplace_rodata.elf:add3", "--in-place"]
+run = ["{bin}/nocompiler", "equiv", "verify", "examples/deploy/rv64-inplace_l.elf:add3", "examples/deploy/rv64-inplace_rodata.elf:add3", "--in-place"]
 timeout = 900
 
 [[case]]
@@ -434,7 +434,7 @@ id = "elf-changed-rodata-a64"
 label = "semantic-negative"
 plan = "§4 binding: changed .rodata"
 what = "verify --in-place on AArch64 ET_EXEC: the slot replacement of l2-inplace-a64, plus a changed constant in .rodata: not in place"
-run = ["{bin}/nocompiler", "verify", "examples/deploy/a64-inplace_l.elf:add3", "examples/deploy/a64-inplace_rodata.elf:add3", "--in-place"]
+run = ["{bin}/nocompiler", "equiv", "verify", "examples/deploy/a64-inplace_l.elf:add3", "examples/deploy/a64-inplace_rodata.elf:add3", "--in-place"]
 timeout = 900
 
 [[case]]
@@ -442,7 +442,7 @@ id = "elf-changed-other-code"
 label = "semantic-negative"
 plan = "§4 binding: changed code outside the region"
 what = "verify --in-place: the slot replacement of l2-inplace, plus a changed instruction in another function: not in place"
-run = ["{bin}/nocompiler", "verify", "examples/deploy/rv64-inplace_l.elf:add3", "examples/deploy/rv64-inplace_code.elf:add3", "--in-place"]
+run = ["{bin}/nocompiler", "equiv", "verify", "examples/deploy/rv64-inplace_l.elf:add3", "examples/deploy/rv64-inplace_code.elf:add3", "--in-place"]
 timeout = 900
 
 [[case]]
@@ -450,7 +450,7 @@ id = "elf-changed-entry"
 label = "semantic-negative"
 plan = "§4 binding: a different entry point"
 what = "verify --in-place: the slot replacement of l2-inplace, linked with another entry point: not in place"
-run = ["{bin}/nocompiler", "verify", "examples/deploy/rv64-inplace_l.elf:add3", "examples/deploy/rv64-inplace_entry.elf:add3", "--in-place"]
+run = ["{bin}/nocompiler", "equiv", "verify", "examples/deploy/rv64-inplace_l.elf:add3", "examples/deploy/rv64-inplace_entry.elf:add3", "--in-place"]
 timeout = 900
 
 [[case]]
@@ -496,14 +496,14 @@ what = "an out-of-bounds access that faults must not count as memory safe"
 lean = "RelTests.FaultingAccessMemSafe"
 
 # ---------------------------------------------------------------------------------------------
-# ELF binding (B milestones 3-5): the code-image binding in Lean, and `nocompiler verify` on
+# ELF binding (B milestones 3-5): the code-image binding in Lean, and `nocompiler equiv verify` on
 # linked ELF files (level 2; examples/deploy, build.sh). Positive controls first.
 
 [[case]]
 id = "l2-rv64-exec"
 label = "positive"
 what = "RV64 ET_EXEC add3 pair: verified-l2, the Linux-model binding proved"
-run = ["{bin}/nocompiler", "verify", "examples/deploy/rv64-add3_l.elf:add3", "examples/deploy/rv64-add3_r.elf:add3"]
+run = ["{bin}/nocompiler", "equiv", "verify", "examples/deploy/rv64-add3_l.elf:add3", "examples/deploy/rv64-add3_r.elf:add3"]
 accept_json = { status = "proved", scope = "function" }
 timeout = 900
 
@@ -511,7 +511,7 @@ timeout = 900
 id = "l2-inplace"
 label = "positive"
 what = "RV64 ET_EXEC in-place replacement of add3 in a 16-byte slot: verified-l2 with RelCheck.in_place"
-run = ["{bin}/nocompiler", "verify", "examples/deploy/rv64-inplace_l.elf:add3", "examples/deploy/rv64-inplace_r.elf:add3", "--in-place"]
+run = ["{bin}/nocompiler", "equiv", "verify", "examples/deploy/rv64-inplace_l.elf:add3", "examples/deploy/rv64-inplace_r.elf:add3", "--in-place"]
 accept_json = { status = "proved", scope = "function" }
 timeout = 900
 
@@ -519,7 +519,7 @@ timeout = 900
 id = "l2-inplace-a64"
 label = "positive"
 what = "AArch64 ET_EXEC in-place replacement of add3 in a 16-byte slot: verified-l2 with RelCheck.in_place"
-run = ["{bin}/nocompiler", "verify", "examples/deploy/a64-inplace_l.elf:add3", "examples/deploy/a64-inplace_r.elf:add3", "--in-place"]
+run = ["{bin}/nocompiler", "equiv", "verify", "examples/deploy/a64-inplace_l.elf:add3", "examples/deploy/a64-inplace_r.elf:add3", "--in-place"]
 accept_json = { status = "proved", scope = "function" }
 timeout = 900
 
@@ -527,7 +527,7 @@ timeout = 900
 id = "l2-a64-pie"
 label = "positive"
 what = "dynamically linked AArch64 PIEs (ET_DYN + PT_INTERP): verified-l2, relocation as hypothesis"
-run = ["{bin}/nocompiler", "verify", "examples/deploy/a64-pie-sum.elf:sum", "examples/deploy/a64-pie-sum_idx.elf:sum"]
+run = ["{bin}/nocompiler", "equiv", "verify", "examples/deploy/a64-pie-sum.elf:sum", "examples/deploy/a64-pie-sum_idx.elf:sum"]
 accept_json = { status = "proved", scope = "function" }
 timeout = 900
 
@@ -535,7 +535,7 @@ timeout = 900
 id = "l2-a64-pie-stripped-region"
 label = "positive"
 what = "the same, the right file stripped and given by region"
-run = ["{bin}/nocompiler", "verify", "examples/deploy/a64-pie-sum.elf:sum", "examples/deploy/a64-pie-sum_idx-stripped.elf:0x1258:0x1288"]
+run = ["{bin}/nocompiler", "equiv", "verify", "examples/deploy/a64-pie-sum.elf:sum", "examples/deploy/a64-pie-sum_idx-stripped.elf:0x1258:0x1288"]
 accept_json = { status = "proved", scope = "function" }
 timeout = 900
 
@@ -543,14 +543,14 @@ timeout = 900
 id = "l2-rv64-not-equivalent"
 label = "semantic-negative"
 what = "add3 against a0 + 4 (ET_EXEC)"
-run = ["{bin}/nocompiler", "verify", "examples/deploy/rv64-add3_l.elf:add3", "examples/deploy/rv64-add3_wrong.elf:add3"]
+run = ["{bin}/nocompiler", "equiv", "verify", "examples/deploy/rv64-add3_l.elf:add3", "examples/deploy/rv64-add3_wrong.elf:add3"]
 timeout = 900
 
 [[case]]
 id = "l2-a64-pie-not-equivalent"
 label = "semantic-negative"
 what = "PIE sum against sum_wrong"
-run = ["{bin}/nocompiler", "verify", "examples/deploy/a64-pie-sum.elf:sum", "examples/deploy/a64-pie-sum_wrong.elf:sum"]
+run = ["{bin}/nocompiler", "equiv", "verify", "examples/deploy/a64-pie-sum.elf:sum", "examples/deploy/a64-pie-sum_wrong.elf:sum"]
 timeout = 900
 
 [[case]]
@@ -581,8 +581,8 @@ timeout = 900
 id = "elf-et-rel"
 label = "semantic-negative"
 plan = "§4 binding: an ET_REL input"
-what = "nocompiler verify on a relocatable object (aarch64-sum.rel): invalid input"
-run = ["{bin}/nocompiler", "verify", "lean/RelTests/deployment-fixtures/aarch64-sum.rel:sum", "lean/RelTests/deployment-fixtures/aarch64-sum.rel:sum"]
+what = "nocompiler equiv verify on a relocatable object (aarch64-sum.rel): invalid input"
+run = ["{bin}/nocompiler", "equiv", "verify", "lean/RelTests/deployment-fixtures/aarch64-sum.rel:sum", "lean/RelTests/deployment-fixtures/aarch64-sum.rel:sum"]
 
 [[case]]
 id = "lean-elf-image"
