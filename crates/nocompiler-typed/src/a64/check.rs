@@ -3030,12 +3030,13 @@ fn profile_sig(sig: &Sig) -> Result<(), String> {
     }
     for c in &sig.give {
         let ok = c.guard == Formula::True
-            && matches!(&c.kind, CapKind::Bytes { fields, u8s, heap, base, len, .. }
-                if fields.is_empty() && u8s.is_empty() && !heap
+            && matches!(&c.kind, CapKind::Bytes { fields, u8s, heap, mode, base, len, .. }
+                if fields.is_empty() && u8s.is_empty()
+                    && (!heap || *mode == crate::syntax::Mode::Rw)
                     && base.vars().chain(len.vars())
                         .all(|v| sig.params.contains(&v) || sig.out_vars.contains(&v)));
         if !ok {
-            return Err("a given capability is an unguarded byte range without fields, in the parameters and 'out' variables (AArch64 profile)".into());
+            return Err("a given capability is an unguarded byte range without fields (a heap unit rw), in the parameters and 'out' variables (AArch64 profile)".into());
         }
     }
     Ok(())
@@ -3536,18 +3537,65 @@ fn ret_out(ck: &mut Ck, s: &Ty, line: usize) -> F<()> {
             ),
         );
     }
-    // the given ranges: each inside a taken one, apart where one is written (the Lean
-    // `givesOk`)
+    // the given ranges: each inside a taken one or an own heap unit, apart where one is written
+    // and two come from one source (the Lean `givesOk`, `giveSrc`)
     let ovf = || index_overflow(line);
     let mut gives: Vec<Loan> = Vec::new();
     for c in &sig.give {
         let CapKind::Bytes {
-            base, len, mode, ..
+            base,
+            len,
+            mode,
+            heap,
+            ..
         } = &c.kind
         else {
             unreachable!("profile_sig");
         };
         let (b, l, e) = crate::transfer::instantiated_range(base, len, &th).ok_or_else(ovf)?;
+        if *heap {
+            // the Lean `giveUnit`: the first own heap unit, unguarded, without fields, with this
+            // base and length; its source key apart from the `take` indices
+            let mut unit = None;
+            for o in &s.caps {
+                let CapKind::Bytes {
+                    base: ob,
+                    len: ol,
+                    heap: true,
+                    fields,
+                    u8s,
+                    ..
+                } = &o.kind
+                else {
+                    continue;
+                };
+                if o.guard != Formula::True || !fields.is_empty() || !u8s.is_empty() {
+                    continue;
+                }
+                let same = Formula::and(vec![
+                    Formula::eq(ob, &b).ok_or_else(ovf)?,
+                    Formula::eq(ol, &l).ok_or_else(ovf)?,
+                ]);
+                if ck.ent(s, &same) {
+                    unit = Some(o.id);
+                    break;
+                }
+            }
+            let Some(id) = unit else {
+                return ck.err(
+                    Rule::RetOut,
+                    line,
+                    format!(
+                        "the given heap unit [{}, {} + {}) is not an own heap unit",
+                        ck.show(&b),
+                        ck.show(&b),
+                        ck.show(&l)
+                    ),
+                );
+            };
+            gives.push((b, l, *mode, usize::MAX - id));
+            continue;
+        }
         let from = ck.loan_source(s, &sig.take, (&b, &l, &e, *mode), line)?;
         let Some(i) = from else {
             return ck.err(
@@ -3567,7 +3615,7 @@ fn ret_out(ck: &mut Ck, s: &Ty, line: usize) -> F<()> {
         return ck.err(
             Rule::RetOut,
             line,
-            "two given ranges from one taken range, one written, may overlap",
+            "two given ranges from one taken range or heap unit, one written, may overlap",
         );
     }
     Ok(())

@@ -170,107 +170,228 @@ theorem giveFrom_spec {f : Fn} {S : Ty} {θ : Subst} {c : Cap} {ti : Nat}
     · cases hk
   · cases h
 
-/-- The given ranges under the exit valuation: valid, inside the taken ranges, separated from
-    each other and from the borrowed ones. -/
-theorem gives_sound {f : Fn} (hs : f.sigOk = true) {T : TokEnv} {ιp : Val} {F : TokFp}
-    {s0 : Arm64.State} (hpre : Sig.Pre f.sig T ιp F s0) {E : Env} (hE : E.CapsOk f)
-    {S : Ty} {s : Arm64.State} {ι : Val} (h : Holds f E S s ι) {θ : Subst} {ι' : Val}
-    (hpar : ∀ y ∈ f.sig.params, ι y = ιp y) (hparp : ∀ y ∈ f.sig.params, ι' y = ιp y)
+theorem giveUnit_spec {f : Fn} {S : Ty} {θ : Subst} {c : Cap} {n : Nat}
+    (h : f.giveUnit S θ c = some n) :
+    ∃ x, c.kind = .bytes x ∧ ∃ e ∈ S.own, e.id = n ∧ e.cap.guard = .tt ∧ ∃ y, e.cap.kind = .bytes y ∧
+      y.heap = true ∧ y.fields = [] ∧
+      f.ent S (.and (.eq y.base (x.base.subst θ)) (.eq y.len (x.len.subst θ))) = true := by
+  unfold Fn.giveUnit at h
+  split at h
+  · rename_i x hx
+    obtain ⟨e, hf, rfl⟩ := Option.map_eq_some_iff.1 h
+    have hm := List.mem_of_find?_eq_some hf
+    have hp := List.find?_some hf
+    simp only [Bool.and_eq_true, beq_iff_eq] at hp
+    obtain ⟨hg, hk⟩ := hp
+    refine ⟨x, hx, e, hm, rfl, hg, ?_⟩
+    split at hk
+    · rename_i y hy
+      simp only [Bool.and_eq_true, List.isEmpty_iff] at hk
+      exact ⟨y, hy, hk.1.1, hk.1.2, hk.2⟩
+    · cases hk
+  · cases h
+
+theorem giveSrc_spec {f : Fn} {S : Ty} {θ : Subst} {c : Cap} {a : Nat ⊕ Nat}
+    (h : f.giveSrc S θ c = some a) :
+    (∃ k, a = .inl k ∧ Fn.isStatic c = true ∧ f.giveFrom S θ c = some k) ∨
+    (∃ n, a = .inr n ∧ Fn.isStatic c = false ∧ f.giveUnit S θ c = some n) := by
+  unfold Fn.giveSrc at h
+  split at h
+  · rename_i hs
+    obtain ⟨k, hk, rfl⟩ := Option.map_eq_some_iff.1 h
+    exact .inl ⟨k, rfl, hs, hk⟩
+  · rename_i hs
+    obtain ⟨n, hn, rfl⟩ := Option.map_eq_some_iff.1 h
+    exact .inr ⟨n, rfl, by simpa using hs, hn⟩
+
+/-- The given capabilities under the exit valuation and the current footprints `Fc`: valid,
+    inside the pool, separated, and each inside a held capability (a taken static range, or the
+    own heap unit it is) that is not a borrow's. -/
+theorem gives_sound {f : Fn} (hst : f.structOk = true) {T : TokEnv} {ιp : Val} {F : TokFp}
+    {s0 : Arm64.State} (hpre : Sig.Pre f.sig T ιp F s0)
+    {S : Ty} {s : Arm64.State} {ι : Val} (h : Holds f (f.env T ιp F s0) S s ι) {Fc : TokFp}
+    (hoc : OwnOk f (f.env T ιp F s0) S.own s.mem ι Fc) {θ : Subst} {ι' : Val}
+    (hpar : ∀ y ∈ f.sig.params, ι y = ιp y)
     (hscope : ∀ e : IExpr, (∀ y ∈ e.vars, y ∈ f.sig.params ∨ y ∈ f.sig.outVars) →
       e.eval (IExpr.upd ι θ) = e.eval ι')
+    (hpool : ∀ x, f.sig.pool (f.entryVal ιp s0) F x ↔ f.sig.pool ιp F x)
     (hg : f.givesOk S θ = true) :
-    (∀ c ∈ f.sig.give, ∀ m, c.valid T ι' F m) ∧
-    (∀ c ∈ f.sig.give, ∀ x, c.fp ι' F x → ∃ t ∈ f.sig.take, Fn.isStatic t = true ∧ t.fp ιp F x ∧
-      (c.exclusive = true → t.exclusive = true)) ∧
-    Separated ι' F f.sig.give := by
-  obtain ⟨-, hgv, -⟩ := sigOk_spec hs
-  obtain ⟨-, -, hval, hsep, -, -⟩ := hpre
+    (∀ c ∈ f.sig.give, c.valid T ι' Fc (fun a => s.mem.read8 a)) ∧
+    (∀ c ∈ f.sig.give, ∀ x, c.fp ι' Fc x → f.sig.pool ιp F x) ∧
+    Separated ι' Fc f.sig.give ∧
+    (∀ c ∈ f.sig.give, ∀ x, c.fp ι' Fc x → ∃ d : HCap, (d ∈ f.caps ∨ d ∈ S.own) ∧ d.cap.fp ι Fc x ∧
+      (c.exclusive = true → d.cap.exclusive = true) ∧ (d ∈ f.caps → f.sig.borrow.length ≤ d.id) ∧
+      (d ∈ S.own → ∃ y, d.cap.kind = .bytes y ∧ y.heap = true)) := by
+  obtain ⟨hs, -⟩ := structOk_spec hst
+  have hE := env_caps hst hpre
+  obtain ⟨-, hgv, hbv, -⟩ := sigOk_spec hs
+  obtain ⟨-, -, hval, -, -, -⟩ := id hpre
   have hh := h.hyps hs hE
   unfold Fn.givesOk at hg
-  cases hids : f.sig.give.mapM (f.giveFrom S θ) with
+  cases hids : f.sig.give.mapM (f.giveSrc S θ) with
   | none => rw [hids] at hg; cases hg
   | some ids =>
   rw [hids] at hg
   simp only at hg
   obtain ⟨hlen, hget⟩ := mapM_some hids
-  -- each given range: its region under ι', inside its taken range
-  have hone : ∀ i (hi : i < f.sig.give.length), ∃ hl : i < ids.length, ∃ x,
-      f.sig.give[i].kind = .bytes x ∧ f.sig.give[i].guard = .tt ∧ x.fields = [] ∧ x.heap = false ∧
-      ∃ hti : ids[i] < f.sig.take.length, ∃ y, f.sig.take[ids[i]].kind = .bytes y ∧ y.heap = false ∧
-      (x.mode = .ro ∨ y.mode = .rw) ∧
+  -- each given range: its region under ι' and the held capability it lies in
+  have hone : ∀ i (hi : i < f.sig.give.length), ∃ hl : i < ids.length, ∃ x : BytesCap,
+      f.sig.give[i].kind = .bytes x ∧ f.sig.give[i].guard = .tt ∧ x.fields = [] ∧
       0 ≤ x.base.eval ι' ∧ 0 ≤ x.len.eval ι' ∧ x.base.eval ι' + x.len.eval ι' ≤ 2 ^ 64 ∧
-      (∀ z, (x.region ι').mem z → f.sig.take[ids[i]].fp ιp F z) := by
+      ∃ d : HCap, (d ∈ f.caps ∨ d ∈ S.own) ∧
+        (∀ z : Word, (x.region ι').mem z → d.cap.fp ι Fc z) ∧
+        (f.sig.give[i].exclusive = true → d.cap.exclusive = true) ∧
+        (∀ k, ids[i] = .inl k → d ∈ f.caps ∧ d.id = f.sig.borrow.length + k ∧ x.heap = false ∧
+          ∀ z, (x.region ι').mem z → f.sig.pool ιp F z) ∧
+        (∀ n, ids[i] = .inr n → d ∈ S.own ∧ d.id = n ∧ (∃ y, d.cap.kind = .bytes y ∧ y.heap = true) ∧
+          ∀ m, f.sig.give[i].valid T ι' Fc m ↔ d.cap.valid T ι Fc m) := by
     intro i hi
     have hl : i < ids.length := by omega
-    have hfrom := hget i hi hl
-    obtain ⟨x, hx, hti, hgd, y, hy, hyh, hmode, hin⟩ := giveFrom_spec hfrom
-    obtain ⟨hgt, x', hx', hf, hhp, hv⟩ := hgv _ (List.getElem_mem hi)
-    rw [hx] at hx'; cases hx'
-    have hsc : ∀ e : IExpr, (∀ y ∈ e.vars, y ∈ x.base.vars ++ x.len.vars) →
+    obtain ⟨hgt, x', hx', hf, hhm, hv⟩ := hgv _ (List.getElem_mem hi)
+    have hsc : ∀ e : IExpr, (∀ y ∈ e.vars, y ∈ x'.base.vars ++ x'.len.vars) →
         e.eval (IExpr.upd ι θ) = e.eval ι' := fun e he => hscope e (fun y hy => hv y (he y hy))
-    have hb := hsc x.base (fun y hy => List.mem_append_left _ hy)
-    have hl' := hsc x.len (fun y hy => List.mem_append_right _ hy)
-    have hin' := STy.ent_sound hin hh
-    simp only [Constr.holds, Constr.eval, Bool.and_eq_true, decide_eq_true_eq, IExpr.eval_add,
-      IExpr.eval_lit, IExpr.eval_subst] at hin'
-    rw [hb, hl'] at hin'
-    -- the taken range at entry: valid, under the entry valuation
-    have htm : f.sig.take[ids[i]] ∈ f.sig.entryCaps :=
-      List.mem_append_right _ (List.getElem_mem hti)
-    have hcv := entryCaps_params hs _ htm
-    have hty : ∀ e : IExpr, (∀ z ∈ e.vars, z ∈ capVars f.sig.take[ids[i]]) →
-        e.eval ι = e.eval ιp := fun e he => IExpr.eval_congr e (fun z hz => hpar z (hcv z (he z hz)))
-    have hgd' := STy.ent_sound hgd hh
-    have hgd0 : f.sig.take[ids[i]].guard.holds ιp := by
-      unfold Constr.holds at hgd' ⊢
-      rw [← Constr.eval_congr _ (fun z hz => hpar z (hcv z (by unfold capVars; exact List.mem_append_left _ hz)))]
-      exact hgd'
-    have hvt := hval _ htm hgd0
-    rw [hy] at hvt
-    obtain ⟨v0, v1, v2, -⟩ := hvt
-    have hyb := hty y.base (fun z hz => by unfold capVars; rw [hy]; simp [hz])
-    have hyl := hty y.len (fun z hz => by unfold capVars; rw [hy]; simp [hz])
-    rw [hyb, hyl] at hin'
-    obtain ⟨i1, i2, i3⟩ := hin'
-    refine ⟨hl, x, hx, hgt, hf, hhp, hti, y, hy, hyh, hmode, by omega, by omega, by omega, fun z hz => ?_⟩
-    rw [region_mem_iff (by omega) (by omega) (by omega)] at hz
-    refine ⟨y.region ιp, ?_, (region_mem_iff v0 v1 v2 z).2 (by omega)⟩
-    unfold Cap.regions
-    rw [show f.sig.take[ids[i]].guard.eval ιp = true from hgd0, hy]
-    simp
-  have hfp : ∀ i (hi : i < f.sig.give.length) z, f.sig.give[i].fp ι' F z → ∃ hl : i < ids.length,
-      ∃ hti : ids[i] < f.sig.take.length, Fn.isStatic f.sig.take[ids[i]] = true ∧ f.sig.take[ids[i]].fp ιp F z ∧
-      (f.sig.give[i].exclusive = true → f.sig.take[ids[i]].exclusive = true) ∧
-      ∃ x, f.sig.give[i].kind = .bytes x ∧ 0 ≤ x.base.eval ι' ∧ 0 ≤ x.len.eval ι' ∧
-        x.base.eval ι' + x.len.eval ι' ≤ 2 ^ 64 ∧ x.base.eval ι' ≤ z.toNat ∧
-        (z.toNat : Int) < x.base.eval ι' + x.len.eval ι' := by
-    intro i hi z hz
-    obtain ⟨hl, x, hx, hgt, -, -, hti, y, hy, hyh, hmode, b0, b1, b2, hin⟩ := hone i hi
-    have hz' : (x.region ι').mem z := by
-      unfold Cap.fp Cap.regions at hz
-      rw [hgt, hx] at hz
-      simpa [Constr.eval] using hz
-    refine ⟨hl, hti, by simp [Fn.isStatic, hy, hyh], hin z hz', fun hex => ?_, x, hx, b0, b1, b2,
-      (region_mem_iff b0 b1 b2 z).1 hz'⟩
-    simp only [Cap.exclusive, hx, beq_iff_eq] at hex
-    rw [hex] at hmode
-    rcases hmode with e | e
-    · cases e
-    · simp [Cap.exclusive, hy, e]
-  refine ⟨fun c hc m => ?_, fun c hc z hz => ?_, ?_⟩
+    have hb := hsc x'.base (fun y hy => List.mem_append_left _ hy)
+    have hl' := hsc x'.len (fun y hy => List.mem_append_right _ hy)
+    rcases giveSrc_spec (hget i hi hl) with ⟨k, hk, hstc, hfrom⟩ | ⟨n, hn, hstc, hunit⟩
+    · -- a range of a taken static capability
+      obtain ⟨x, hx, hti, hgd, y, hy, hyh, hmode, hin⟩ := giveFrom_spec hfrom
+      rw [hx] at hx'; injection hx' with hxx; subst hxx
+      have hhp : x.heap = false := by simpa [Fn.isStatic, hx] using hstc
+      have hin' := STy.ent_sound hin hh
+      simp only [Constr.holds, Constr.eval, Bool.and_eq_true, decide_eq_true_eq, IExpr.eval_add,
+        IExpr.eval_lit, IExpr.eval_subst] at hin'
+      rw [hb, hl'] at hin'
+      have htm : f.sig.take[k] ∈ f.sig.entryCaps := List.mem_append_right _ (List.getElem_mem hti)
+      have hcv := entryCaps_params hs _ htm
+      have hty : ∀ e : IExpr, (∀ z ∈ e.vars, z ∈ capVars f.sig.take[k]) →
+          e.eval ι = e.eval ιp := fun e he => IExpr.eval_congr e (fun z hz => hpar z (hcv z (he z hz)))
+      have hgd' := STy.ent_sound hgd hh
+      have hgd0 : f.sig.take[k].guard.holds ιp := by
+        unfold Constr.holds at hgd' ⊢
+        rw [← Constr.eval_congr _ (fun z hz => hpar z (hcv z (by unfold capVars; exact List.mem_append_left _ hz)))]
+        exact hgd'
+      have hvt := hval _ htm hgd0
+      rw [hy] at hvt
+      obtain ⟨v0, v1, v2, -⟩ := hvt
+      have hyb := hty y.base (fun z hz => by unfold capVars; rw [hy]; simp [hz])
+      have hyl := hty y.len (fun z hz => by unfold capVars; rw [hy]; simp [hz])
+      rw [hyb, hyl] at hin'
+      obtain ⟨i1, i2, i3⟩ := hin'
+      -- the held static capability of the taken clause
+      have hkl : f.sig.borrow.length + k < f.sig.entryCaps.length := by
+        unfold Typed.Sig.entryCaps; simp; omega
+      have hke : f.sig.entryCaps[f.sig.borrow.length + k] = f.sig.take[k] := by
+        have h1 : f.sig.entryCaps[f.sig.borrow.length + k]? = some f.sig.take[k] := by
+          unfold Typed.Sig.entryCaps; rw [List.getElem?_append_right (by simp)]; simp
+        exact Option.some.inj ((List.getElem?_eq_getElem hkl).symm.trans h1)
+      have hts : Fn.isStatic f.sig.take[k] = true := by simp [Fn.isStatic, hy, hyh]
+      have htc := (entry_held hkl).1 (by rw [hke]; exact hts)
+      have htfp : ∀ z, (x.region ι').mem z → f.sig.take[k].fp ιp F z := by
+        intro z hz
+        rw [region_mem_iff (by omega) (by omega) (by omega)] at hz
+        refine ⟨y.region ιp, ?_, (region_mem_iff v0 v1 v2 z).2 (by omega)⟩
+        unfold Cap.regions
+        rw [show f.sig.take[k].guard.eval ιp = true from hgd0, hy]
+        simp
+      refine ⟨hl, x, hx, hgt, hf, by omega, by omega, by omega, _, .inl htc, fun z hz => ?_,
+        fun hex => ?_, fun k' hk' => ?_, fun n hn => (by rw [hk] at hn; cases hn)⟩
+      · show f.sig.entryCaps[f.sig.borrow.length + k].fp ι Fc z
+        rw [hke]
+        have hcg := (cap_congr (T := T) (F := Fc) (fun y hy => hpar y (hcv y hy))).1 z
+        exact hcg.2 ((static_fp hts ιp F Fc z).1 (htfp z hz))
+      · show f.sig.entryCaps[f.sig.borrow.length + k].exclusive = true
+        rw [hke]
+        simp only [Cap.exclusive, hx, beq_iff_eq] at hex
+        rw [hex] at hmode
+        rcases hmode with e | e
+        · cases e
+        · simp [Cap.exclusive, hy, e]
+      · rw [hk] at hk'; cases hk'
+        exact ⟨htc, rfl, hhp, fun z hz => .inl ⟨_, List.getElem_mem hti, htfp z hz⟩⟩
+    · -- an own heap unit
+      obtain ⟨x, hx, e, he, rfl, heg, y, hy, hyh, hyf, hent⟩ := giveUnit_spec hunit
+      rw [hx] at hx'; injection hx' with hxx; subst hxx
+      have hent' := STy.ent_sound hent hh
+      simp only [Constr.holds, Constr.eval, Bool.and_eq_true, decide_eq_true_eq,
+        IExpr.eval_subst] at hent'
+      rw [hb, hl'] at hent'
+      obtain ⟨e1, e2⟩ := hent'
+      have hxh : x.heap = true := by simpa [Fn.isStatic, hx] using hstc
+      have hcong := Cap.bytes_eval_congr (T := T) (F := Fc) hx hy hgt heg hf hyf (by rw [hxh, hyh])
+        e1.symm e2.symm
+      have hve := hoc.valid e he
+      unfold Cap.valid at hve
+      rw [heg, hy] at hve
+      obtain ⟨w0, w1, w2, -⟩ := hve (by simp [Constr.holds, Constr.eval])
+      refine ⟨hl, x, hx, hgt, hf, by rw [← e1]; exact w0, by rw [← e2]; exact w1,
+        by rw [← e1, ← e2]; exact w2, e, .inr he, fun z hz => ?_, fun _ => hoc.excl e he,
+        fun k hk => (by rw [hn] at hk; cases hk), fun n' hn' => ?_⟩
+      · refine (hcong.1 z).1 ?_
+        unfold Cap.fp Cap.regions; rw [hgt, hx]; simpa [Constr.eval] using hz
+      · rw [hn] at hn'; cases hn'
+        exact ⟨he, rfl, ⟨y, hy, hyh⟩, hcong.2⟩
+  -- a given capability's footprint is its region
+  have hfpR : ∀ i (hi : i < f.sig.give.length) x, f.sig.give[i].kind = .bytes x →
+      f.sig.give[i].guard = .tt → ∀ z, f.sig.give[i].fp ι' Fc z → (x.region ι').mem z := by
+    intro i hi x hx hgt z hz
+    unfold Cap.fp Cap.regions at hz
+    rw [hgt, hx] at hz
+    simpa [Constr.eval] using hz
+  -- distinct sources: distinct held capabilities
+  have hdist : ∀ i j (hi : i < f.sig.give.length) (hj : j < f.sig.give.length)
+      (hli : i < ids.length) (hlj : j < ids.length) (di dj : HCap),
+      (∀ k, ids[i] = .inl k → di ∈ f.caps ∧ di.id = f.sig.borrow.length + k) →
+      (∀ n, ids[i] = .inr n → di ∈ S.own ∧ di.id = n) →
+      (∀ k, ids[j] = .inl k → dj ∈ f.caps ∧ dj.id = f.sig.borrow.length + k) →
+      (∀ n, ids[j] = .inr n → dj ∈ S.own ∧ dj.id = n) →
+      ids[i] ≠ ids[j] → di.id ≠ dj.id := by
+    intro i j _ _ hli hlj di dj hi1 hi2 hj1 hj2 hne
+    cases hai : ids[i] with
+    | inl k =>
+      obtain ⟨hdi, hidi⟩ := hi1 k hai
+      cases haj : ids[j] with
+      | inl k' =>
+        obtain ⟨-, hidj⟩ := hj1 k' haj
+        rw [hidi, hidj]; intro e; apply hne; rw [hai, haj]; congr 1; omega
+      | inr n' =>
+        obtain ⟨hdj, -⟩ := hj2 n' haj
+        exact fun e => hoc.ids.2 dj hdj di hdi e.symm
+    | inr n =>
+      obtain ⟨hdi, hidi⟩ := hi2 n hai
+      cases haj : ids[j] with
+      | inl k' =>
+        obtain ⟨hdj, -⟩ := hj1 k' haj
+        exact hoc.ids.2 di hdi dj hdj
+      | inr n' =>
+        obtain ⟨-, hidj⟩ := hj2 n' haj
+        rw [hidi, hidj]; intro e; apply hne; rw [hai, haj, e]
+  refine ⟨fun c hc => ?_, fun c hc z hz => ?_, ?_, fun c hc z hz => ?_⟩
   · obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hc
-    obtain ⟨_hl, x, hx, hgt, hf, hhp, _hti, -, -, -, -, b0, b1, b2, -⟩ := hone i hi
-    intro _
-    rw [hx]
-    exact ⟨b0, b1, b2, by simp [hf], by simp [hhp]⟩
+    obtain ⟨hl, x, hx, hgt, hf, b0, b1, b2, d, -, -, -, hin, hun⟩ := hone i hi
+    cases hai : ids[i] with
+    | inl k =>
+      obtain ⟨-, -, hhp, -⟩ := hin k hai
+      intro _
+      rw [hx]
+      exact ⟨b0, b1, b2, by simp [hf], by simp [hhp]⟩
+    | inr n =>
+      obtain ⟨hd, -, -, hv⟩ := hun n hai
+      exact (hv _).2 (hoc.valid d hd)
   · obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hc
-    obtain ⟨_hl, hti, hts, ht, hex, -⟩ := hfp i hi z hz
-    exact ⟨_, List.getElem_mem hti, hts, ht, hex⟩
+    obtain ⟨hl, x, hx, hgt, -, b0, b1, b2, d, -, hdfp, -, hin, hun⟩ := hone i hi
+    have hz' := hfpR i hi x hx hgt z hz
+    cases hai : ids[i] with
+    | inl k => exact (hin k hai).2.2.2 z hz'
+    | inr n =>
+      obtain ⟨hd, -⟩ := hun n hai
+      exact (hpool z).1 (hoc.pool d hd z (hdfp z hz'))
   · intro i j hi hj hne hex z hz hz'
-    obtain ⟨hli, htii, -, hti, hexi, xi, hxi, a0, a1, a2, a3, a4⟩ := hfp i hi z hz
-    obtain ⟨hlj, htij, -, htj, -, xj, hxj, c0, c1, c2, c3, c4⟩ := hfp j hj z hz'
+    obtain ⟨hli, xi, hxi, hgi, -, a0, a1, a2, di, hdi, hfi, hei, hini, huni⟩ := hone i hi
+    obtain ⟨hlj, xj, hxj, hgj, -, c0, c1, c2, dj, hdj, hfj, -, hinj, hunj⟩ := hone j hj
+    have zi := hfpR i hi xi hxi hgi z hz
+    have zj := hfpR j hj xj hxj hgj z hz'
     by_cases hid : ids[i] = ids[j]
-    · -- from the same taken range: the check says the two are apart
+    · -- from the same source: the check says the two are apart
       have hpair := List.all_eq_true.1 hg ((f.sig.give[i], ids[i]), i)
         (by rw [List.mem_zipIdx_iff_getElem?]; simp [List.getElem?_zip_eq_some, hi, hli])
       have hpair2 := List.all_eq_true.1 hpair ((f.sig.give[j], ids[j]), j)
@@ -285,22 +406,33 @@ theorem gives_sound {f : Fn} (hs : f.sigOk = true) {T : TokEnv} {ιp : Val} {F :
         have hd := STy.ent_sound e hh
         simp only [Constr.holds, Constr.eval, Bool.or_eq_true, decide_eq_true_eq, IExpr.eval_add,
           IExpr.eval_subst] at hd
-        have hbi := hscope xi.base (fun y hy => by
-          obtain ⟨-, x', hx', -, -, hv⟩ := hgv _ (List.getElem_mem hi); rw [hxi] at hx'; cases hx'
-          exact hv y (List.mem_append_left _ hy))
-        have hli' := hscope xi.len (fun y hy => by
-          obtain ⟨-, x', hx', -, -, hv⟩ := hgv _ (List.getElem_mem hi); rw [hxi] at hx'; cases hx'
-          exact hv y (List.mem_append_right _ hy))
-        have hbj := hscope xj.base (fun y hy => by
-          obtain ⟨-, x', hx', -, -, hv⟩ := hgv _ (List.getElem_mem hj); rw [hxj] at hx'; cases hx'
-          exact hv y (List.mem_append_left _ hy))
-        have hlj' := hscope xj.len (fun y hy => by
-          obtain ⟨-, x', hx', -, -, hv⟩ := hgv _ (List.getElem_mem hj); rw [hxj] at hx'; cases hx'
-          exact hv y (List.mem_append_right _ hy))
+        have hvs : ∀ c ∈ f.sig.give, ∀ x, c.kind = .bytes x →
+            x.base.eval (IExpr.upd ι θ) = x.base.eval ι' ∧ x.len.eval (IExpr.upd ι θ) = x.len.eval ι' := by
+          intro c hc x hx
+          obtain ⟨-, x', hx', -, -, hv⟩ := hgv c hc
+          rw [hx] at hx'; cases hx'
+          exact ⟨hscope _ (fun y hy => hv y (List.mem_append_left _ hy)),
+            hscope _ (fun y hy => hv y (List.mem_append_right _ hy))⟩
+        obtain ⟨hbi, hli'⟩ := hvs _ (List.getElem_mem hi) xi hxi
+        obtain ⟨hbj, hlj'⟩ := hvs _ (List.getElem_mem hj) xj hxj
         rw [hbi, hli', hbj, hlj'] at hd
+        rw [region_mem_iff a0 a1 a2] at zi
+        rw [region_mem_iff c0 c1 c2] at zj
         omega
-    · -- from different taken ranges: separated on entry
-      exact separated_right hsep (ids[i]) (ids[j]) htii htij hid (hexi hex) z hti htj
+    · -- from different sources: different held capabilities
+      have hne' := hdist i j hi hj hli hlj di dj
+        (fun k hk => ⟨(hini k hk).1, (hini k hk).2.1⟩) (fun n hn => ⟨(huni n hn).1, (huni n hn).2.1⟩)
+        (fun k hk => ⟨(hinj k hk).1, (hinj k hk).2.1⟩) (fun n hn => ⟨(hunj n hn).1, (hunj n hn).2.1⟩) hid
+      exact held_sep hst hpre h hoc hdi hdj hne' (hei hex) z (hfi z zi) (hfj z zj)
+  · obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hc
+    obtain ⟨hl, x, hx, hgt, -, -, -, -, d, hd, hdfp, hde, hin, hun⟩ := hone i hi
+    refine ⟨d, hd, hdfp z (hfpR i hi x hx hgt z hz), hde, fun hdc => ?_, fun hdo => ?_⟩
+    · cases hai : ids[i] with
+      | inl k => rw [(hin k hai).2.1]; omega
+      | inr n => exact absurd (hun n hai).1 (fun hdo => hoc.ids.2 d hdo d hdc rfl)
+    · cases hai : ids[i] with
+      | inl k => exact absurd (hin k hai).1 (fun hdc => hoc.ids.2 d hdo d hdc rfl)
+      | inr n => exact (hun n hai).2.2.1
 
 /-- The kept registers hold their entry values where `retOk` says so. -/
 theorem kept_eq {f : Fn} (hst : f.structOk = true) {T : TokEnv} {ιp : Val} {F : TokFp}
@@ -363,7 +495,6 @@ theorem retOut_post {f : Fn} (hst : f.structOk = true) {T : TokEnv} {ιp : Val} 
   have hparp : ∀ y ∈ f.sig.params, ι' y = ιp y := fun y hy => by
     have hny : y ∉ f.sig.outVars := fun hm => hov y hm hy
     simp [ι', hny]
-  obtain ⟨gv, gin, gsep⟩ := gives_sound hs hpre hE h hι hparp hscope hgives
   have hcv := entryCaps_params hs
   obtain ⟨Fc, hoc⟩ := h.own
   -- an entry capability under the exit valuation as under ι
@@ -404,10 +535,8 @@ theorem retOut_post {f : Fn} (hst : f.structOk = true) {T : TokEnv} {ιp : Val} 
     intro c hc; rcases hc with hc | hc
     · exact .inl (caps_mem c hc)
     · exact .inr hc
-  -- what the static ones are under any footprints
-  have hgs : ∀ c ∈ f.sig.give, Fn.isStatic c = true := fun c hc => by
-    obtain ⟨-, x, hx, -, hh, -⟩ := (sigOk_spec hs).2.1 c hc
-    simp [Fn.isStatic, hx, hh]
+  -- the given capabilities under the current footprints
+  obtain ⟨gv, gpool, gsep, gsrc⟩ := gives_sound hst hpre h hoc hι hscope hpool hgives
   refine ⟨ι', Fc, fun x hx => by simp [ι', hx], ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro p hp
     have := ho p hp
@@ -447,7 +576,7 @@ theorem retOut_post {f : Fn} (hst : f.structOk = true) {T : TokEnv} {ιp : Val} 
           rw [hcc]; exact List.mem_append_left _ (List.mem_map_of_mem (List.getElem_mem hi'))
         rw [hvalI _ hmc]
         exact hoc.valid c' hc'
-    · exact (static_valid (hgs c hc) T _ _ _ _).1 (gv c hc _)
+    · exact gv c hc
   · rw [exitCaps_eq hs]
     have hbi : ∀ i (hi : i < (f.sig.borrow.map (·.cap)).length), (f.sig.borrow.map (·.cap))[i] =
         (f.sig.borrow[i]'(by simpa using hi)).cap := fun i hi => by simp
@@ -464,8 +593,7 @@ theorem retOut_post {f : Fn} (hst : f.structOk = true) {T : TokEnv} {ιp : Val} 
       rw [← hcic] at hex hx hmi; rw [← hcjc] at hy hmj
       exact held_sep hst hpre h hoc hci hcj (by rw [hcii, hcjj]; exact hne) hex x
         ((hfpI _ hmi Fc x).1 hx) ((hfpI _ hmj Fc x).1 hy)
-    · exact gsep i j hi hj hne hex x ((static_fp (hgs _ (List.getElem_mem hi)) ι' Fc F x).1 hx)
-        ((static_fp (hgs _ (List.getElem_mem hj)) ι' Fc F x).1 hy)
+    · exact gsep i j hi hj hne hex x hx hy
     · intro a ha c hc hex x hx hy
       obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem ha
       have hi' : i < f.sig.borrow.length := by simpa using hi
@@ -474,28 +602,25 @@ theorem retOut_post {f : Fn} (hst : f.structOk = true) {T : TokEnv} {ιp : Val} 
       have hmi : f.sig.borrow[i].cap ∈ f.sig.entryCaps :=
         List.mem_append_left _ (List.mem_map_of_mem (List.getElem_mem hi'))
       rw [← hcic] at hex hx hmi
-      obtain ⟨t, ht, hts, htfp, htex⟩ := gin c hc x ((static_fp (hgs c hc) ι' Fc F x).1 hy)
-      obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem ht
-      have hkl : f.sig.borrow.length + k < f.sig.entryCaps.length := by
-        unfold Typed.Sig.entryCaps; simp; omega
-      have hke : f.sig.entryCaps[f.sig.borrow.length + k] = f.sig.take[k] := by
-        have h1 : f.sig.entryCaps[f.sig.borrow.length + k]? = some f.sig.take[k] := by
-          unfold Typed.Sig.entryCaps; rw [List.getElem?_append_right (by simp)]; simp
-        exact Option.some.inj ((List.getElem?_eq_getElem hkl).symm.trans h1)
-      have htc := (entry_held hkl).1 (by rw [hke]; exact hts)
-      have htm : f.sig.take[k] ∈ f.sig.entryCaps := List.mem_append_right _ ht
-      have htfp' : f.sig.take[k].fp ι Fc x :=
-        (static_fp hts ι Fc F x).2 ((hfpP _ htm F x).2 htfp)
-      have hne : ci.id ≠ f.sig.borrow.length + k := by rw [hcii]; omega
+      obtain ⟨d, hd, hdfp, hdex, hdc, hdo⟩ := gsrc c hc x hy
+      have hne : ci.id ≠ d.id := by
+        intro e
+        rcases hd with hd | hd
+        · have := hdc hd; rw [← e, hcii] at this; omega
+        · obtain ⟨y, hy', hyh⟩ := hdo hd
+          rcases hci with hci | hci
+          · exact hoc.ids.2 d hd ci hci e.symm
+          · have hcd : ci = d := nodup_map_inj hoc.ids.1 hci hd e
+            subst hcd
+            rcases hb _ (List.getElem_mem hi') with ⟨-, -, ⟨x', hx', hxh⟩ | ⟨t, ht, -⟩⟩
+            · rw [← hcic, hy'] at hx'; cases hx'; rw [hyh] at hxh; cases hxh
+            · rw [← hcic, hy'] at ht; cases ht
       rcases hex with hex | hex
-      · exact held_sep hst hpre h hoc hci (.inl htc) hne hex x ((hfpI _ hmi Fc x).1 hx)
-          (by simpa [hke] using htfp')
-      · exact held_sep hst hpre h hoc (.inl htc) hci (Ne.symm hne) (by simpa [hke] using htex hex) x
-          (by simpa [hke] using htfp') ((hfpI _ hmi Fc x).1 hx)
+      · exact held_sep hst hpre h hoc hci hd hne hex x ((hfpI _ hmi Fc x).1 hx) hdfp
+      · exact held_sep hst hpre h hoc hd hci (Ne.symm hne) (hdex hex) x hdfp ((hfpI _ hmi Fc x).1 hx)
   · intro c hc x hx
     rcases fresh_mem hc with hc | ⟨b, hb, rfl, t, hk⟩
-    · obtain ⟨t, ht, -, htfp, -⟩ := gin c hc x ((static_fp (hgs c hc) ι' Fc F x).1 hx)
-      exact .inl ⟨t, ht, htfp⟩
+    · exact gpool c hc x hx
     · obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hb
       obtain ⟨ci, hci, -, hcic⟩ := hheld i hi
       have hmi : f.sig.borrow[i].cap ∈ f.sig.entryCaps :=
