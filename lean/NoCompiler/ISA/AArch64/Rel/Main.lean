@@ -116,7 +116,7 @@ theorem check_sound_fromEntries {cL cR : Code} {DL DR : Dom} {eL eR : Word} {X :
     (runL : Run cL DL s l) (runR : Run cR DR t r) :
     Rel.Gen.FinalFrom (M := mach) preservedRegs isa X.outs X.zone s l r (A64.mem t) :=
   Rel.Gen.checkWith_sound_fromEntries (M := mach) sym_sound
-    (decArithWith_sound (refutesT_sound X.table X.search)) checked ctx left right rfl rfl pre runL runR
+    (decLem_sound (decArithWith_sound (refutesT_sound X.table X.search))) checked ctx left right rfl rfl pre runL runR
 
 theorem checkV_sound {cL cR : Code} {DL DR : Dom} {eL eR : Word} {X : Cert}
     (h : checkV cL DL eL cR DR eR X = true) (ht : TableOk X.table) :

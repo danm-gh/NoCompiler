@@ -1170,9 +1170,39 @@ impl CutInv {
         for f in &self.facts {
             s += &format!("  fact {f}\n");
         }
+        for h in self.hints() {
+            s += &format!("  use {h}\n");
+        }
         s
     }
+
+    /// Lemma hints (`use` lines) for the nonlinear goals the cut's loop may pose: for two strict
+    /// bounds `x <u y`, `z <u w` among the facts (`x`, `z` cut variables), the row-major bound
+    /// `x·w + z < y·w`, the factors' bounds 32-bit (the checker proves `y, w ≤ 2^32 − 1` from its
+    /// facts, or the hint is not used; it only tries hints on conditions with their products).
+    fn hints(&self) -> Vec<String> {
+        let strict: Vec<(&str, &str)> = self
+            .facts
+            .iter()
+            .filter_map(|f| f.split_once(" <u "))
+            .filter(|(x, y)| self.vars.iter().any(|v| v == x) && !y.contains(' '))
+            .collect();
+        let mut out = Vec::new();
+        for (i, (x, y)) in strict.iter().enumerate() {
+            for (j, (z, w)) in strict.iter().enumerate() {
+                if i != j && x != z && out.len() < MAX_HINTS {
+                    out.push(format!(
+                        "rowMajor {x}, {y}, {z}, {w}, 0xffffffff, 0xffffffff"
+                    ));
+                }
+            }
+        }
+        out
+    }
 }
+
+/// The most lemma hints proposed at one cut.
+const MAX_HINTS: usize = 4;
 
 /// Candidate certificates, best first.
 pub fn infer(l: &Code, el: u64, r: &Code, er: u64, o: &Opts) -> (Vec<String>, Option<String>) {
@@ -1412,6 +1442,45 @@ pub(crate) fn loop_candidates(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod hint_tests {
+    use super::CutInv;
+
+    #[test]
+    fn row_major_hints_from_strict_bounds() {
+        let inv = CutInv {
+            pl: 0x1000,
+            pr: 0x2000,
+            kl: 1,
+            kr: 1,
+            vars: vec!["p".into(), "oc".into()],
+            regs_l: vec![],
+            regs_r: vec![],
+            slots_l: vec![],
+            slots_r: vec![],
+            base_r: false,
+            facts: vec!["p <u a1".into(), "oc <u a3".into(), "p <=u a1".into()],
+        };
+        let t = inv.text();
+        assert!(
+            t.contains("  use rowMajor p, a1, oc, a3, 0xffffffff, 0xffffffff\n"),
+            "{t}"
+        );
+        assert!(
+            t.contains("  use rowMajor oc, a3, p, a1, 0xffffffff, 0xffffffff\n"),
+            "{t}"
+        );
+        // and the text front end takes it
+        assert!(crate::relcert::text_to_cert(&t, None, None, None, None).is_ok());
+        // one strict bound: nothing to combine
+        let one = CutInv {
+            facts: vec!["p <u a1".into()],
+            ..inv
+        };
+        assert!(!one.text().contains("use "));
+    }
 }
 
 #[cfg(test)]

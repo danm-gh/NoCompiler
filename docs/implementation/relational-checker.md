@@ -37,7 +37,17 @@ cut L .LBB0_1 R .LBB0_1         # label, label+offset, or 0x… address
   fact k != 0                   # proved on arrival, assumed after
 ```
 
-Other lines: `pre` (entry facts), `slot` (a stack slot's value), `uni` (a fact about one side, from its type), `k 2 1` (visits per side, for unrolled loops). On rejection the reasons come back in the same notation.
+Other lines: `pre` (entry facts), `sep A, LA, B, LB` (the byte ranges `[A, A+LA)` and `[B, B+LB)` neither wrap nor overlap; a precondition of the theorem like `pre`, which lets a load pass a store at a symbolic distance), `slot` (a stack slot's value), `uni` (a fact about one side, from its type), `k 2 1` (visits per side, for unrolled loops). On rejection the reasons come back in the same notation.
+
+`use L t1, …` lines are nonlinear lemma hints. The arithmetic is linear, so a product of two unknowns is an opaque atom, and a row-major bound such as `p·D + oc < P·D` from `p < P` and `oc < D` is out of reach. A hint names a lemma proved once in Lean and its terms; when a condition stays open and a hint's conclusion mentions one of its products, the checker proves the hint's premises under the path and retries with the conclusions as facts. A wrong hint is just not used.
+
+| hint | premises | conclusions |
+|---|---|---|
+| `use mulLe a, b, c, d, B, D` | `a ≤ b`, `c ≤ d`, `b ≤ B`, `d ≤ D` | `a·c ≤ b·d` |
+| `use rowMajor a, b, c, d, B, D` | `a < b`, `c < d`, `b ≤ B`, `d ≤ D` | `a·d + c < b·d` |
+| `use mulBound a, b, A, B` | `a ≤ A`, `b ≤ B` | `a·b ≤ A·B` |
+
+Comparisons are unsigned; the constant bounds' product must be below 2^64, so nothing overflows. The Rust inferrer proposes `rowMajor` hints at cuts with two strict bounds on their variables.
 
 The checker runs every left path from the entry or a cut to a return or a cut, then the right side under that path's conditions. Paired ends must both return with equal results and memory, or both reach the same cut and establish its invariant. Symbolic terms are compared after normalisation: linear forms mod 2^64 (products of atoms are atoms with ordered operands, so `(i + 1)·k` and `i·k + k` meet), congruence, loads resolved through stores when the footprints are provably disjoint. Path conditions are decided by the Presburger procedure of the type checker, which produces certificates the Lean side re-checks; searches run beforehand and leave tables Lean re-checks. Stack slots in the invariant let `-O0` code meet register-allocated code. With many conditional branches, block-level cuts avoid an exponential number of paths.
 
