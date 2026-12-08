@@ -206,6 +206,7 @@ fn target_join(index: usize, register: Reg, bases: &BTreeSet<u64>) -> SInv {
             reg: register,
             expr: Some(value),
             range: None,
+            hi: None,
         }],
         slots: vec![],
         wher: vec![SFormula::Or(cases)],

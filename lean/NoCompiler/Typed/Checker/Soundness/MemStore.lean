@@ -1,4 +1,5 @@
 import NoCompiler.Typed.Checker.Soundness.MemAccess
+import NoCompiler.Generic.TypedStore
 
 /-
 Lemma 6 (stores): a store changes only bytes of an exclusive capability, so every other
@@ -29,32 +30,14 @@ theorem Field.holds_width {ι : Val} {m : Word → Byte} {b : BytesCap} {fd : Fi
   · rename_i hby; rw [if_pos hby]; exact_mod_cast hf.1
   · rename_i hby; rw [if_neg hby]; exact_mod_cast hf.1
 
-/-- A field whose bytes are unchanged still holds. -/
+/-- A field whose bytes are unchanged still holds (M6: the shared
+    `Generic.Typed.fieldHolds_of_agree`). -/
 theorem field_congr' {ι : Val} {b : BytesCap} {fd : Field} {m m' : Word → Byte}
     (hf : Cap.Field.holds ι m b fd)
     (hm : ∀ j < fd.width, m (BitVec.ofInt 64 (b.base.eval ι + fd.off) + BitVec.ofNat 64 j) =
       m' (BitVec.ofInt 64 (b.base.eval ι + fd.off) + BitVec.ofNat 64 j)) :
-    Cap.Field.holds ι m' b fd := by
-  unfold Cap.Field.holds at hf ⊢
-  unfold Field.width at hm
-  split at hf
-  · rename_i hby
-    rw [if_pos hby]
-    rw [if_pos hby] at hm
-    obtain ⟨k1, k2⟩ := hf
-    refine ⟨k1, ?_⟩
-    have h0 : m (BitVec.ofInt 64 (b.base.eval ι + fd.off)) = m' (BitVec.ofInt 64 (b.base.eval ι + fd.off)) := by
-      simpa using hm 0 (by decide)
-    rw [← h0]; exact k2
-  rename_i hby
-  rw [if_neg hby]
-  rw [if_neg hby] at hm
-  obtain ⟨k1, k2, k3⟩ := hf
-  refine ⟨k1, k2, ?_⟩
-  have : read64 m' (BitVec.ofInt 64 (b.base.eval ι + fd.off)) =
-      read64 m (BitVec.ofInt 64 (b.base.eval ι + fd.off)) := by
-    exact (read64_congr hm).symm
-  rw [this]; exact k3
+    Cap.Field.holds ι m' b fd :=
+  Generic.Typed.fieldHolds_of_agree (k := 8) hf hm
 
 /-- The fields after a store hold in the memory after it. -/
 theorem storeFields_sound {S : STy} {ι : Val} {b : BytesCap} {a : IExpr} {w : Nat}
@@ -93,11 +76,12 @@ theorem storeFields_sound {S : STy} {ι : Val} {b : BytesCap} {a : IExpr} {w : N
         apply BitVec.eq_of_toNat_eq
         have := toNat_ofInt_of (a := b.base.eval ι + k) (by omega) (by omega)
         omega
-      unfold Cap.Field.holds
-      rw [if_neg (by simp)]
-      refine ⟨by simp only; omega, by simp only; omega, ?_⟩
-      simp only; rw [hw, read64_writeLE_same]
-      exact hv t rfl rfl
+      have := Generic.Typed.fieldHolds_write (k := 8) (w := 64) (m := m) (V := val)
+        (f := { off := k, ty := t }) (b := b) (ι := ι) rfl h0 h2
+        (by simp only [Generic.Typed.fieldWidth, Bool.false_eq_true, ↓reduceIte]; omega) (fun _ => by simp only; omega)
+        (fun _ => hv t rfl rfl) (fun h => by cases h)
+      rw [hw] at this
+      exact this
     · exact hkeep fd hfd.1 hfd.2
   · have := List.mem_filter.1 hfd
     exact hkeep fd this.1 this.2

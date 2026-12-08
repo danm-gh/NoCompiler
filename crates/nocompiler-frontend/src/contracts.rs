@@ -575,7 +575,7 @@ pub fn build(
     let mut take = vec![];
     let mut pre = vec![];
     let mut post = vec![];
-    let mut register = target.first_arg_reg();
+    let assigned: Vec<u8> = layout.registers_for(target).map(|(_, _, r)| r).collect();
     let uword = target.unsigned_word_type();
     let word_bytes = target.word_bytes();
     let addr_limit = target.addr_limit_expr();
@@ -594,9 +594,20 @@ pub fn build(
         borrow.push("Heap".to_owned());
     }
     for (index, arg) in layout.args.iter().enumerate() {
+        let register = assigned[index];
         let reg = Reg(register);
         let reg_name = target.reg_name(reg);
-        register += 1;
+        if let Arg::Int(int) = arg
+            && int.is_pair_for(target)
+        {
+            // AAPCS register pair: the checker relates the value to the two words.
+            let name = format!("x{index}");
+            param(name.clone());
+            let hi_name = target.reg_name(Reg(register + 1));
+            let ty = if int.signed { "i64" } else { "u64" };
+            inputs.push(format!("{reg_name}:{hi_name}: {ty}({name})"));
+            continue;
+        }
         if let Arg::Int(int) = arg {
             let name = format!("x{index}");
             let var = param(name.clone());
@@ -732,9 +743,8 @@ pub fn build(
             let length = format!("n{index}");
             let length_var = param(length.clone());
             words.insert(Input::Length(index), length_var);
-            let len_reg = Reg(register);
+            let len_reg = Reg(register + 1);
             let len_reg_name = target.reg_name(len_reg);
-            register += 1;
             inputs.push(format!("{len_reg_name}: {uword}({length})"));
             if let Some(bound) = target.unsigned_word_bound(&length) {
                 pre.push(bound);
@@ -890,6 +900,11 @@ pub fn build(
             } else {
                 text.push_str(&format!(" out {ret0}: int, {ret1}: int"));
             }
+        }
+        Ret::Int(int) if int.is_pair_for(target) => {
+            // AAPCS: a 64-bit result in r0:r1, two words the contract does not describe (the
+            // checkers know exit words only modulo 2^32).
+            text.push_str(&format!(" out {ret0}:{ret1}: int"));
         }
         Ret::Int(_) if source.is_some_and(|s| s.ensures.is_some()) => {
             // The source exit condition, over the contract's names.

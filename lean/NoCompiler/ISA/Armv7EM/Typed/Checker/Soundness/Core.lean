@@ -1,4 +1,5 @@
 import NoCompiler.Shared.Access
+import NoCompiler.Generic.TypedSlots
 import NoCompiler.Shared.BV
 import NoCompiler.Shared.Flags
 import NoCompiler.ISA.Armv7EM.Typed.Checker
@@ -272,9 +273,7 @@ structure Holds (f : Fn) (E : Env32) (S : Ty) (s : State) (ι : Val) : Prop wher
   regs : Generic.Typed.RegsHold S.regs s.reg ι
   facts : Generic.Typed.FactsHold S.facts ι
   flags : ∀ fl, S.flags = some fl → FlagsHold fl s ι
-  slots4 : ∀ p ∈ S.slots4,
-    -(Int.ofNat f.sig.stack) ≤ p.1 ∧ p.1 + 4 ≤ 0 ∧ p.1 % 4 = 0 ∧
-    HasInt32 ι (read32 s.mem (E.s0.reg Reg4.sp + BitVec.ofInt 32 p.1)) p.2
+  slots4 : Generic.Typed.SlotsHold 32 4 4 f.sig.stack (E.s0.reg Reg4.sp) s.mem S.slots4 ι
   frame : Frame ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0) E.s0.mem s.mem
   fld : ∀ g ∈ S.fld, FieldOk f.sig ι s.mem g
 
@@ -661,7 +660,8 @@ theorem sub_sound {f : Fn} {E : Env32} {S S' : Ty} {θ : Subst} {s : State} {ι 
       obtain ⟨h1, h2, h3, h4⟩ := h.slots4 (c, e) (lookup_mem hlook)
       have h4' := hasInt32_of_eqMod32 h4 (ent_sound hs ι hH)
       refine ⟨h1, h2, h3, ?_⟩
-      unfold HasInt32 at h4' ⊢
+      unfold HasInt32 at h4'
+      unfold Shared.HasIntW
       simpa [IExpr.eval_subst] using h4'
   · intro g' hg'
     obtain ⟨g, hg, hgm⟩ := List.any_eq_true.1 (hfld g' hg')
@@ -968,14 +968,8 @@ theorem stackCovers_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {
     have hst := hpre.2.2.2.2.2
     have hspLt := (E.s0.reg Reg4.sp).isLt
     have hea : (a.toNat : Int) = ea.eval ι := hasInt32_toNat_eq ha (by omega) (by omega)
-    have hAlign : aligned32 a align := by
-      rcases hal with hle1 | hdvd
-      · have ha1 : align = 1 := by omega
-        unfold aligned32; rw [ha1]; exact Nat.mod_one _
-      · have hd := ent_sound hdvd ι hH
-        simp only [Constr.holds, Constr.eval, decide_eq_true_eq] at hd
-        rw [← hea, ← Int.natCast_emod] at hd
-        unfold aligned32; exact_mod_cast hd
+    have hAlign : aligned32 a align :=
+      Generic.Typed.alignCheck_sound (fun p hp => ent_sound hp ι hH) halign hea hal
     refine ⟨hAlign, fun i hi => ?_⟩
     refine ⟨Spec.stackRegion E.s0 f.sig.stack, ?_, ?_⟩
     · simp [Spec.perm, Sig32.spec]
@@ -1015,86 +1009,72 @@ theorem capCovers_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D 
     (if needWrite then ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0).canWrite a width
      else ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0).canRead a width) := by
   have hH := baseFacts_hold sf he rfl hpre h
+  have hent : ∀ p, ent (f.hypsOf S) p = true → p.holds ι := fun p hp => ent_sound hp ι hH
   unfold Fn.capCovers at hc
   dsimp only at hc
   split at hc
   · cases hc
-  · rename_i hnotNotAl
-    have hal : (align ≤ 1 || ent (f.hypsOf S) (.dvd align ea)) = true := by
-      cases h1 : (decide (align ≤ 1) || ent (f.hypsOf S) (.dvd align ea))
-      · rw [h1] at hnotNotAl; contradiction
-      · rfl
-    obtain ⟨b, hbm, hbc⟩ := List.any_eq_true.1 hc
-    obtain ⟨bc, hkind, _⟩ := sf.sigF.borrowOk b hbm
-    rw [hkind] at hbc
-    simp only [Bool.and_eq_true] at hbc
-    obtain ⟨hgok, hbc⟩ := hbc
-    have hgE := (guardOk_sound sf he hpre h hbm hgok).1
-    have hbg : b.cap.guard.eval E.ιp = true := hgE
-    obtain ⟨⟨hmode, hlo⟩, hhi⟩ := Generic.Typed.byteAccessCheck_spec.mp hbc
-    simp only [Bool.or_eq_true, Bool.not_eq_true', beq_iff_eq] at hmode
-    have hlo' := ent_sound hlo ι hH
-    have hhi' := ent_sound hhi ι hH
-    simp only [Constr.holds, Constr.eval, IExpr.eval_add, IExpr.eval_lit, decide_eq_true_eq,
-      Int.ofNat_eq_natCast] at hlo' hhi'
-    have hιp : ∀ x ∈ f.sig.params, ι x = E.ιp x := fun x hx => by
-      rw [h.prot x (List.mem_append_left _ hx)]
-      exact entryVal_param (fun v hv => (sf.regVarDisj v hv).1) E.ιp E.s0 hx
-    have hvars := sf.sigF.borrowVars b hbm
-    have hbe : bc.base.eval ι = bc.base.eval E.ιp :=
-      IExpr.eval_congr_vars bc.base fun x hx => hιp x (hvars x (by simp [capVars, hkind, hx]))
-    have hle : bc.len.eval ι = bc.len.eval E.ιp :=
-      IExpr.eval_congr_vars bc.len fun x hx => hιp x (hvars x (by simp [capVars, hkind, hx]))
-    have hvalid := hpre.2.2.1 b.cap (List.mem_append_left _ (List.mem_map.2 ⟨b, hbm, rfl⟩))
-    unfold capValid32 at hvalid; rw [hkind] at hvalid
-    obtain ⟨hb0, hl0, hsum, _, _⟩ := hvalid hgE
-    have hea : (a.toNat : Int) = ea.eval ι := hasInt32_toNat_eq ha (by omega) (by omega)
-    have hAlign : aligned32 a align := by
-      simp only [Bool.or_eq_true, decide_eq_true_eq] at hal
-      rcases hal with hle1 | hdvd
-      · have ha1 : align = 1 := by omega
-        unfold aligned32; rw [ha1]; exact Nat.mod_one _
-      · have hd := ent_sound hdvd ι hH
-        simp only [Constr.holds, Constr.eval, decide_eq_true_eq] at hd
-        rw [← hea, ← Int.natCast_emod] at hd
-        unfold aligned32; exact_mod_cast hd
-    have hcov : (Shared.CapW.bytesRegion 32 E.ιp bc).covers a width :=
-      Shared.Region.ofInt_covers hb0 hl0 hsum (by omega) (by omega)
-    have hfp : ∀ i, i < width → Shared.CapW.fp E.ιp E.F b.cap (a + BitVec.ofNat 32 i) := fun i hi => by
+  rename_i hal'
+  have hal : Generic.Typed.alignCheck (ent (f.hypsOf S)) align ea = true := by simpa using hal'
+  obtain ⟨b, hbm, hbc⟩ := List.any_eq_true.1 hc
+  obtain ⟨bc, hkind, _⟩ := sf.sigF.borrowOk b hbm
+  rw [hkind] at hbc
+  simp only [Bool.and_eq_true] at hbc
+  obtain ⟨hgok, hbc⟩ := hbc
+  have hgE := (guardOk_sound sf he hpre h hbm hgok).1
+  have hbg : b.cap.guard.eval E.ιp = true := hgE
+  have hιp : ∀ x ∈ f.sig.params, ι x = E.ιp x := fun x hx => by
+    rw [h.prot x (List.mem_append_left _ hx)]
+    exact entryVal_param (fun v hv => (sf.regVarDisj v hv).1) E.ιp E.s0 hx
+  have hvars := sf.sigF.borrowVars b hbm
+  have hbe : bc.base.eval ι = bc.base.eval E.ιp :=
+    IExpr.eval_congr_vars bc.base fun x hx => hιp x (hvars x (by simp [capVars, hkind, hx]))
+  have hle : bc.len.eval ι = bc.len.eval E.ιp :=
+    IExpr.eval_congr_vars bc.len fun x hx => hιp x (hvars x (by simp [capVars, hkind, hx]))
+  have hcm : b.cap ∈ f.sig.entryCaps := List.mem_append_left _ (List.mem_map.2 ⟨b, hbm, rfl⟩)
+  have hvalid := hpre.2.2.1 b.cap hcm
+  unfold capValid32 at hvalid; rw [hkind] at hvalid
+  obtain ⟨hb0, hl0, hsum, _, _⟩ := hvalid hgE
+  obtain ⟨hmode, hea, hcov⟩ := Generic.Typed.byteAccessCheck_covers hent hwidth
+    (by rw [hbe]; exact hb0) (by rw [hle]; exact hl0) (by rw [hbe, hle]; exact hsum) ha hbc
+  have hAlign : aligned32 a align := Generic.Typed.alignCheck_sound hent halign hea hal
+  have hreg : Shared.CapW.bytesRegion 32 ι bc = Shared.CapW.bytesRegion 32 E.ιp bc := by
+    simp [Shared.CapW.bytesRegion, hbe, hle]
+  rw [hreg] at hcov
+  simp only [Bool.or_eq_true, Bool.not_eq_true', beq_iff_eq] at hmode
+  have hmemR := Generic.Typed.entryCap_region_mem (F := E.F) hcm hkind hbg
+  have hfp : ∀ i, i < width → Shared.CapW.fp E.ιp E.F b.cap (a + BitVec.ofNat 32 i) := fun i hi => by
+    refine ⟨Shared.CapW.bytesRegion 32 E.ιp bc, ?_, Shared.Region.covers_mem_add hcov i hi⟩
+    simp [Shared.CapW.regions, hbg, hkind, Constr.eval]
+  have hperm : if needWrite then ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0).canWrite a width
+      else ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0).canRead a width := by
+    cases needWrite with
+    | true =>
+      have hrw : bc.mode = .rw := hmode.resolve_left (by simp)
+      have hex : b.cap.exclusive = true := by simp [Typed.Cap.exclusive, hkind, hrw]
+      rw [if_pos hex] at hmemR
+      intro i hi
       refine ⟨Shared.CapW.bytesRegion 32 E.ιp bc, ?_, Shared.Region.covers_mem_add hcov i hi⟩
-      simp [Shared.CapW.regions, hbg, hkind, Constr.eval]
-    have hperm : if needWrite then ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0).canWrite a width
-        else ((Sig32.spec f.sig E.T).perm (E.ιp, E.F) E.s0).canRead a width := by
-      cases needWrite with
-      | true =>
-        have hrw : bc.mode = .rw := hmode.resolve_left (by simp)
-        intro i hi
-        refine ⟨Shared.CapW.bytesRegion 32 E.ιp bc, ?_, Shared.Region.covers_mem_add hcov i hi⟩
-        simp only [Spec.perm, Sig32.spec, Shared.SigW.writeRegions, Typed.Sig.entryCaps, List.mem_append]
-        left
-        refine List.mem_flatMap.2 ⟨b.cap, List.mem_filter.2 ⟨List.mem_append_left _ (List.mem_map.2 ⟨b, hbm, rfl⟩), ?_⟩, ?_⟩
-        · simp [Typed.Cap.exclusive, hkind, hrw]
-        · simp [Shared.CapW.regions, hbg, hkind, Constr.eval]
-      | false =>
-        intro i hi
-        refine ⟨Shared.CapW.bytesRegion 32 E.ιp bc, ?_, Shared.Region.covers_mem_add hcov i hi⟩
-        simp only [Spec.perm, Sig32.spec, Shared.SigW.readRegions, Shared.SigW.writeRegions, Typed.Sig.entryCaps, List.mem_append]
-        cases hcm : bc.mode with
-        | ro =>
-          left
-          refine List.mem_flatMap.2 ⟨b.cap, List.mem_filter.2 ⟨List.mem_append_left _ (List.mem_map.2 ⟨b, hbm, rfl⟩), ?_⟩, ?_⟩
-          · simp [Typed.Cap.exclusive, hkind, hcm]
-          · simp [Shared.CapW.regions, hbg, hkind, Constr.eval]
-        | rw =>
-          right; left
-          refine List.mem_flatMap.2 ⟨b.cap, List.mem_filter.2 ⟨List.mem_append_left _ (List.mem_map.2 ⟨b, hbm, rfl⟩), ?_⟩, ?_⟩
-          · simp [Typed.Cap.exclusive, hkind, hcm]
-          · simp [Shared.CapW.regions, hbg, hkind, Constr.eval]
-    have hexcl : needWrite = true → Typed.Cap.exclusive b.cap = true := by
-      intro hnw
-      have hrw : bc.mode = .rw := hmode.resolve_left (by simp [hnw])
-      simp [Typed.Cap.exclusive, hkind, hrw]
-    exact ⟨hAlign, ⟨b, hbm, hfp, hexcl⟩, hperm⟩
+      simp only [Spec.perm, Sig32.spec, List.mem_append]
+      left; exact hmemR
+    | false =>
+      intro i hi
+      refine ⟨Shared.CapW.bytesRegion 32 E.ιp bc, ?_, Shared.Region.covers_mem_add hcov i hi⟩
+      simp only [Spec.perm, Sig32.spec, List.mem_append]
+      cases hcmode : bc.mode with
+      | ro =>
+        have hex : b.cap.exclusive = false := by simp [Typed.Cap.exclusive, hkind, hcmode]
+        rw [if_neg (by simp [hex])] at hmemR
+        left; exact hmemR
+      | rw =>
+        have hex : b.cap.exclusive = true := by simp [Typed.Cap.exclusive, hkind, hcmode]
+        rw [if_pos hex] at hmemR
+        right; left; exact hmemR
+  have hexcl : needWrite = true → Typed.Cap.exclusive b.cap = true := by
+    intro hnw
+    have hrw : bc.mode = .rw := hmode.resolve_left (by simp [hnw])
+    simp [Typed.Cap.exclusive, hkind, hrw]
+  exact ⟨hAlign, ⟨b, hbm, hfp, hexcl⟩, hperm⟩
 
 theorem memAccessOk_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D : Dom32}
     {ea : IExpr} {a : Addr32} {width align : Nat} {needWrite : Bool}
@@ -1152,43 +1132,6 @@ theorem stackOffset_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val}
 
 /-! ## Memory read/write roundtrip and slot preservation lemmas -/
 
-theorem read32_writeLE4 (m : Addr32 → Byte) (a : Addr32) (v : Word32) :
-    read32 (writeLE m a v.toNat 4) a = v := by
-  apply BitVec.eq_of_toNat_eq
-  unfold read32
-  rw [readLE_writeLE_same m a v.toNat (n := 4) (by decide)]
-  simp only [BitVec.toNat_ofNat]
-  have hlt : v.toNat < 2 ^ 32 := v.isLt
-  have hpow : 256 ^ 4 = 2 ^ 32 := by decide
-  rw [hpow, Nat.mod_eq_of_lt hlt, Nat.mod_eq_of_lt hlt]
-
-theorem read32_writeLE_disj {m : Addr32 → Byte} {a b : Addr32} {v : Nat} {w : Nat}
-    (hdisj : ∀ i < 4, ∀ j < w, b + BitVec.ofNat 32 i ≠ a + BitVec.ofNat 32 j) :
-    read32 (writeLE m a v w) b = read32 m b := by
-  have hbyte : ∀ x, (∀ j < w, x ≠ a + BitVec.ofNat 32 j) → writeLE m a v w x = m x := by
-    intro x hne
-    apply writeLE_other
-    apply Nat.le_of_not_lt
-    intro hlt
-    have hxa : x = a + BitVec.ofNat 32 (x - a).toNat := by
-      rw [BitVec.ofNat_toNat]; bv_omega
-    exact hne (x - a).toNat hlt hxa
-  have go : ∀ k (c : Addr32), (∀ i < k, ∀ j < w, c + BitVec.ofNat 32 i ≠ a + BitVec.ofNat 32 j) →
-      readLE (writeLE m a v w) c k = readLE m c k := by
-    intro k
-    induction k with
-    | zero => intro _ _; rfl
-    | succ k ih =>
-      intro c hc
-      have h0 : writeLE m a v w c = m c := hbyte c fun j hj => by simpa using hc 0 (Nat.zero_lt_succ k) j hj
-      have h1 := ih (c + 1#32) fun i hi j hj => by
-        have := hc (i + 1) (Nat.succ_lt_succ hi) j hj
-        have heq : c + BitVec.ofNat 32 (i + 1) = (c + 1#32) + BitVec.ofNat 32 i := by bv_omega
-        rwa [heq] at this
-      simp [readLE, h0, h1]
-  unfold read32
-  rw [go 4 b hdisj]
-
 theorem cap_write_disj_slot {f : Fn} {E : Env32} {a : Addr32} {w : Nat} {c : Int}
     (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
     (hb : ∃ b ∈ f.sig.borrow, ∀ j < w, Shared.CapW.fp E.ιp E.F b.cap (a + BitVec.ofNat 32 j))
@@ -1196,70 +1139,11 @@ theorem cap_write_disj_slot {f : Fn} {E : Env32} {a : Addr32} {w : Nat} {c : Int
     ∀ i < 4, ∀ j < w, (E.s0.reg Reg4.sp + BitVec.ofInt 32 c) + BitVec.ofNat 32 i ≠ a + BitVec.ofNat 32 j := by
   obtain ⟨b, hbm, hfp⟩ := hb
   intro i hi j hj heq
-  have hmemStack : (Spec.stackRegion E.s0 f.sig.stack).mem ((E.s0.reg Reg4.sp + BitVec.ofInt 32 c) + BitVec.ofNat 32 i) := by
-    unfold Shared.Region.mem Spec.stackRegion
-    have hst := hpre.2.2.2.2.2
-    have hspLt := (E.s0.reg Reg4.sp).isLt
-    simp only [Int.ofNat_eq_natCast] at hc1
-    have hsub : (E.s0.reg Reg4.sp + BitVec.ofInt 32 c) + BitVec.ofNat 32 i -
-        (E.s0.reg Reg4.sp - BitVec.ofNat 32 f.sig.stack) =
-        BitVec.ofInt 32 (c + (f.sig.stack : Int) + (i : Int)) := by
-      apply BitVec.eq_of_toNat_eq
-      simp only [BitVec.toNat_add, BitVec.toNat_sub, BitVec.toNat_ofInt, BitVec.toNat_ofNat]
-      have h1 : ((c % (2 ^ 32 : Int)).toNat : Int) = c % (2 ^ 32 : Int) :=
-        Int.toNat_of_nonneg (Int.emod_nonneg _ (by decide))
-      have h2 : (((c + (f.sig.stack : Int) + (i : Int)) % (2 ^ 32 : Int)).toNat : Int) =
-          (c + (f.sig.stack : Int) + (i : Int)) % (2 ^ 32 : Int) :=
-        Int.toNat_of_nonneg (Int.emod_nonneg _ (by decide))
-      omega
-    rw [hsub, BitVec.toNat_ofInt, Int.emod_eq_of_lt (by omega) (by omega)]
-    have hge0 : 0 ≤ c + (f.sig.stack : Int) + (i : Int) := by omega
-    have htn : ((c + (f.sig.stack : Int) + (i : Int)).toNat : Int) = c + (f.sig.stack : Int) + (i : Int) :=
-      Int.toNat_of_nonneg hge0
-    change (c + (f.sig.stack : Int) + (i : Int)).toNat < f.sig.stack
-    omega
+  have hmemStack : (Spec.stackRegion E.s0 f.sig.stack).mem ((E.s0.reg Reg4.sp + BitVec.ofInt 32 c) + BitVec.ofNat 32 i) :=
+    Generic.Typed.frame_byte_mem hpre.2.2.2.2.2 hc1 (by omega)
   have hdisj := hpre.2.2.2.2.1 b.cap (List.mem_append_left _ (List.mem_map.2 ⟨b, hbm, rfl⟩))
     (a + BitVec.ofNat 32 j) (hfp j hj)
   exact hdisj (heq ▸ hmemStack)
-
-theorem stack_off_disj {f : Fn} {E : Env32} {c d : Int} {w : Nat}
-    (hpre : Sig32.Pre f.sig E.T E.ιp E.F E.s0)
-    (hc1 : -(Int.ofNat f.sig.stack) ≤ c) (hc2 : c + 4 ≤ 0)
-    (hd1 : -(Int.ofNat f.sig.stack) ≤ d) (hd2 : d + Int.ofNat w ≤ 0)
-    (hsep : c + 4 ≤ d ∨ d + Int.ofNat w ≤ c) :
-    ∀ i < 4, ∀ j < w,
-      (E.s0.reg Reg4.sp + BitVec.ofInt 32 c) + BitVec.ofNat 32 i ≠
-      (E.s0.reg Reg4.sp + BitVec.ofInt 32 d) + BitVec.ofNat 32 j := by
-  intro i hi j hj heq
-  have hst := hpre.2.2.2.2.2
-  have hspLt := (E.s0.reg Reg4.sp).isLt
-  simp only [Int.ofNat_eq_natCast] at hc1 hd1 hd2 hsep
-  have hci : BitVec.ofInt 32 c + BitVec.ofNat 32 i = BitVec.ofInt 32 (c + (i : Int)) := by
-    apply BitVec.eq_of_toNat_eq
-    simp only [BitVec.toNat_add, BitVec.toNat_ofInt, BitVec.toNat_ofNat]
-    have ha : ((c % (2 ^ 32 : Int)).toNat : Int) = c % (2 ^ 32 : Int) :=
-      Int.toNat_of_nonneg (Int.emod_nonneg _ (by decide))
-    have hb : (((c + (i : Int)) % (2 ^ 32 : Int)).toNat : Int) = (c + (i : Int)) % (2 ^ 32 : Int) :=
-      Int.toNat_of_nonneg (Int.emod_nonneg _ (by decide))
-    omega
-  have hdj : BitVec.ofInt 32 d + BitVec.ofNat 32 j = BitVec.ofInt 32 (d + (j : Int)) := by
-    apply BitVec.eq_of_toNat_eq
-    simp only [BitVec.toNat_add, BitVec.toNat_ofInt, BitVec.toNat_ofNat]
-    have ha : ((d % (2 ^ 32 : Int)).toNat : Int) = d % (2 ^ 32 : Int) :=
-      Int.toNat_of_nonneg (Int.emod_nonneg _ (by decide))
-    have hb : (((d + (j : Int)) % (2 ^ 32 : Int)).toNat : Int) = (d + (j : Int)) % (2 ^ 32 : Int) :=
-      Int.toNat_of_nonneg (Int.emod_nonneg _ (by decide))
-    omega
-  have hdiff : BitVec.ofInt 32 (c + (i : Int)) = BitVec.ofInt 32 (d + (j : Int)) := by
-    rw [← hci, ← hdj]
-    bv_omega
-  have htonat := congrArg BitVec.toNat hdiff
-  simp only [BitVec.toNat_ofInt] at htonat
-  have h1 : (((c + (i : Int)) % (2 ^ 32 : Int)).toNat : Int) = (c + (i : Int)) % (2 ^ 32 : Int) :=
-    Int.toNat_of_nonneg (Int.emod_nonneg _ (by decide))
-  have h2 : (((d + (j : Int)) % (2 ^ 32 : Int)).toNat : Int) = (d + (j : Int)) % (2 ^ 32 : Int) :=
-    Int.toNat_of_nonneg (Int.emod_nonneg _ (by decide))
-  omega
 
 /-! ## Edge + rank soundness -/
 

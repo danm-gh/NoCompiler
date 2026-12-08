@@ -263,6 +263,8 @@ pub struct FnResult {
     pub tau: Vec<usize>,
     /// The variable of the entry low half of each of v8 to v15 (when the function writes one).
     pub v_var: Vec<(u8, Var)>,
+    /// The last instruction is a `bl` (to a callee that does not return): the Lean `lastCall`.
+    pub last_call: bool,
 }
 
 impl FnResult {
@@ -282,6 +284,7 @@ impl FnResult {
             blrs: vec![],
             tau: vec![],
             v_var: vec![],
+            last_call: false,
         }
     }
 }
@@ -799,13 +802,6 @@ impl Ck<'_> {
                 let in_stack = self.stack_for(s, &ea, *bytes as i128);
                 self.aligned_stack_access(s, base, line)?;
                 if store {
-                    if !self.fieldless() {
-                        return self.err(
-                            Rule::Profile,
-                            line,
-                            "a store with a capability whose validity reads memory (fields, tokens) is not in the AArch64 profile yet",
-                        );
-                    }
                     if !in_stack && !self.cap_for_w(s, &ea, *bytes as i128) {
                         return self.err(
                             Rule::MemBounds,
@@ -839,6 +835,17 @@ impl Ck<'_> {
                     None => s.clone(),
                 };
                 if store {
+                    let v = self.read(s, *rt);
+                    if !self.store_keeps(s, &ea, *bytes as i128, v.as_ref()) {
+                        return self.err(
+                            Rule::Profile,
+                            line,
+                            format!(
+                                "the store of {bytes} bytes at {} may break a field of a capability (neither apart from it nor the whole field with its type), or a token's validity",
+                                self.show(&ea)
+                            ),
+                        );
+                    }
                     let mut s2 = s1;
                     if in_stack {
                         let v = self.read(&s_orig, *rt);
@@ -1120,7 +1127,19 @@ impl Ck<'_> {
                     }
                 }
             }
-            Ins::Bl { callee } => vec![(next, self.call(k, s, callee, line, false)?)],
+            Ins::Bl { callee } => {
+                let t = self.call(s, callee, line, false)?;
+                if next < self.f.instrs.len() {
+                    vec![(next, t)]
+                } else if self.ent(&t, &Formula::False) {
+                    // a last call to a callee that does not return (its exit condition is
+                    // false, as `panic_bounds_check`): no successor (the Lean `edge` to a point
+                    // past the end with an infeasible type)
+                    vec![]
+                } else {
+                    return self.err(Rule::Cfg, line, "a call as the last instruction");
+                }
+            }
             Ins::Blr { rn } => {
                 // the register holds a function's address the code took (the Lean `blrOk`)
                 let e = self.read(s, *rn);
@@ -1142,13 +1161,16 @@ impl Ck<'_> {
                     );
                 };
                 self.blr_targets.insert(k, callee.clone());
-                vec![(next, self.call(k, s, &callee, line, false)?)]
+                if next >= self.f.instrs.len() {
+                    return self.err(Rule::Cfg, line, "a call as the last instruction");
+                }
+                vec![(next, self.call(s, &callee, line, false)?)]
             }
             Ins::TailCall { callee } => {
                 // the frame given back, then the callee's exit is ours (the Lean `tailOk`)
                 let rv = self.reg_var.clone();
                 ret_kept(self, s, &rv, line)?;
-                let t = self.call(k, s, callee, line, true)?;
+                let t = self.call(s, callee, line, true)?;
                 ret_out(self, &t, line)?;
                 vec![]
             }
@@ -1463,6 +1485,24 @@ impl Ck<'_> {
                 ]);
                 Some((ds, vy))
             }
+            // the Lean `orrInfo`: a word whose low k ≤ 4 bits are zero iff both operands' are
+            // (`orBit`), for an alignment test of both at once (`(n | p) & 7`)
+            ValOp::Or { rn, rm, w32 } => {
+                let (a, b) = (self.read(s, rn)?, self.read(s, rm)?);
+                let n: u32 = if w32 { 32 } else { 64 };
+                let mut ds = vec![
+                    Formula::Ge(vx.clone()),
+                    Formula::lt(&vx, &Lin::konst(1i128 << n))?,
+                ];
+                for k in 1..=4 {
+                    let m = 1i128 << k;
+                    ds.push(crate::transfer::iff(
+                        Formula::Dvd(m, vx.clone()),
+                        Formula::and(vec![Formula::Dvd(m, a.clone()), Formula::Dvd(m, b.clone())]),
+                    ));
+                }
+                Some((ds, vx))
+            }
             // the Lean `valInfo` `orn rd, xzr, rm`: −1 − e
             ValOp::Not { rm } => {
                 let e = self.read(s, rm)?;
@@ -1585,6 +1625,57 @@ impl Ck<'_> {
     /// The slots after a store of `n` bytes of `v` at `e` (the Lean `slotsAfter`).
     fn slots_after(&self, s: &Ty, e: &Lin, n: i64, v: Option<Lin>) -> BTreeMap<i64, Lin> {
         slots_after_write(&s.slots.wide, self.off_of(e), n, 8, v)
+    }
+
+    /// A store of `n` bytes of `v` at `e` keeps every static capability valid: each field is
+    /// missed or overwritten with its type; no tokens (the Lean `storeKeeps`, M6's shared
+    /// `Generic.Typed.fieldsStoreOk`).
+    fn store_keeps(&mut self, s: &Ty, e: &Lin, n: i128, v: Option<&Lin>) -> bool {
+        let caps: Vec<_> = self.caps.iter().filter(|c| is_static(c)).cloned().collect();
+        caps.iter().all(|c| match &c.kind {
+            CapKind::Bytes {
+                base, fields, u8s, ..
+            } => fields
+                .iter()
+                .map(|(o, t)| (*o, t, 8))
+                .chain(u8s.iter().map(|(o, t)| (*o, t, 1)))
+                .all(|(off, ty, w)| self.field_kept(s, base, off, w, ty, e, n, v)),
+            CapKind::Token(_) => false,
+        })
+    }
+
+    /// One field of `fieldsStoreOk`: the store ends before it, starts after it, or is the
+    /// whole field with a value entailed equal to its type (a byte field's in `[0, 256)`).
+    #[allow(clippy::too_many_arguments)]
+    fn field_kept(
+        &mut self,
+        s: &Ty,
+        base: &Lin,
+        off: i128,
+        w: i128,
+        ty: &Lin,
+        e: &Lin,
+        n: i128,
+        v: Option<&Lin>,
+    ) -> bool {
+        let (Some(fa), Some(end)) = (base.add_const(off), e.add_const(n)) else {
+            return false;
+        };
+        let Some(fend) = fa.add_const(w) else {
+            return false;
+        };
+        let mut ent = |g: Option<Formula>| g.is_some_and(|g| self.ent(s, &g));
+        if ent(Formula::le(&end, &fa)) || ent(Formula::le(&fend, e)) {
+            return true;
+        }
+        n == w
+            && ent(Formula::eq(e, &fa))
+            && v.is_some_and(|v| {
+                ent(Formula::eq(v, ty))
+                    && (w != 1
+                        || (ent(Formula::le(&Lin::konst(0), ty))
+                            && ent(Formula::lt(ty, &Lin::konst(256)))))
+            })
     }
 
     /// The capabilities' validity reads no memory (bytes without fields, no tokens): stores
@@ -1733,7 +1824,7 @@ impl Ck<'_> {
     }
 
     /// `bl` from point `k` (the Lean `callOk`): the type after the callee returns.
-    fn call(&mut self, k: usize, s: &Ty, callee: &str, line: usize, tail: bool) -> F<Ty> {
+    fn call(&mut self, s: &Ty, callee: &str, line: usize, tail: bool) -> F<Ty> {
         let Some(g) = self.callees.get(callee).cloned() else {
             return self.err(Rule::CallSig, line, format!("no signature for '{callee}'"));
         };
@@ -1755,9 +1846,6 @@ impl Ck<'_> {
                 line,
                 format!("{what}: a capability with fields or a token is held (the callee could change them)"),
             );
-        }
-        if !tail && k + 1 >= self.f.instrs.len() {
-            return self.err(Rule::Cfg, line, "a call as the last instruction");
         }
         // the parameters (the Lean `callInst`)
         let pre = Formula::and(g.pre.clone());
@@ -2801,6 +2889,7 @@ fn needs(
                         | ValOp::AndImm { rn, .. }
                         | ValOp::Not { rm: rn } => bit(*rn),
                         ValOp::Madd { rn, rm, ra, .. } => bit(*rn) | bit(*rm) | bit(*ra),
+                        ValOp::Or { rn, rm, .. } => bit(*rn) | bit(*rm),
                     };
                 }
                 Ins::Adr { rd, .. } => effect.writes = bit(*rd),
@@ -2948,6 +3037,7 @@ fn check_fn(
             res.callees.push(callee.clone());
         }
     }
+    res.last_call = matches!(f.instrs.last().map(|p| &p.ins), Some(Ins::Bl { .. }));
     let r = check_body(names, sig, f, scope, st, callees, natural, &mut res);
     if let Err(e) = r {
         res.error = Some(e);
@@ -2995,12 +3085,13 @@ fn profile_sig(sig: &Sig) -> Result<(), String> {
     }
     for c in &sig.give {
         let ok = c.guard == Formula::True
-            && matches!(&c.kind, CapKind::Bytes { fields, u8s, heap, base, len, .. }
-                if fields.is_empty() && u8s.is_empty() && !heap
+            && matches!(&c.kind, CapKind::Bytes { fields, u8s, heap, mode, base, len, .. }
+                if fields.is_empty() && u8s.is_empty()
+                    && (!heap || *mode == crate::syntax::Mode::Rw)
                     && base.vars().chain(len.vars())
                         .all(|v| sig.params.contains(&v) || sig.out_vars.contains(&v)));
         if !ok {
-            return Err("a given capability is an unguarded byte range without fields, in the parameters and 'out' variables (AArch64 profile)".into());
+            return Err("a given capability is an unguarded byte range without fields (a heap unit rw), in the parameters and 'out' variables (AArch64 profile)".into());
         }
     }
     Ok(())
@@ -3501,18 +3592,65 @@ fn ret_out(ck: &mut Ck, s: &Ty, line: usize) -> F<()> {
             ),
         );
     }
-    // the given ranges: each inside a taken one, apart where one is written (the Lean
-    // `givesOk`)
+    // the given ranges: each inside a taken one or an own heap unit, apart where one is written
+    // and two come from one source (the Lean `givesOk`, `giveSrc`)
     let ovf = || index_overflow(line);
     let mut gives: Vec<Loan> = Vec::new();
     for c in &sig.give {
         let CapKind::Bytes {
-            base, len, mode, ..
+            base,
+            len,
+            mode,
+            heap,
+            ..
         } = &c.kind
         else {
             unreachable!("profile_sig");
         };
         let (b, l, e) = crate::transfer::instantiated_range(base, len, &th).ok_or_else(ovf)?;
+        if *heap {
+            // the Lean `giveUnit`: the first own heap unit, unguarded, without fields, with this
+            // base and length; its source key apart from the `take` indices
+            let mut unit = None;
+            for o in &s.caps {
+                let CapKind::Bytes {
+                    base: ob,
+                    len: ol,
+                    heap: true,
+                    fields,
+                    u8s,
+                    ..
+                } = &o.kind
+                else {
+                    continue;
+                };
+                if o.guard != Formula::True || !fields.is_empty() || !u8s.is_empty() {
+                    continue;
+                }
+                let same = Formula::and(vec![
+                    Formula::eq(ob, &b).ok_or_else(ovf)?,
+                    Formula::eq(ol, &l).ok_or_else(ovf)?,
+                ]);
+                if ck.ent(s, &same) {
+                    unit = Some(o.id);
+                    break;
+                }
+            }
+            let Some(id) = unit else {
+                return ck.err(
+                    Rule::RetOut,
+                    line,
+                    format!(
+                        "the given heap unit [{}, {} + {}) is not an own heap unit",
+                        ck.show(&b),
+                        ck.show(&b),
+                        ck.show(&l)
+                    ),
+                );
+            };
+            gives.push((b, l, *mode, usize::MAX - id));
+            continue;
+        }
         let from = ck.loan_source(s, &sig.take, (&b, &l, &e, *mode), line)?;
         let Some(i) = from else {
             return ck.err(
@@ -3532,7 +3670,7 @@ fn ret_out(ck: &mut Ck, s: &Ty, line: usize) -> F<()> {
         return ck.err(
             Rule::RetOut,
             line,
-            "two given ranges from one taken range, one written, may overlap",
+            "two given ranges from one taken range or heap unit, one written, may overlap",
         );
     }
     Ok(())

@@ -1,4 +1,5 @@
 import NoCompiler.Typed.Checker.Soundness.Rank
+import NoCompiler.Typed.CapFacts
 import NoCompiler.Generic.TypedScalar
 
 /-
@@ -34,15 +35,6 @@ theorem le_maxVar_cap {S : STy} {c : HCap} (hc : c ∈ S.caps) : capMaxVar c ≤
 
 end STy
 
-
-/-- A field depends on the valuation only through its range's base and length and its value. -/
-theorem field_holds_congr {ι ι' : Val} {m : Word → Byte} {b : BytesCap} {fd : Field}
-    (hb : b.base.eval ι' = b.base.eval ι) (hl : b.len.eval ι' = b.len.eval ι)
-    (ht : fd.ty.eval ι' = fd.ty.eval ι) (h : Cap.Field.holds ι' m b fd) :
-    Cap.Field.holds ι m b fd := by
-  unfold Cap.Field.holds at h ⊢
-  simp only [HasInt] at h ⊢
-  rw [← hb, ← hl, ← ht]; exact h
 
 /-- A capability's meaning depends only on the variables it mentions. -/
 theorem Cap.congr {T : TokEnv} {ι ι' : Val} {F : TokFp} {c : HCap}

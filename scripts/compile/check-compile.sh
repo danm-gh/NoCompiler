@@ -9,6 +9,11 @@ cd "$(dirname "$0")/../.."
 root=$PWD
 bin=$(cd "${NOCOMPILER_BIN_DIR:-target/release}" && pwd)
 nc=$bin/nocompiler
+# a binary older than the sources (e.g. another checkout's target/) gives failures that the
+# current code does not have: say so before the first case
+if [ -n "$(find crates -name '*.rs' -newer "$nc" -print -quit 2>/dev/null)" ]; then
+    echo "WARNING: $nc is older than crates/ sources; rebuild (cargo build --release -p nocompiler-cli) or set NOCOMPILER_BIN_DIR" >&2
+fi
 tmp=$(mktemp -d)
 echo "compile artifacts: $tmp"
 
@@ -224,6 +229,7 @@ unsigned int too_small(const unsigned int *p) { return p[1]; }
 C
 cat > "$tmp/src/thumb.cpp" <<'CPP'
 extern "C" unsigned int add3(unsigned int x) { return x + 3; }
+extern "C" unsigned int twice32(unsigned int x) { return 2 * x; }
 CPP
 out=$tmp/thumb-c
 expect 0 "$nc" compile --target thumb "$tmp/src/thumb.c" --function add1 --function get2 -o "$out"
@@ -236,8 +242,8 @@ expect 1 "$nc" compile --target thumb "$tmp/src/thumb.c" --function too_small -o
 has '^too_small: REJECTED .* \[mem-bounds\]'
 jq -e '.functions.too_small.status == "rejected" and .functions.too_small.error.rule == "mem-bounds"' "$out/current/report.json"
 out=$tmp/thumb-cpp
-expect 0 "$nc" compile --target thumb "$tmp/src/thumb.cpp" --function add3 -o "$out"
-has '^add3: checked'
+expect 0 "$nc" compile --target thumb "$tmp/src/thumb.cpp" --function add3 --function twice32 -o "$out"
+has '^add3: checked' && has '^twice32: checked'
 out=$tmp/thumb-prove
 expect 0 "$nc" compile --target thumb "$tmp/src/thumb.c" --function get2 -o "$out" --prove
 has '^get2: checked' && has '^prove: '
