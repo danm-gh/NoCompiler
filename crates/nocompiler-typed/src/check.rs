@@ -1888,6 +1888,37 @@ impl<'a> FnCheck<'a> {
         Ok(self.unknown_word(st, "x"))
     }
 
+    /// `mulw` of bounded operands (the Lean `mulwBound`): the product `p` within the corner
+    /// bounds, and the result `w`, its sign-extended low word: `2^32 | p − w`,
+    /// `−2^31 ≤ w < 2^31`.
+    fn mulw_bounded(&mut self, st: &mut State, a: &Lin, b: &Lin) -> F<Lin> {
+        let bounds = (
+            self.int_bound(st, a, false),
+            self.int_bound(st, a, true),
+            self.int_bound(st, b, false),
+            self.int_bound(st, b, true),
+        );
+        let (Some(l1), Some(u1), Some(l2), Some(u2)) = bounds else {
+            return Ok(self.unknown_word(st, "x"));
+        };
+        let cs = [l1 * l2, l1 * u2, u1 * l2, u1 * u2];
+        let (lo, hi) = (*cs.iter().min().unwrap(), *cs.iter().max().unwrap());
+        let p = Lin::var(self.fresh("p"));
+        self.add_fact(st, Formula::le(&Lin::konst(lo), &p).unwrap());
+        self.add_fact(st, Formula::le(&p, &Lin::konst(hi)).unwrap());
+        if a == b {
+            self.add_fact(st, Formula::Ge(p.clone()));
+        }
+        let w = Lin::var(self.fresh("w"));
+        self.add_fact(
+            st,
+            Formula::Dvd(1 << 32, p.sub(&w).ok_or_else(|| ovf(self.line))?),
+        );
+        self.add_fact(st, Formula::le(&Lin::konst(-(1 << 31)), &w).unwrap());
+        self.add_fact(st, Formula::lt(&w, &Lin::konst(1 << 31)).unwrap());
+        Ok(w)
+    }
+
     /// The 32-bit result rule: `e = x + 2^32·j`, `−2^31 ≤ x < 2^31`.
     fn word32(&mut self, st: &mut State, e: &Lin) -> F<Lin> {
         if let Some(c) = e.as_const() {
@@ -2224,7 +2255,7 @@ impl<'a> FnCheck<'a> {
                     RWOp::Mulw => {
                         match crate::transfer::affine_product(&a, &b).map_err(|_| ovf_())? {
                             Some(value) => self.word32(&mut st, &value)?,
-                            None => self.unknown_word(&mut st, "x"),
+                            None => self.mulw_bounded(&mut st, &a, &b)?,
                         }
                     }
                     RWOp::AddUw | RWOp::Sh1addUw | RWOp::Sh2addUw | RWOp::Sh3addUw => {

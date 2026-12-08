@@ -182,6 +182,85 @@ theorem Fn.arith2Mul_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S
         simp only [hr, Option.bind_some] at ha
         exact Fn.orHigh_sound hprot hI hrd (STy.reg_hasInt hI.regs hr) (STy.reg_maxVar' hr) rfl ha
     all_goals simp [Fn.arith2Mul] at ha
+  | rwop op rd' a b =>
+    simp only [writesReg, Option.some.injEq] at hw; subst hw
+    simp only [exec, Option.some.injEq] at hx; subst hx
+    cases op
+    case mulw =>
+      simp only [Fn.arith2Mul] at ha
+      cases h1 : S.reg a with
+      | none => rcases h2 : S.reg b with _ | ⟨c, _ | _⟩ <;> simp [h1, h2] at ha
+      | some e1 =>
+      cases h2 : S.reg b with
+      | none => obtain ⟨c, _ | _⟩ := e1 <;> simp [h1, h2] at ha
+      | some e2 =>
+        have hmb : Fn.mulwBound S rd' (f.freshAt S) e1 e2 = some S' := by
+          obtain ⟨c1, ts1⟩ := e1
+          obtain ⟨c2, ts2⟩ := e2
+          cases ts1 <;> cases ts2 <;> simp only [h1, h2] at ha <;> first | cases ha | exact ha
+        unfold Fn.mulwBound at hmb
+        split at hmb
+        · rename_i l1 u1 l2 u2 _ _ _ _
+          split at hmb
+          · rename_i hent
+            simp only [Option.some.injEq] at hmb; subst hmb
+            simp only [Bool.and_eq_true] at hent
+            obtain ⟨⟨⟨g1, g2⟩, g3⟩, g4⟩ := hent
+            have c1 := hI.ent g1
+            have c2 := hI.ent g2
+            have c3 := hI.ent g3
+            have c4 := hI.ent g4
+            simp only [Constr.holds, Constr.eval, decide_eq_true_eq, IExpr.eval_lit] at c1 c2 c3 c4
+            have hb := corners ⟨c1, c2⟩ ⟨c3, c4⟩
+            have k1 := STy.reg_hasInt hI.regs h1
+            have k2 := STy.reg_hasInt hI.regs h2
+            unfold HasInt at k1 k2
+            have hm := w32_mul_mod k1 k2
+            generalize hz : (s.reg a).setWidth 32 * (s.reg b).setWidth 32 = z at hm
+            have hc := BitVec.toInt_eq_toNat_cond z
+            have hl := z.isLt
+            have hse : (z.signExtend 64).toInt = z.toInt := BitVec.toInt_signExtend_of_le (by omega)
+            let vs : List Int := [e1.eval ι * e2.eval ι, z.toInt]
+            have hv0 : setFrom ι (f.freshAt S) vs (f.freshAt S) = e1.eval ι * e2.eval ι := by
+              simp [vs, setFrom_x]
+            have hv1 : setFrom ι (f.freshAt S) vs (f.freshAt S + 1) = z.toInt := by
+              simp [vs, setFrom_x1]
+            have hval : evalRW .mulw (s.reg a) (s.reg b) = z.signExtend 64 := by
+              simp only [evalRW, w32, hz]
+            rw [hval]
+            refine hI.fresh4 hprot hrd vs (.var (f.freshAt S + 1)) _ (z.signExtend 64) ?_
+              (fun p hp => ?_)
+            · unfold HasInt
+              simp only [IExpr.eval_var, hv1]
+              have hc' := BitVec.toInt_eq_toNat_cond (z.signExtend 64)
+              have hl' := (z.signExtend 64).isLt
+              rw [hse] at hc'
+              split at hc <;> split at hc' <;> omega
+            · simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hp
+              rcases hp with ((rfl | rfl) | hp) | (rfl | rfl | rfl)
+              · simp only [Constr.holds, Constr.eval, decide_eq_true_eq, IExpr.eval_var,
+                  IExpr.eval_lit, hv0]; omega
+              · simp only [Constr.holds, Constr.eval, decide_eq_true_eq, IExpr.eval_var,
+                  IExpr.eval_lit, hv0]; omega
+              · split at hp
+                · rename_i heq; subst heq
+                  simp only [List.mem_cons, List.not_mem_nil, or_false] at hp; subst hp
+                  simp only [Constr.holds, Constr.eval, decide_eq_true_eq, IExpr.eval_var,
+                    IExpr.eval_lit, hv0]
+                  exact mul_self_nonneg' _
+                · simp at hp
+              · simp only [Constr.holds, Constr.eval, decide_eq_true_eq, IExpr.eval_var,
+                  IExpr.eval_lit, IExpr.eval_sub, hv0, hv1]
+                split at hc <;> omega
+              · simp only [Constr.holds, Constr.eval, decide_eq_true_eq, IExpr.eval_var,
+                  IExpr.eval_lit, hv1]
+                split at hc <;> omega
+              · simp only [Constr.holds, Constr.eval, Constr.lt, decide_eq_true_eq,
+                  IExpr.eval_var, IExpr.eval_lit, IExpr.eval_add, hv1]
+                split at hc <;> omega
+          · cases hmb
+        · cases hmb
+    all_goals simp [Fn.arith2Mul] at ha
   | _ => simp [Fn.arith2Mul] at ha
 
 end NoCompiler.Typed
