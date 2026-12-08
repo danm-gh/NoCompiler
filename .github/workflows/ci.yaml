@@ -201,9 +201,8 @@ jobs:
       # docs/audit/statements.toml; fails when a statement and the file disagree or a
       # hypothesis is in a forbidden category (docs/audit/statements.md).
       - name: Statement audit
-        run: |
-          cargo test --locked --release -p nocompiler-audit
-          cargo run --locked --release -p nocompiler-audit -- statements
+        # (the crate's own unit tests are pure Rust and run in `test`)
+        run: cargo run --locked --release -p nocompiler-audit -- statements
 
   # tests/negative/cases.toml: semantic negatives must be rejected, positive controls accepted
   # (tests/negative/README.md). Needs only the NoCompiler library from the lean job, so it runs
@@ -233,8 +232,8 @@ jobs:
           path: ${{ runner.temp }}/lean-build
       - run: scripts/ci/lean-build-artifact.sh unpack "$RUNNER_TEMP/lean-build"
       - name: Negative tests
+        # (the runner's own unit tests are pure Rust and run in `test`)
         run: |
-          cargo test --locked --release -p nocompiler-negatives
           cargo build --locked --release -p nocompiler-cli -p nocompiler-rel -p nocompiler-typed -p nocompiler-negatives
           target/release/nocompiler-negatives
         env:
@@ -329,20 +328,22 @@ jobs:
           name: lean-build
           path: ${{ runner.temp }}/lean-build
       - run: scripts/ci/lean-build-artifact.sh unpack "$RUNNER_TEMP/lean-build"
-      - name: AArch64 Rust certificate inference regressions
-        run: |
-          cargo build --locked --release -p nocompiler-cli
-          crates/nocompiler-rel/tests/a64-rust-infer.sh
-        env:
-          REL_MEM: 4G
-          REL_TIMEOUT: 60
-      - name: Proof runtime and RV64 replacement regressions
-        run: |
-          cargo test --locked --release -p nocompiler-rel --lib
-          crates/nocompiler-rel/tests/verify.sh
+      # One build of the CLI for both scripts (verify.sh would build it again otherwise). The
+      # crate's unit tests are pure Rust and run in `test`.
+      - name: Build the CLI
+        run: cargo build --locked --release -p nocompiler-cli
         env:
           CARGO_PROFILE_RELEASE_LTO: "false"
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
+      - name: AArch64 Rust certificate inference regressions
+        run: crates/nocompiler-rel/tests/a64-rust-infer.sh
+        env:
+          REL_MEM: 4G
+          REL_TIMEOUT: 60
+      - name: RV64 replacement regressions
+        run: crates/nocompiler-rel/tests/verify.sh
+        env:
+          NOCOMPILER_VERIFY_BIN: target/release/nocompiler
           REL_MEM: 4G
 
   # The L4 proof audit's fail-closed negatives (crates/nocompiler-rel/tests/proof_audit.rs): a
