@@ -604,6 +604,21 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # The archive check builds the release binary (minutes, cold): only when the installer,
+      # the release layout or what goes into the archive changed. Pushes and runs by hand
+      # always check it.
+      - id: archive
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT" != pull_request ] || git diff --name-only "$BASE"...HEAD | grep -qE '^(install\.sh|docs/install\.sh|scripts/toolkit/(build-release|check-installer)\.sh|Cargo\.(toml|lock)|crates/nocompiler-cli/)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
       # `curl -fsSL https://nocompiler.dev/install.sh | sh` fetches
       # `docs/install.sh`, since `docs/` is the published site. It is a real
       # copy, not a symlink, so it can drift from the root file in silence:
@@ -627,7 +642,15 @@ jobs:
       # directory inside it, and the installer reaches into that directory by
       # name -- so a change to either that forgot the other is a download that
       # unpacks into a path nobody looks at.
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.archive.outputs.run == 'true'
+      - uses: Swatinem/rust-cache@v2
+        if: steps.archive.outputs.run == 'true'
+        with:
+          # only main saves (see `on:`); pull requests restore main's cache
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: The installer agrees with the release layout
+        if: steps.archive.outputs.run == 'true'
         run: ./scripts/toolkit/check-installer.sh
 
 
