@@ -425,11 +425,6 @@ jobs:
           name: lean-build
           path: ${{ runner.temp }}/lean-build
       - run: scripts/ci/lean-build-artifact.sh unpack "$RUNNER_TEMP/lean-build"
-      - name: Check Lean and build the Thumb model
-        working-directory: lean
-        run: |
-          lake env lean --version
-          ../scripts/ci/lake.sh build NoCompiler.Armv7em.Machine
       - name: Compare Thumb semantics with QEMU
         env:
           NOCOMPILER_REQUIRE_THUMB_ORACLES: "1"
@@ -718,7 +713,6 @@ jobs:
       - name: Build the Rust frontend and checkers
         run: |
           cargo build --locked --release -p nocompiler-typed -p nocompiler-cli
-          (cd lean && lake build NoCompiler)
           for tool in cargo clang jq lake ld.lld llvm-symbolizer python3 rg rustc z3; do
             if ! command -v "$tool"; then
               echo "::error::Missing verification regression dependency: $tool"
@@ -772,7 +766,6 @@ jobs:
       - name: Build the Rust frontend and checkers
         run: |
           cargo build --locked --release -p nocompiler-typed -p nocompiler-cli
-          (cd lean && lake build NoCompiler)
           for tool in cargo clang jq lake ld.lld llvm-symbolizer python3 rg rustc z3; do
             if ! command -v "$tool"; then
               echo "::error::Missing verification regression dependency: $tool"

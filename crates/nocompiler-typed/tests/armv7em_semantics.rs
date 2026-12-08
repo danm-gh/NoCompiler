@@ -717,7 +717,7 @@ fn parse(b: &[u8]) -> Elf {
     }
 }
 
-const LEAN_PRELUDE: &str = r#"import NoCompiler.Armv7em.Machine
+const LEAN_PRELUDE: &str = r#"import NoCompiler.ISA.Armv7EM.Machine
 open NoCompiler NoCompiler.Armv7em
 
 /-- Memory holding the image's sections and zero elsewhere. -/
