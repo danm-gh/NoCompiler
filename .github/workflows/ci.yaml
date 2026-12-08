@@ -124,10 +124,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # one leg: GuideExamples is one module and LeanExamples a few small files, not
+          # worth a runner of their own
           - group: typed
-            targets: TypedTests
-          - group: examples
-            targets: GuideExamples
+            targets: TypedTests GuideExamples LeanExamples
     steps:
       - uses: actions/checkout@v4
       - name: Lean (elan and this group's cached build)
