@@ -206,23 +206,8 @@ theorem svc_ret {f : Fn} {E : Env} {P : Perm} {S : Ty} {s s' : Arm64.State} {ι 
     have : y ≠ f.freshAt S := by omega
     simp [setVal, this]
   -- the slots: their bytes are in the stack, which the call does not write
-  have hsl : ∀ p ∈ S.slots, -(f.sig.stack : Int) ≤ p.1 ∧ p.1 + 8 ≤ 0 ∧
-      HasInt (setVal ι (f.freshAt S) r) (s'.mem.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)) p.2 := by
-    intro p hp
-    obtain ⟨a1, a2, a3⟩ := h1.slots p hp
-    obtain ⟨-, -, b3⟩ := slot_byte C a1 a2
-    refine ⟨a1, a2, ?_⟩
-    rw [read64_congr (fun i hi => hkeep _ (b3 i hi))]
-    exact a3
-  have hsl4 : ∀ p ∈ S.slots4, -(f.sig.stack : Int) ≤ p.1 ∧ p.1 + 4 ≤ 0 ∧
-      ((s'.mem.read32 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)).toNat : Int) % 2 ^ 32 =
-        p.2.eval (setVal ι (f.freshAt S) r) % 2 ^ 32 := by
-    intro p hp
-    obtain ⟨a1, a2, a3⟩ := h1.slots4 p hp
-    obtain ⟨-, -, b3⟩ := slot4_byte C a1 a2
-    refine ⟨a1, a2, ?_⟩
-    rw [read32_congr (fun i hi => hkeep _ (b3 i hi))]
-    exact a3
+  have hsl := h1.slots.frame_congr (m' := fun a => s'.mem.read8 a) C.spBound hkeep
+  have hsl4 := h1.slots4.frame_congr (m' := fun a => s'.mem.read8 a) C.spBound hkeep
   have hown' : ∃ F, OwnOk f E S.own s'.mem (setVal ι (f.freshAt S) r) F := by
     obtain ⟨F, ho⟩ := hown
     exact ⟨F, ho.congr fun c hc y hy => (hlow y (Nat.le_trans (capVars_le hy) (Ty.le_maxVar_own hc))).symm⟩

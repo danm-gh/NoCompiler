@@ -127,24 +127,10 @@ theorem stpm_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι 
   -- the stack is untouched
   have hstack : ∀ x, (Spec.stackRegion E.s0 f.sig.stack).mem x → m'.read8 x = s.mem.read8 x :=
     fun x hx => hkeep x (fun j hj e => hs1 j hj (e ▸ hx)) (fun j hj e => hs2 j hj (e ▸ hx))
-  have hsl : ∀ p ∈ (S.addFacts ds).slots, -(f.sig.stack : Int) ≤ p.1 ∧ p.1 + 8 ≤ 0 ∧
-      HasInt (setVal ι (f.freshAt S) (idxVal s addr))
-        (m'.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)) p.2 := by
-    intro p hp
-    obtain ⟨a1, a2, a3⟩ := h1.slots p hp
-    obtain ⟨-, -, b3⟩ := slot_byte C0 a1 a2
-    refine ⟨a1, a2, ?_⟩
-    rw [read64_congr (fun i hi => hstack _ (b3 i hi))]
-    exact a3
-  have hsl4 : ∀ p ∈ (S.addFacts ds).slots4, -(f.sig.stack : Int) ≤ p.1 ∧ p.1 + 4 ≤ 0 ∧
-      ((m'.read32 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)).toNat : Int) % 2 ^ 32 =
-        p.2.eval (setVal ι (f.freshAt S) (idxVal s addr)) % 2 ^ 32 := by
-    intro p hp
-    obtain ⟨a1, a2, a3⟩ := h1.slots4 p hp
-    obtain ⟨-, -, b3⟩ := slot4_byte C0 a1 a2
-    refine ⟨a1, a2, ?_⟩
-    rw [read32_congr (fun i hi => hstack _ (b3 i hi))]
-    exact a3
+  have hsl := h1.slots.frame_congr (m' := fun a => m'.read8 a) C0.spBound
+    (fun x hx => hstack x hx)
+  have hsl4 := h1.slots4.frame_congr (m' := fun a => m'.read8 a) C0.spBound
+    (fun x hx => hstack x hx)
   have hpb : (pairSz w).bytes = pairBytes w := by cases w <;> rfl
   have hown := h1.ownStore (m' := m') (w := ea s addr) (n := 2 * pairBytes w)
     (fun i hi => .inl (capForW_caps C0 h1 hn hea hcap i hi))

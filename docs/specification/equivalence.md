@@ -44,7 +44,7 @@ The statement and the machine model are trusted; everything that searches is not
 Rejected:
 
 - system calls; indirect jumps other than the return; calls out of the compared code (calls into it are followed);
-- loads that partially overlap a store, or are at a distance from it the checker cannot decide;
+- loads that partially overlap a store, or are at a distance from it the checker cannot decide (a certificate's `sep` ranges can show they miss);
 - loops needing an alignment the inference does not find, or an invariant outside what the checker can express (affine relations over registers and stack slots, plus products with the loop counter).
 
 ## AArch64

@@ -22,13 +22,13 @@ NoCompiler is a typed assembly framework for formally verifying memory safety an
 
 **Architecture Support** ([matrix](docs/reference/support-matrix.md))
 
-| Feature | RISC-V (RV64) | AArch64 | Thumb-2 (ARMv7E-M, experimental) |
+| Feature | RISC-V (RV64) | AArch64 | Thumb-2 (ARMv7E-M) |
 |---|:---:|:---:|:---:|
 | Typed assembly | ✅ | ✅ | ✅ |
 | Memory safety verification | ✅ | ✅ | ✅ |
 | Functional equivalence verification | ✅ | ✅ | ✅ (partial: finished runs) |
-| Compilation from C/C++ | ✅ | — | — |
-| Compilation from Rust | ✅ | — | — |
+| Compilation from C/C++ | ✅ | ✅ | ✅ |
+| Compilation from Rust | ✅ | ✅ | ✅ |
 
 Below is an example of a typed RV64 function (grammar: [docs/reference/syntax.md](docs/reference/syntax.md)):
 

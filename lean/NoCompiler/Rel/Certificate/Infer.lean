@@ -710,12 +710,16 @@ def tableLean (t : List (List (Tm × Bool) × List Typed.Cert)) : String :=
   listLean (fun (e : List (Tm × Bool) × List Typed.Cert) =>
     s!"({listLean (fun (q : Tm × Bool) => s!"({tmLean q.1}, {q.2})") e.1}, {listLean (listLean stepLean) e.2})") t
 
+def hintLean (h : Hint) : String :=
+  s!"\{ lem := {(reprStr h.lem).replace "NoCompiler.Rel.NLemma" ""}, args := {listLean tmLean h.args} }"
+
 def Cert.toLean (X : Cert) : String :=
   s!"\{ outs := {listLean (fun (r : Reg) => toString r.val) X.outs}, zone := {X.zone}, fuel := {X.fuel}, " ++
   s!"search := {X.search}, table := {tableLean X.table}, " ++
   s!"  pre := {listLean tmLean X.pre}, " ++
   (if X.entryMemR = 0 then "" else s!"entryMemR := {X.entryMemR}, ") ++
   (if X.entryZone = 0 then "" else s!"entryZone := {X.entryZone}, ") ++
+  (if X.lemmas.isEmpty then "" else s!"lemmas := {listLean hintLean X.lemmas}, ") ++
   s!"  cuts := {listLean cutLean X.cuts} }"
 
 /-! ### The goals of a check, for `prove`'s goal export
@@ -779,6 +783,8 @@ def showPc : Option Word → String
 /-- Why the checker rejects: the first failing segment and pair, in words. -/
 def explain (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (X : Cert) :
     List String := Id.run do
+  -- the decision the checker uses: with the certificate's lemma hints
+  let decArith := decLem X.lemmas decArith
   let mut out : List String := []
   for C in X.cuts do
     if !C.wf then out := out ++ [s!"cut {showPc (some C.pcL)}~{showPc (some C.pcR)}: ill-formed (variables below 32 or hv terms)"]

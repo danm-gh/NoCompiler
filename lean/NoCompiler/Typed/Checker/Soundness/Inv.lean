@@ -1,5 +1,6 @@
 import NoCompiler.Typed.Checker.Soundness.Word
 import NoCompiler.Generic.TypedScalar
+import NoCompiler.Generic.TypedHeld
 
 /-
 The invariant of a checked function (the proof's D6, I1–I8, for frameless functions
@@ -563,13 +564,11 @@ structure Inv (f : Fn) (T : TokEnv) (P : Perm) (s0 : State) (ι0 : Val)
   facts : Generic.Typed.FactsHold S.facts ι
   regs : Generic.Typed.RegsHold S.regs s.reg ι
   prot : ∀ x ∈ f.protectedVars, ι x = ι0 x
-  valid : ∀ c ∈ S.caps, c.cap.valid T ι F s.mem
-  sep : ∀ c ∈ S.caps, ∀ d ∈ S.caps, c.id ≠ d.id → c.cap.exclusive = true →
-    ∀ x, c.cap.fp ι F x → ¬ d.cap.fp ι F x
-  stack : ∀ c ∈ S.caps, ∀ x, c.cap.fp ι F x → (Spec.stackRegion s0 f.sig.stack).mem x →
-    f.inFrame s0 S.depth x
-  perm : ∀ c ∈ S.caps, ∀ x, c.cap.fp ι F x →
-    P.readable x ∧ (c.cap.exclusive = true → P.writable x)
+  valid : Generic.Typed.CapsValid T S.caps ι F s.mem
+  sep : Generic.Typed.CapsSep S.caps ι F
+  stack : Generic.Typed.CapsIn S.caps ι F fun x =>
+    (Spec.stackRegion s0 f.sig.stack).mem x → f.inFrame s0 S.depth x
+  perm : Generic.Typed.CapsPerm S.caps ι F P.readable P.writable
   ids : (S.caps.map (·.id)).Nodup
   sp : s.reg Reg.sp = s0.reg Reg.sp - BitVec.ofNat 64 S.depth
   live : s.exit = none
@@ -707,10 +706,8 @@ theorem Inv.sub {f : Fn} {T : TokEnv} {P : Perm} {s0 : State} {ι0 : Val} {S S' 
   obtain ⟨⟨⟨⟨⟨⟨hfacts, hregs⟩, hid'⟩, hid⟩, hcaps⟩, hdep⟩, hslots⟩ := hs
   simp only [beq_iff_eq] at hdep
   have hh := hI.hyps
-  -- every capability of S' comes from one of S
-  have hcap : ∀ c' ∈ S'.caps, ∃ c ∈ S.caps, c.id = c'.id ∧ c'.cap.exclusive = c.cap.exclusive ∧
-      (∀ x, c'.cap.fp (IExpr.upd ι θ) F x → c.cap.fp ι F x) ∧
-      (∀ m, c.cap.valid T ι F m → c'.cap.valid T (IExpr.upd ι θ) F m) := by
+  -- every capability of S' refines one of S
+  have hcap : Generic.Typed.Refines T F ι (IExpr.upd ι θ) S.caps S'.caps := by
     intro c' hc'
     obtain ⟨c, hc, h⟩ := hcaps c' hc'
     exact ⟨c, hc, STy.capSub_sound h hh⟩
@@ -730,20 +727,10 @@ theorem Inv.sub {f : Fn} {T : TokEnv} {P : Perm} {s0 : State} {ι0 : Val} {S S' 
   · intro x hx
     rw [upd_of_not_mem (fun p hp e => hθ p hp (e ▸ hx))]
     exact hI.prot x hx
-  · intro c' hc'
-    obtain ⟨c, hc, -, -, -, hv⟩ := hcap c' hc'
-    exact hv _ (hI.valid c hc)
-  · intro c' hc' d' hd' hne hex x hx hy
-    obtain ⟨c, hc, hic, hec, hfc, -⟩ := hcap c' hc'
-    obtain ⟨d, hd, hid, -, hfd, -⟩ := hcap d' hd'
-    exact hI.sep c hc d hd (by rw [hic, hid]; exact hne) (hec ▸ hex) x (hfc x hx) (hfd x hy)
-  · intro c' hc' x hx
-    obtain ⟨c, hc, -, -, hfc, -⟩ := hcap c' hc'
-    rw [hdep]; exact hI.stack c hc x (hfc x hx)
-  · intro c' hc' x hx
-    obtain ⟨c, hc, -, hec, hfc, -⟩ := hcap c' hc'
-    obtain ⟨h1, h2⟩ := hI.perm c hc x (hfc x hx)
-    exact ⟨h1, fun he => h2 (hec ▸ he)⟩
+  · exact hI.valid.refine hcap
+  · exact hI.sep.refine hcap.fp
+  · rw [hdep]; exact hI.stack.refine hcap.fp
+  · exact hI.perm.refine hcap.fp
   · simpa using hid'
   · intro p hp
     have := hslots p hp

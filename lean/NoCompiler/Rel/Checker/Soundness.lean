@@ -87,7 +87,8 @@ theorem zoneMem_M {z : Nat} {ρ : Env} {s t : State} (hz : z < 2 ^ 64) (h8 : z %
     observations of the certificate, no further kept registers. -/
 def checkWith (dec : Path → Tm → Option Bool) (cL : Code) (DL : Dom) (eL : Word) (cR : Code)
     (DR : Dom) (eR : Word) (X : Cert) : Bool :=
-  Gen.checkWithZoneChecks Lowered.isa dec (Gen.defaultChecks Lowered.isa dec [] X)
+  Gen.checkWithZoneChecks Lowered.isa (decLem X.lemmas dec)
+    (Gen.defaultChecks Lowered.isa (decLem X.lemmas dec) [] X)
     (fun _ _ path => path) cL DL cR DR X (entrySide eL) eR Cut.uniFacts
 
 /-! ### Events -/
@@ -257,7 +258,7 @@ theorem checkWith_soundZ {dec : Path → Tm → Option Bool} (hdec : DecSound de
       simp [Spec.stackRegion, Shared.Region.mem, z0])
     have hm : (zoneMem X.entryZone (.mvar X.entryMemR)).M (entryEnv s) = t.mem := by
       rw [z0, tm]; rfl
-    exact checkWith_sound_env hdec hck hpc hent uni zt (fun _ _ => rfl) rfl rfl hm
+    exact checkWith_sound_env (decLem_sound hdec) hck hpc hent uni zt (fun _ _ => rfl) rfl rfl hm
       (fun _ => ⟨rfl, tm.symm⟩) (factsPath_holds hpre) runL runR
   · have z0b : (X.entryZone == 0) = false := by simpa using z0
     unfold Cert.zoneOk at hz
@@ -281,7 +282,7 @@ theorem checkWith_soundZ {dec : Path → Tm → Option Bool} (hdec : DecSound de
           show (if i < zoneVar then regN s i else _) = regN s i; rw [if_pos hi]) rfl rfl rfl f (hvars f hf)
       have := hpre f hf
       rw [Tm.B] at this ⊢; rw [e]; exact this
-    exact checkWith_sound_env hdec hck hpc hent uni zt hw32 rfl rfl hm (fun h => absurd hK h)
+    exact checkWith_sound_env (decLem_sound hdec) hck hpc hent uni zt hw32 rfl rfl hm (fun h => absurd hK h)
       pre runL runR
 
 /-- An accepted certificate proves partial equivalence on the entry states where its entry

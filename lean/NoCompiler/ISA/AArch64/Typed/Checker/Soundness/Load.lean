@@ -388,7 +388,8 @@ theorem ldrSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} 
     obtain ⟨x, hx, hev⟩ := offOf_sound hoff (setVal ι (f.freshAt S) (idxVal s addr))
     obtain ⟨-, -, hwe, -⟩ := stackFor_sound C0 h1 hea hst
     have haddr := slot_addr C0 hx (w := ea s addr) (c := c) (by rw [hwe, hev])
-    obtain ⟨-, -, hslot⟩ := h1.slots (c, v) (lookup_mem hv)
+    obtain ⟨-, -, -, hslot⟩ := h1.slots (c, v) (lookup_mem hv)
+    replace hslot := slotVal8.mp hslot
     rw [← haddr] at hslot
     refine lands_next hpc hpc' ?_ (setVal_low (S := S) ι (idxVal s addr))
     apply Holds.advancePC
@@ -411,7 +412,8 @@ theorem ldrSuccs_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} 
     obtain ⟨x, hx, hev⟩ := offOf_sound hoff (setVal ι (f.freshAt S) (idxVal s addr))
     obtain ⟨-, -, hwe, -⟩ := stackFor_sound C0 h1 hea hst
     have haddr := slot_addr C0 hx (w := ea s addr) (c := c) (by rw [hwe, hev])
-    obtain ⟨-, -, hslot⟩ := h1.slots4 (c, v) (lookup_mem hv)
+    obtain ⟨-, -, -, hslot⟩ := h1.slots4 (c, v) (lookup_mem hv)
+    replace hslot := slotVal4.mp hslot
     rw [← haddr] at hslot
     simp only [ea] at hslot
     generalize hA : (evalAddrMode s addr).1 = A at hslot hpc' ⊢

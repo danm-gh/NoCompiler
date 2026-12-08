@@ -28,7 +28,7 @@ noncomputable abbrev imgL : @IMGTYPE@ := @P1@.Elf.imgL
 
 noncomputable def elf0 : Elf := elfL
 @ELFS@
-noncomputable abbrev elfR : Elf := elf@N@
+noncomputable abbrev elfR : Elf := elf@NWINS@
 noncomputable def imgR : @IMGTYPE@ := textImage elfR.bytes @BASE@ @T0@ @TS@
 
 theorem size0 : elf0.bytes.size = @FS@ := @P1@.Elf.bytesL_size
@@ -62,8 +62,8 @@ abbrev D : Dom := @DDEF@
 
 theorem unionD_eq (E : SysEnv) (T : Typed.TokEnv) : unionD (gs E T) = D := by
   simp only [unionD, gs, @SEGNAMES@, @SEGUNF@, List.flatMap_cons, List.flatMap_nil,
-    List.append_nil, @REGEQS@]
-  rfl
+    List.append_nil, List.cons_append, List.nil_append, @REGEQS@]
+  try rfl
 
 theorem mem_D (pc : Word) : D.mem pc ↔ @MEMD@ := by
   simp [D, Shared.Dom.mem]
@@ -76,7 +76,7 @@ theorem disjoint (E : SysEnv) (T : Typed.TokEnv) : Disjoint E imgL imgR Z (gs E 
     | exact .inl rfl
     | refine .inr fun pc h1 h2 => ?_
       simp only [@SEGNAMES@, @SEGUNF@, @REGMEMS@] at h1 h2
-      bv_omega
+      (try rcases h1 with h1 | h1) <;> (try rcases h2 with h2 | h2) <;> bv_omega
 
 /-! ## Equal fetches outside the regions -/
 
@@ -97,7 +97,7 @@ theorem hfetch (E : SysEnv) (T : Typed.TokEnv) (pc : Word) (h : ¬ (unionD (gs E
 @PATCHOKS@
 theorem same_bytes (x : Word) (hx : ¬ Z x) : elfL.byte x = elfR.byte x := by
   simp only [Z, not_or, inRegion, decide_eq_true_eq] at hx
-  show elf0.byte x = elf@N@.byte x
+  show elf0.byte x = elf@NWINS@.byte x
 @SAMEBYTES@
 
 theorem entry_eq : elfL.entry = elfR.entry := rfl
@@ -113,10 +113,10 @@ theorem byteR (i : Nat) (hi : i < @TS@) :
     (s := @P1@.Elf.textSeg) (fun x h1 h2 => seg_textR x h1 h2) rfl (by decide)
     (by rw [show elfR.page = @PAGERULES@ from rfl]; decide)
     (by rw [show elfR.page = @PAGERULES@ from rfl]; decide)
-    (by decide) (by rw [size@N@]; decide) hi
+    (by decide) (by rw [size@NWINS@]; decide) hi
 
 theorem imgR_size : imgR.bytes.size = @TS@ :=
-  textImage_size _ _ _ _ (by rw [size@N@]; decide)
+  textImage_size _ _ _ _ (by rw [size@NWINS@]; decide)
 
 /-- Every replaced byte lies below the last region's end (the bound of H-sp). -/
 theorem zone_below (x : Word) (h : Z x) : x.toNat < @HIMAX@ := by
