@@ -545,33 +545,8 @@ jobs:
           CARGO_PROFILE_RELEASE_LTO: "false"
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
 
+  # G5 and G8 in one job: they need the same oracles, fixture corpus and release build.
   # G5: the same bytes must produce the same output at any thread count.
-  determinism:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      # The AArch64 std, for the Rust fixture: `build-fixtures.sh` builds it
-      # for a fixed target so the counts the tests hold do not follow the host.
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-unknown-linux-gnu
-      - uses: Swatinem/rust-cache@v2
-        with:
-          # only main saves (see `on:`); pull requests restore main's cache
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      # The cross gcc because this runner is x86-64 and a `.a64` fixture
-      # has to be AArch64; qemu because several of them are executed.
-      - run: |
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y clang \
-            gcc-aarch64-linux-gnu g++-aarch64-linux-gnu qemu-user-static
-      - run: ./scripts/toolkit/build-fixtures.sh
-      - run: cargo build --release
-      - run: ./scripts/toolkit/check-determinism.sh
-
   # G8: what the analysis FOUND, against the floors in benchmarks/reverse-engineering/toolkit/bench-budget.json.
   #
   # Not a benchmark, and deliberately not run as one. Recall against the symbol
@@ -584,11 +559,11 @@ jobs:
   #
   # One run per binary for the same reason: the fastest of three exists to beat
   # down timing noise, and there is no timing to beat down.
-  recall:
+  toolkit-gates:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       # The AArch64 std, for the Rust fixture: `build-fixtures.sh` builds it
@@ -607,11 +582,14 @@ jobs:
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y clang binutils \
             gcc-aarch64-linux-gnu g++-aarch64-linux-gnu qemu-user-static
       - run: ./scripts/toolkit/build-fixtures.sh
-      # Release, like determinism above: the recall numbers have to come from
-      # the code path a user runs.
+      # Release: the numbers have to come from the code path a user runs.
       - run: cargo build --release
-      - run: RUNS=1 SKIP=rizin OUT="$GITHUB_WORKSPACE/target/recall.json" ./benchmarks/reverse-engineering/toolkit/compare-tools.sh
-      - run: ./benchmarks/reverse-engineering/toolkit/check-bench-budget.py "$GITHUB_WORKSPACE/target/recall.json" --portable-only --no-timing
+      - name: Determinism (G5)
+        run: ./scripts/toolkit/check-determinism.sh
+      - name: Recall (G8)
+        run: |
+          RUNS=1 SKIP=rizin OUT="$GITHUB_WORKSPACE/target/recall.json" ./benchmarks/reverse-engineering/toolkit/compare-tools.sh
+          ./benchmarks/reverse-engineering/toolkit/check-bench-budget.py "$GITHUB_WORKSPACE/target/recall.json" --portable-only --no-timing
 
   # `install.sh` is what people pipe into a shell, and nothing else in this
   # workflow would notice it rotting: it is not built, not linked and not
@@ -804,7 +782,7 @@ jobs:
   # purpose (`changes`, typed-plan), fails when any job failed or was cancelled.
   ci-ok:
     if: always()
-    needs: [changes, core, thumb-oracles, check, macos, test, determinism, recall, installer, rust-typed]
+    needs: [changes, core, thumb-oracles, check, macos, test, toolkit-gates, installer, rust-typed]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
