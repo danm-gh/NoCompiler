@@ -398,13 +398,12 @@ fn thumb_safe_check_accept_reject_and_prove() {
     nc(
         &[
             "safe",
-            "check",
+            "prove",
             example.to_str().unwrap(),
             "--image",
             elf.to_str().unwrap(),
             "--export-lean",
             &export,
-            "--prove",
             "--ledger",
             &proved_ledger,
         ],
@@ -504,12 +503,11 @@ bx lr
     let report = nc(
         &[
             "safe",
-            "link",
+            "prove",
             &caller,
             &callee,
             "--image",
             &elf,
-            "--prove",
             "--certs",
             "--export-lean",
             &export,
@@ -535,7 +533,7 @@ bx lr
         1,
     );
     std::fs::write(&caller, different).unwrap();
-    let rejected = nc(&["safe", "link", "--target", "thumb", &caller, &callee], 1);
+    let rejected = nc(&["safe", "check", "--target", "thumb", &caller, &callee], 1);
     let diagnostic = String::from_utf8(rejected.stderr).unwrap();
     assert!(diagnostic.contains("multiple signatures for 'inc'"));
 }
@@ -931,7 +929,7 @@ impl SafetyOracle {
         let ledger = self.dir.path("ledger.json");
         let mut args = vec![
             "safe",
-            "check",
+            "prove",
             &source,
             "--target",
             self.target,
@@ -943,7 +941,6 @@ impl SafetyOracle {
             &ledger,
             "--lean-dir",
             self.lean.to_str().unwrap(),
-            "--prove",
         ];
         if certs {
             args.push("--certs");
