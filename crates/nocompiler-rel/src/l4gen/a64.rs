@@ -728,6 +728,157 @@ rcases hm with {rcases_d} <;> decide) (fun j hj => by\n\
     fn multi_entry_term(&self, entry_term: &str) -> String {
         format!("fun l hr hl hpc => ({entry_term}) l hr hl.2 hpc")
     }
+
+    fn static_succs(&self, text: &Text, pc: u64) -> Option<(u64, Vec<u64>)> {
+        let w = text.get(pc, 4)?;
+        let insn = decode_word(w, Addr(pc))?;
+        let mut out = Vec::new();
+        match insn.flow {
+            Flow::Next | Flow::Syscall | Flow::IndirectCall => out.push(pc + 4),
+            Flow::Branch(Addr(t)) => out.push(t),
+            Flow::CondBranch(Addr(t)) => {
+                out.push(pc + 4);
+                out.push(t);
+            }
+            Flow::Call(Addr(t)) => {
+                out.push(pc + 4);
+                out.push(t);
+            }
+            Flow::Return | Flow::IndirectBranch | Flow::Trap => {}
+        }
+        Some((4, out))
+    }
+
+    fn max_jump_range(&self) -> u64 {
+        0x0800_0000
+    }
+
+    fn encode_jump(&self, from: u64, to: u64) -> Result<Vec<u8>, String> {
+        let diff = to as i128 - from as i128;
+        if diff % 4 != 0 {
+            return Err(format!(
+                "AArch64 branch target {} from {} is not 4-aligned",
+                hex(to),
+                hex(from)
+            ));
+        }
+        if !(-(0x0800_0000i128)..0x0800_0000i128).contains(&diff) {
+            return Err(format!(
+                "AArch64 branch target {} is out of ±128 MiB range from {}",
+                hex(to),
+                hex(from)
+            ));
+        }
+        let imm26 = ((diff >> 2) as i32 as u32) & 0x03ff_ffff;
+        let w = 0x1400_0000u32 | imm26;
+        match decode_word(w, Addr(from)) {
+            Some(insn) if matches!(insn.flow, Flow::Branch(Addr(t)) if t == to) => {
+                Ok(w.to_le_bytes().to_vec())
+            }
+            other => Err(format!(
+                "internal error: encoded AArch64 branch {w:#010x} decoded to {other:?}"
+            )),
+        }
+    }
+
+    fn nop_pad(&self, bytes: u64) -> Result<Vec<u8>, String> {
+        if bytes % 4 != 0 {
+            return Err(format!("AArch64 NOP pad length {bytes} is not 4-aligned"));
+        }
+        let mut out = Vec::with_capacity(bytes as usize);
+        for _ in 0..(bytes / 4) {
+            out.extend_from_slice(&0xd503_201fu32.to_le_bytes()); // nop
+        }
+        Ok(out)
+    }
+
+    fn displaced_prefix(
+        &self,
+        text: &Text,
+        slot_lo: u64,
+        slot_hi: u64,
+        min_bytes: u64,
+    ) -> Result<(u64, Vec<u8>), String> {
+        let need = min_bytes.div_ceil(4) * 4;
+        if slot_lo + need > slot_hi {
+            return Err(format!(
+                "slot [{}, {}) is too small for hot-patch branch ({need} bytes)",
+                hex(slot_lo),
+                hex(slot_hi)
+            ));
+        }
+        let mut bytes = Vec::with_capacity(need as usize);
+        for pc in (slot_lo..slot_lo + need).step_by(4) {
+            let w = text
+                .get(pc, 4)
+                .ok_or_else(|| format!("{}: truncated displaced prologue", hex(pc)))?;
+            let insn = decode_word(w, Addr(pc))
+                .ok_or_else(|| format!("{}: undecodable displaced word", hex(pc)))?;
+            let pc_rel = !matches!(insn.flow, Flow::Next)
+                || matches!(insn.mnemonic, "adr" | "adrp")
+                || insn
+                    .operands()
+                    .iter()
+                    .any(|op| matches!(op, Operand::Addr(_)));
+            if pc_rel {
+                return Err(format!(
+                    "{}: displaced prologue instruction `{}` is PC-relative or control-flow",
+                    hex(pc),
+                    insn.mnemonic
+                ));
+            }
+            bytes.extend_from_slice(&w.to_le_bytes());
+        }
+        Ok((need, bytes))
+    }
+
+    fn precheck_placement(&self, text: &Text, place_lo: u64, place_hi: u64) -> Vec<String> {
+        let in_place = |x: u64| place_lo <= x && x < place_hi;
+        let mut problems = Vec::new();
+        for pc in (text.base..text.base + text.size).step_by(4) {
+            if in_place(pc) {
+                continue;
+            }
+            let Some(w) = text.get(pc, 4) else {
+                continue;
+            };
+            let Some(insn) = decode_word(w, Addr(pc)) else {
+                continue;
+            };
+            match insn.flow {
+                Flow::Next => {
+                    if in_place(pc + 4) {
+                        problems.push(format!("{}: falls through into placement", hex(pc)));
+                    }
+                }
+                Flow::CondBranch(Addr(t)) => {
+                    if in_place(pc + 4) {
+                        problems.push(format!("{}: falls through into placement", hex(pc)));
+                    }
+                    if in_place(t) {
+                        problems.push(format!("{}: static branch into placement", hex(pc)));
+                    }
+                }
+                Flow::Branch(Addr(t)) | Flow::Call(Addr(t)) => {
+                    if in_place(t) {
+                        problems.push(format!("{}: static jump/call into placement", hex(pc)));
+                    }
+                }
+                Flow::IndirectBranch | Flow::IndirectCall | Flow::Return | Flow::Trap | Flow::Syscall => {}
+            }
+            if !addr_ok_a64(text, place_lo, pc) {
+                problems.push(format!(
+                    "{}: adr/adrp pair may materialize placement",
+                    hex(pc)
+                ));
+            }
+        }
+        problems
+    }
+
+    fn oop_ns(&self) -> &'static str {
+        "NoCompiler.Rel.ReplaceMixedOutOfPlaceA64"
+    }
 }
 
 #[cfg(test)]

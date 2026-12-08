@@ -215,6 +215,28 @@ pub(crate) trait L4Isa: Sync {
     fn multi_entry_term(&self, entry_term: &str) -> String {
         entry_term.to_owned()
     }
+    /// Instruction byte width and static successor PCs at `pc` (for dead-code reachability).
+    fn static_succs(&self, text: &Text, pc: u64) -> Option<(u64, Vec<u64>)>;
+    /// Maximum signed byte distance of a single-instruction unconditional jump.
+    fn max_jump_range(&self) -> u64;
+    /// Encode a single-instruction unconditional jump from `from` to `to` (verified by decode).
+    fn encode_jump(&self, from: u64, to: u64) -> Result<Vec<u8>, String>;
+    /// Encode `bytes` of NOP padding (for aligning a hot-patch entry jump over a wider prefix).
+    fn nop_pad(&self, bytes: u64) -> Result<Vec<u8>, String>;
+    /// Extract a position-independent instruction prefix of at least `min_bytes` starting at
+    /// `slot_lo` (within `[slot_lo, slot_hi)`), returning `(displaced_len, bytes)`.
+    fn displaced_prefix(
+        &self,
+        text: &Text,
+        slot_lo: u64,
+        slot_hi: u64,
+        min_bytes: u64,
+    ) -> Result<(u64, Vec<u8>), String>;
+    /// Check that `[place_lo, place_hi)` has no static entries or address materializations from
+    /// outside `[place_lo, place_hi)` (ignoring the dead bytes inside `[place_lo, place_hi)`).
+    fn precheck_placement(&self, text: &Text, place_lo: u64, place_hi: u64) -> Vec<String>;
+    /// Lean namespace holding `bindJumpB` / `typedSegOutOfPlace` for this ISA.
+    fn oop_ns(&self) -> &'static str;
 }
 
 /// Select the [`L4Isa`] implementation for an ELF `e_machine` value.

@@ -25,6 +25,7 @@ mod deadstack;
 mod deadx;
 pub(crate) mod export;
 pub(crate) mod isa;
+pub(crate) mod place;
 mod rv64;
 /// Text bytes per kernel walk (`walkT`) of the control-flow and immediate-pair scans. A walk's
 /// memory grows with its chunk: 0xc000 bytes peaked at 8.8 GB (Person.Addr, benchmarks/optimization/person), 0x3000
