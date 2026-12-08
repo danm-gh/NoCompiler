@@ -1,89 +1,29 @@
 # Statement audit
 
-Every public end-to-end theorem is listed in [`statements.toml`](statements.toml) with each of
-its hypotheses: name, Lean type, category, and where it comes from. CI (`rel-tests` job, part of
-`core`; step "Statement audit") reads the statements Lean actually elaborated and fails when they and the
-file disagree, or when a hypothesis is not allowed.
+A theorem is only as good as its statement: a hypothesis that quietly assumes what the checker should establish would make it vacuous. The statement audit lists every public end-to-end theorem in [`statements.toml`](statements.toml) with each hypothesis's name, Lean type, category and source, and CI fails when the theorems Lean actually elaborated disagree with the file or when a hypothesis is in a forbidden category.
 
-## Categories (plan v4 §1 rule 6)
+## Categories
 
 | Category | Allowed | Meaning |
 |---|---|---|
-| `input-contract` | yes | public input contract: what the caller must meet (entry state, the signature precondition, valid buffers, callee contracts) |
-| `environment` | yes | explicit environment assumption (syscall model, coupled inputs) |
-| `l2-relocation` | yes, stated | run-time relocation assumption of an L2 theorem |
-| `certificate-check` | yes | a Boolean check `… = true` of a certificate; a library theorem takes it as a hypothesis and the generated instance discharges it by `decide +kernel` |
-| `forbidden-checker-internal` | **no** | a property the checker is supposed to establish (indirect targets, frames, loop facts): derive it from a certificate or reject |
+| `input-contract` | yes | what the caller must meet: entry state, signature precondition, valid buffers, callee contracts |
+| `environment` | yes | an explicit environment assumption: system-call model, coupled inputs |
+| `l2-relocation` | yes, stated | a run-time relocation assumption of a deployment theorem |
+| `certificate-check` | yes | a Boolean check `… = true` of a certificate; the generated instance discharges it by evaluation |
+| `forbidden-checker-internal` | **no** | a property the checker is supposed to establish (indirect targets, frames, loop facts) |
 | `forbidden-restated-conclusion` | **no** | a restatement of the conclusion |
 
-Only proposition binders count as hypotheses; data binders (`T`, `s`, `a`) are universally
-quantified variables.
+Only proposition binders count as hypotheses; data binders are universally quantified variables. These categories are the audit's; a proof report groups the same hypotheses into the coarser kinds of [trust.md](../trust.md).
 
 ## What the audit checks
 
-`nocompiler-audit statements` (crate `crates/nocompiler-audit`) runs
-`lean/scripts/statements.lean` on each listed module (the module must be built) and fails when
-
-* a listed theorem does not exist;
-* its hypotheses (names, order, types) differ from the file;
-* a hypothesis is in a forbidden or unknown category, or has no source;
-* a `certificate-check` hypothesis is not of the form `… = true`;
-* a hypothesis's type equals the conclusion or one of its top-level conjuncts (whatever its
-  listed category);
-* a hypothesis's type is headed by a constant in `policy.checker_internal_heads` (properties a
-  checker establishes, such as `PartialEquiv` or `Exec`);
-* for a theorem the CLI generates per input (`template = …`): the statement in the checked-in
-  instance differs from the generator's template, so the instance no longer witnesses what the
-  tool emits.
-
-Types are compared as Lean pretty-prints them with full names; whitespace is not significant.
+The audit fails when a listed theorem does not exist; when its hypotheses (names, order, types as Lean pretty-prints them) differ from the file; when a hypothesis is in a forbidden or unknown category or has no source; when a `certificate-check` hypothesis is not of the form `… = true`; when a hypothesis's type equals the conclusion or one of its conjuncts; when a hypothesis is headed by a checker-internal constant (such as `PartialEquiv` or `Exec`); and, for a theorem the CLI generates per input, when the checked-in instance differs from the generator's template, so that it no longer witnesses what the tool emits. Templates no checked-in instance witnesses are printed as `not covered:`.
 
 ## Adding or changing a public theorem
 
 1. Build its module: `nc-lean lake build <Module>` (in `lean/`).
 2. Print a skeleton: `cargo run --release -p nocompiler-audit -- skeleton <Module> <Theorem>…`
-   (from the repository root).
-3. Paste it into `statements.toml`; fill `about`, and each hypothesis's `category` and `source`
-   (the caller, the environment, or the certificate that discharges it).
-4. Run the audit: `cargo run --release -p nocompiler-audit -- statements`.
+3. Paste it into `statements.toml`; fill `about`, and each hypothesis's `category` and `source` (the caller, the environment, or the certificate that discharges it).
+4. Run the audit: `cargo run --release -p nocompiler-audit -- statements` (another file with `--file`).
 
-A theorem that the CLI emits per input (e.g. `nocompiler verify`'s `verified_replacement`) is
-audited through a checked-in instance generated by the CLI on a toy input, with `template`
-pointing at the generator source; regenerate the instance when the template changes.
-
-A PR that changes a listed statement changes this file in the same PR, and the PR body says why
-each changed hypothesis is in its category.
-
-## Not yet covered
-
-The audit prints `not covered:` for every template of a listed name in a listed generator file
-that no checked-in instance witnesses. Not covered today:
-
-* the DAG-mode `total_equiv` of `nocompiler-rel prove` (prove.rs, `safe_thms`, the shared-graph checker; its instances use `native_decide`);
-* the AArch64 rel theorems (`crates/nocompiler-rel/src/a64.rs`: `total_equiv`,
-  `total_equiv_left`, with `A64.Mapped` and `A64.Protected` hypotheses to be categorized);
-* typed safety theorems emitted by `nocompiler safe … --export-lean` (`Fn.check_sound`
-  instances) and the ARMv7E-M rel theorems;
-* the full L4 theorem (an L3 result composed with the L4 entry, P1-A). The L4 entry
-  `Linux.coupled_initial` (coupled execve handoffs) is listed, and so is the first composed example,
-  `RelTests.L4Main.l4_main`. Its L3 part still starts both programs in the left process's state.
-  `RelTests.L4InPlace.l4_inplace` starts each program in its own process's state (in-place zone).
-  It is conditional: H-total, H-entry, H-sp and H-dyn are program properties of the original.
-  person (requant replaced in place by the fast candidate, mixed-width RV64, real 1 MB ELF):
-  `Person.L4FastFull.person_l4_fast_full`, in the `PersonProof` library
-  (benchmarks/optimization/person, not a default target). Its hypotheses are listed in
-  `benchmarks/optimization/person/statements.toml`, audited with `--file` after `lake build
-  PersonProof` (CI builds neither). What remains is original-program obligations (H-safe,
-  H-term, H-dyn, H-call, H-callsp, H-sp, H-miss-rest, H-sysmiss, H-deadjump), the input
-  precondition H-pre and the environment assumption `EnvLocal E linuxFoot`.
-  `RelTests.ReplaceMixedSafe.safe_term` derives H-safe and H-term from the typed check for a typed
-  original.
-
-L2 is covered by `RelTests.VerifyL2` (RV64 `ET_EXEC`) and `RelTests.VerifyL2A64` (dynamically
-linked AArch64 PIE). These are instances of `nocompiler verify` on `examples/deploy`, generated by
-`crates/nocompiler-rel/src/deploy.rs`. That file assembles the statement per ISA from format
-strings, so they carry no `template` drift check: regenerate them when `deploy.rs` changes.
-
-The first L3 theorem, the toy `RelTests.ReplaceRV64.replace_loop`, is listed. `verify --in-place`
-is covered by `RelTests.VerifyInPlace` (`in_place`, no hypothesis), and `Elf.sameOutside_sound` and
-`Linux.coupled_inplace` are listed.
+A theorem the CLI emits per input is audited through a checked-in instance generated on a toy input, with `template` pointing at the generator; regenerate the instance when the template changes. A change to a listed statement changes `statements.toml` in the same PR, and the PR says why each changed hypothesis is in its category.
