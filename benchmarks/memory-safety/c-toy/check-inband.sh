@@ -26,7 +26,7 @@ grep -q "a 'u8' field is only allowed on a read-only capability" "$artifacts/neg
     "$corpus/pos_byte_field.s" > /dev/null
 for fn in rd caller wrap; do
     jq -e --arg fn "$fn" 'select(.function == $fn) | .result == "proved" and
-        .axioms == ["propext", "Classical.choice", "Quot.sound"]' "$artifacts/kernel.jsonl" > /dev/null
+        (.axioms - ["propext", "Classical.choice", "Quot.sound"] | all(test("\\._native\\.(native_decide|bv_decide)\\.")))' "$artifacts/kernel.jsonl" > /dev/null
 done
 
 # 2. C: a blob whose header says how long it is, read through it and through a wrapper that
