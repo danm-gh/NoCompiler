@@ -53,6 +53,8 @@ fn a64_corpus_proves() {
             .lines()
             .filter_map(|l| l.strip_prefix("#: extern fn "))
             .filter_map(|l| l.split_whitespace().next())
+            // one the file defines itself (pos_tail_panic's panic stub) needs no stub
+            .filter(|e| !src.lines().any(|l| l.trim() == format!("{e}:")))
             .collect();
         let mut objs = vec![obj.clone()];
         if !externs.is_empty() {
