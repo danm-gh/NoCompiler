@@ -187,6 +187,8 @@ pub enum ValOp {
     AndImm { rn: XReg, mask: u64, w32: bool },
     /// `mvn xd, xm` (`orn` from the zero register, no shift): the complement.
     Not { rm: XReg },
+    /// `orr rd, rn, rm` of two registers (`rn` not the zero register, no shift).
+    Or { rn: XReg, rm: XReg, w32: bool },
     /// `madd`/`msub` (`mul`, `mneg`: `ra` the zero register).
     Madd {
         rn: XReg,
@@ -271,6 +273,14 @@ fn val_ins(mn: &str, ops: &[String]) -> Option<Ins> {
         ("orr", 2, 1) if rs[1] == XReg::Zr && shift.is_none() => Some(Ins::Val {
             rd,
             op: ValOp::Const(width(imms_[0] as u64)),
+        }),
+        ("orr", 3, 0) if rs[1] != XReg::Zr && shift.is_none() => Some(Ins::Val {
+            rd,
+            op: ValOp::Or {
+                rn: rs[1],
+                rm: rs[2],
+                w32,
+            },
         }),
         ("and", 2, 1) if shift.is_none() => Some(Ins::Val {
             rd,

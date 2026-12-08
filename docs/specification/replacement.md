@@ -74,9 +74,9 @@ that is, both ELF files load and the candidate process refines the original proc
 
 Termination and safety of the original are split: `Exec step inD ⊤ s0 ↔ FaultFreeS ∧ TermS` (`exec_iff_safe_term`). For a typed original both follow from its typed certificate; for an untyped one (e.g. linked against glibc) they stay hypotheses.
 
-Discharged by checks, so they never appear in the public theorem: the region theorems; the binding of the candidate's words in the patched image and `SameOutside`; the strict CFI scan (every 2-aligned pc outside a region has no static successor inside it, which with H-dyn gives "regions are entered only at their entry", `cfiHyp_of_scan`); the region entry checks (region words keep `ra` and `sp`, return only by `ret`, make no `ecall`); the dead map and stack map; the address-taken scan (no data word, relocation or immediate pair computes a region's entry except the listed call sites), which supports H-call. These checks are Boolean functions over the ELF bytes decided by Lean. The RV64 whole-program route builds them with `decide +kernel`, so its theorem uses the standard axioms only; the deployment routes follow the configured proof mode ([trust.md](../trust.md)).
+Discharged in Lean, so they never appear in the public theorem: the region theorems, the binding of the region words to the ELF bytes and `SameOutside`. The whole-binary image scans are Boolean checks over the ELF bytes: the strict CFI scan (every 2-aligned pc outside a region has no static successor inside it, which with H-dyn gives "regions are entered only at their entry", `cfiHyp_of_scan`); the region checks (region words keep `ra` and `sp`, return only by `ret`, make no `ecall`; the region's exits and return sites keep the observed registers); the call sites; the dead and stack maps; and the address-taken scan (no data word, relocation or immediate pair computes a region's entry except the listed call sites), which supports H-call. By default the Rust tool runs these scans and the theorem keeps them as hypotheses `hscan_*` of kind `checked-by-tool`: they trust the tool, like a checker-accepted verdict. With `--kernel-scans` they are also generated as Lean modules and decided in Lean, and the theorem is instantiated without them. Checks run in the configured proof mode ([trust.md](../trust.md)).
 
-Every remaining hypothesis is reported with its Lean statement and one of five kinds:
+Every remaining hypothesis is reported with its Lean statement and one of six kinds:
 
 | Kind | Hypotheses | Meaning |
 |---|---|---|
@@ -85,6 +85,7 @@ Every remaining hypothesis is reported with its Lean statement and one of five k
 | `environment` | `EnvRegs E linuxFoot linuxRegs` (implies `EnvLocal`) | the kernel's answer to a system call depends only on its argument registers, the trace and the memory the call reads |
 | `original-program-obligation` | H-safe `FaultFreeS`, H-term `TermS`, H-dyn `DynHyp`, H-call `CallHyp`, H-callsp `CallSpHyp`, H-pre `PreHyp`, H-sp `SpHypM`, H-miss-rest `MissRestM`, H-sysmiss `SysMissHyp`, H-sysdead `SysDeadHyp`; with a stack zone also `RetSpHyp`, `SysStackHyp`, `DeadStackReadHyp`, `DeadStackJumpHyp` | properties of the original program's own run |
 | `candidate-obligation` | H-rdz `RdHyp`; a missing hand region proof | properties of the candidate not proved here |
+| `checked-by-tool` | `hscan_cfi`, `hscan_reg`, `hscan_calls`, `hscan_nosys`, and with dead or stack maps `hscan_exits`, `hscan_ret`, `hscan_dead`, `hscan_deadx`, `hscan_stack` | image scans the Rust tool checked; re-checked in Lean with `--kernel-scans` |
 
 The original-program obligations in words:
 

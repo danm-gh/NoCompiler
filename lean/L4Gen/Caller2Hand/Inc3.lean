@@ -1,4 +1,4 @@
-import L4Gen.Caller2R1.Cfi
+import L4Gen.Caller2R1.Elf
 import NoCompiler.Rel.RegionHand
 
 /-!
@@ -15,7 +15,7 @@ open L4Gen.Caller2R1.R
 
 theorem eq (T : Typed.TokEnv) :
     RegionEq codeL codeR (regionDL fnL []) fnL.entry (sigPre fnL T) := by
-  rw [L4Gen.Caller2R1.Cfi.regD]
+  rw [L4Gen.Caller2R1.Elf.region_eq]
   refine regionEq_straight 3 3 fun Z l he _ => ?_
   obtain ⟨hpc, hlive, hret, hral, _⟩ := he
   have hpc' : l.pc = 0x10009c := hpc.trans (by decide)
@@ -29,9 +29,9 @@ theorem eq (T : Typed.TokEnv) :
     have h0 : l.reg Reg.ra + (0 : BitVec 12).signExtend 64 = l.reg Reg.ra := by
       simp
     rw [h0]; exact NoCompiler.Typed.and_not_one_of_aligned _ hral
-  have hin : ∀ (s : State) (p : Word), s.exit = none → s.pc = p → Shared.Dom.mem Caller2R1.Cfi.D p →
-      inDom Caller2R1.Cfi.D s := fun s p hx hp hm => ⟨hp ▸ hm, hx⟩
-  have hout : ¬ inDom Caller2R1.Cfi.D ((l.setReg 10 (l.reg 10 + 3)).setPc (l.reg 1)) :=
+  have hin : ∀ (s : State) (p : Word), s.exit = none → s.pc = p → Shared.Dom.mem ([(0x10009c, 12)] : Dom) p →
+      inDom ([(0x10009c, 12)] : Dom) s := fun s p hx hp hm => ⟨hp ▸ hm, hx⟩
+  have hout : ¬ inDom ([(0x10009c, 12)] : Dom) ((l.setReg 10 (l.reg 10 + 3)).setPc (l.reg 1)) :=
     fun h => hret h.1
   refine ⟨(l.setReg 10 (l.reg 10 + 3)).setPc (l.reg 1), ?_, ?_⟩
   · rw [straight_bind (hin l _ hlive hpc' (by decide)) (hpc' ▸ i0) rfl]

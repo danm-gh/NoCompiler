@@ -187,6 +187,7 @@ nocompiler equiv export ORIG.elf CAND.s --function F                 # the Lean 
 | `--in-place` | two ELF files that differ only inside the replaced code (checked outside it) |
 | `--certificate MODULE` | a built Lean module with the replacement certificate (AArch64, Thumb-2) |
 | `--name NAME`, `--keep DIR`, `--overwrite` | name of the generated Lean modules; keep generated files; replace existing ones |
+| `--kernel-scans` | also generate the whole-binary image scans as Lean modules and decide them in Lean (default: checked by the tool, kept as `checked-by-tool` hypotheses) |
 
 ```mermaid
 flowchart TD
@@ -204,7 +205,7 @@ The JSON report has:
 - `scope`: `function` (two functions, from sources or bound to linked ELFs), `region` (a replaced region in its unchanged context), `program` (the run of the whole linked program) or `deployment` (from launch or reset to exit, under the start-up model);
 - `property`: `equivalence` or `refinement`;
 - `route`: `region-replacement` (one RV64 function, launch to exit), `multi-region`, `certificate` (AArch64, Thumb-2), `elf-binding` (two functions bound to the files), `in-place`, `typed-replacement` (two typed RV64 functions);
-- `assumptions`: what the theorem still assumes, each `{name, kind, statement}`; `kind` is `input-precondition`, `deployment`, `environment`, `original-program-obligation` or `candidate-obligation` ([the classes](../specification/replacement.md)), and `statement` is the Lean hypothesis;
+- `assumptions`: what the theorem still assumes, each `{name, kind, statement}`; `kind` is `input-precondition`, `deployment`, `environment`, `original-program-obligation`, `candidate-obligation` or `checked-by-tool` ([the classes](../specification/replacement.md)), and `statement` is the Lean hypothesis;
 - `status`: `proved`, `generated` (`equiv export`), or a failure status (`invalid-input`, `not-established`, `unsupported`, …).
 
 On the `typed-replacement` route (two typed RV64 functions with total signatures) the theorem `RelCheck.verified_replacement` assumes only the original's entry condition and gives: the candidate's precondition holds; both runs finish and all finished runs agree; the candidate runs under the original's permissions and meets the original's postcondition. The proof is about the decoded words of the selected symbols; the CLI hashes those bytes and re-checks them before reporting success. Relinking, deployment and the loader are out of scope.

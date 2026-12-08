@@ -80,12 +80,13 @@ What a theorem cannot prove it states as hypotheses, and the report lists each o
 | `environment` | the system the process runs in | the kernel's answer depends only on what a call reads; one thread, no signals, no MMIO |
 | `original-program-obligation` | a property of the original program's own run, not proved here | it never faults, it terminates, it never jumps into a replaced region except at its entry |
 | `candidate-obligation` | a property of the candidate not proved here | the bytes it reads miss the replaced region |
+| `checked-by-tool` | a Boolean check over the ELF bytes that the Rust tool ran instead of Lean | the whole-binary image scans of a replacement (CFI, call sites, region words, dead maps); `--kernel-scans` decides them in Lean instead |
 
-Obligations about the programs (the last two) can be discharged by further proofs, for example from a typed certificate of the original; the others are assumptions about the world. [replacement.md](specification/replacement.md) lists the hypotheses of whole-program theorems in detail.
+Obligations about the programs (`original-program-obligation`, `candidate-obligation`) can be discharged by further proofs, for example from a typed certificate of the original; `checked-by-tool` hypotheses can be re-checked in Lean; the rest are assumptions about the world. [replacement.md](specification/replacement.md) lists the hypotheses of whole-program theorems in detail.
 
 ## Known gaps
 
-- Checker-accepted results trust the Rust implementation.
+- Checker-accepted results trust the Rust implementation, and so do `checked-by-tool` hypotheses (image scans of whole-program replacement, unless `--kernel-scans`).
 - The ISA semantics are tested against QEMU, Sail and LLVM, not proved equal to an official specification.
 - That the processor implements the model (and the ISA extensions used) is outside NoCompiler.
 - AArch64 and Thumb-2: no exceptions, interrupts or MMIO. The AArch64 model accepts unaligned ordinary loads and stores ([memory-safety.md](specification/memory-safety.md)).

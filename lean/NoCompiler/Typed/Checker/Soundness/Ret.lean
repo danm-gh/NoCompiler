@@ -17,37 +17,6 @@ theorem and_not_one_of_aligned (x : Word) (h : x.toNat % 4 = 0) : x &&& ~~~1#64 
     omega
   · simp [BitVec.getLsbD_one, h0]
 
-/-- A capability's meaning depends only on the variables it mentions. -/
-theorem Cap.congr_vars {ι ι' : Val} {F : TokFp} {c : Cap} (h : ∀ x ∈ c.vars, ι x = ι' x) :
-    (∀ x, c.fp ι F x ↔ c.fp ι' F x) ∧ (∀ m, c.valid T ι F m ↔ c.valid T ι' F m) := by
-  have hg : c.guard.eval ι = c.guard.eval ι' :=
-    Constr.eval_congr _ (fun x hx => h x (by simp [Cap.vars, hx]))
-  cases hk : c.kind with
-  | token t =>
-    refine ⟨fun x => ?_, fun m => ?_⟩
-    · simp [Cap.fp, Cap.regions, hk, hg]
-    · simp [Cap.valid, hk, Constr.holds, hg]
-  | bytes b =>
-    have hv : ∀ x, x ∈ b.base.vars ++ b.len.vars ++ b.fields.flatMap (·.ty.vars) → ι x = ι' x := by
-      intro x hx; apply h; simp only [Cap.vars, hk, List.mem_append]; exact .inr (by simpa only [List.mem_append] using hx)
-    have hb := IExpr.eval_congr b.base (fun x hx => hv x (by simp [hx]))
-    have hl := IExpr.eval_congr b.len (fun x hx => hv x (by simp [hx]))
-    have hf : ∀ fd ∈ b.fields, ∀ x ∈ fd.ty.vars, ι x = ι' x := by
-      intro fd hfd x hx; apply hv
-      simp only [List.mem_append, List.mem_flatMap]; exact .inr ⟨fd, hfd, hx⟩
-    refine ⟨fun x => ?_, fun m => ?_⟩
-    · simp [Cap.fp, Cap.regions, hk, hg, BytesCap.region, hb, hl]
-    · simp only [Cap.valid, hk, Constr.holds, hg, hb, hl]
-      constructor
-      · intro hv' hg'
-        obtain ⟨a, b', c', d, u⟩ := hv' hg'
-        refine ⟨a, b', c', fun fd hfd => ?_, fun hh => by simpa [BytesCap.region, hb, hl] using u hh⟩
-        exact field_holds_congr hb hl (IExpr.eval_congr _ (hf fd hfd)) (d fd hfd)
-      · intro hv' hg'
-        obtain ⟨a, b', c', d, u⟩ := hv' hg'
-        refine ⟨a, b', c', fun fd hfd => ?_, fun hh => by simpa [BytesCap.region, hb, hl] using u hh⟩
-        exact field_holds_congr hb.symm hl.symm (IExpr.eval_congr _ (hf fd hfd)).symm (d fd hfd)
-
 theorem mem_zipIdx_of {α : Type} {l : List α} {i : Nat} (h : i < l.length) : (l[i], i) ∈ l.zipIdx :=
   List.mem_zipIdx_iff_getElem?.2 (by simp [h])
 
@@ -74,36 +43,6 @@ theorem Fn.kept_reg_sound {S : STy} {s : State} {ι : Val} {F : TokFp}
       rw [hI.prot x (f.regVar_prot hxm), hι0r r x hxm]
     exact h3.word_eq h4
   · cases h
-
-theorem Cap.fp_bytes_F {c : Cap} {b : BytesCap} (hk : c.kind = .bytes b) (ι : Val) (F F' : TokFp) :
-    c.fp ι F = c.fp ι F' := by
-  unfold Cap.fp Cap.regions; rw [hk]
-
-theorem nodup_getElem_inj {α : Type} {l : List α} (h : l.Nodup) {i j : Nat} (hi : i < l.length)
-    (hj : j < l.length) (e : l[i] = l[j]) : i = j := by
-  induction l generalizing i j with
-  | nil => simp at hi
-  | cons a r ih =>
-    rw [List.nodup_cons] at h
-    cases i with
-    | zero =>
-      cases j with
-      | zero => rfl
-      | succ j => simp at e; exact absurd (e ▸ List.getElem_mem _) h.1
-    | succ i =>
-      cases j with
-      | zero => simp at e; exact absurd (e ▸ List.getElem_mem _) h.1
-      | succ j => simp at e; exact congrArg (· + 1) (ih h.2 (by simpa using hi) (by simpa using hj) e)
-
-theorem Borrow.exitCap_fp (b : Borrow) (ι : Val) (F : TokFp) : b.exitCap.fp ι F = b.cap.fp ι F := by
-  unfold Borrow.exitCap
-  split
-  · rename_i x hx
-    funext y
-    unfold Cap.fp Cap.regions
-    simp only [hx]
-    rfl
-  · rfl
 
 theorem Fn.giveFrom_spec {S : STy} {θ : Subst} : ∀ {gcs : List Cap} {used : List Nat} {hs : List HCap},
     f.giveFrom S θ gcs used = some hs → hs.length = gcs.length ∧

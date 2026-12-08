@@ -87,6 +87,12 @@ globs = ["RelTests.+"]
 name = "L4Gen"
 globs = ["L4Gen.+"]
 
+# Opt-in kernel image scans (CFI, address-taken, entry, sys, dead map) for `L4Gen` instances;
+# not imported by `L4Gen.<NAME>.Main`: build with `lake build L4GenScan.<NAME>.Scan` (`--kernel-scans`).
+[[lean_lib]]
+name = "L4GenScan"
+globs = ["L4GenScan.+"]
+
 # Functional proofs on top of the type check (not part of the core library).
 [[lean_lib]]
 name = "Examples"
@@ -137,10 +143,19 @@ globs = ["UnzipBind.+"]
 
 # The person detection proofs (benchmarks/optimization/person/README.md): person-orig with requant
 # replaced in place by the fast candidate, `Person.L4FastFull.person_l4_fast_full`. Not a default
-# target (it reads the 1 MB ELF; the image scans take minutes): `lake build PersonProof`, or one module,
+# target (it reads the 1 MB ELF; the image scans are in PersonScan): `lake build PersonProof`, or one module,
 # e.g. `lake build Person.L4FastFull`. Reads examples/deploy/person-orig.elf (`file_tree`).
 [[lean_lib]]
 name = "PersonProof"
 srcDir = "../benchmarks/optimization/person/lean"
 needs = ["@/deployExamples"]
 globs = ["Person.+"]
+
+# The kernel's scans of person-orig's image (CFI, call sites, region, exits, the dead map; ~10 min)
+# that discharge PersonProof's tool-checked hypotheses. Opt-in, not imported by PersonProof:
+# `lake build PersonScan`.
+[[lean_lib]]
+name = "PersonScan"
+srcDir = "../benchmarks/optimization/person/lean"
+needs = ["@/deployExamples"]
+globs = ["PersonScan.+"]

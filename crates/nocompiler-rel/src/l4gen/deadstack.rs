@@ -23,14 +23,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use nocompiler_rv::isa::{IOp, Instr, Reg, decode};
 
-use super::{Text, cjump, upper};
+use super::Text;
+use super::rv64::{cjump, fetch, upper};
 
 /// A window: sorted, disjoint, nonempty half-open `sp`-relative ranges `[s, e)`.
 pub(super) type Window = Vec<(i64, i64)>;
 
 /// The stack map and its exceptions.
 #[derive(Debug, Default, PartialEq)]
-pub(super) struct StackMapX {
+pub(crate) struct StackMapX {
     /// At each pc, the window (nonempty).
     pub map: Vec<(u64, Window)>,
     /// The pcs whose reads the obligation H-deadstack (reads) covers.
@@ -319,7 +320,7 @@ pub(super) fn stack_map(
         if w.iter().any(|&(s, e)| s < -BOUND || e > BOUND) {
             return None;
         }
-        let (len, o) = match text.fetch(pc) {
+        let (len, o) = match fetch(text, pc) {
             None => continue,
             Some((4, x)) => match op32(x)? {
                 Some(o) => (4, o),

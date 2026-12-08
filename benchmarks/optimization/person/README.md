@@ -20,15 +20,28 @@ It is built from:
   … --kernel`, Stage2 split into `RqFastL4{Defs,Tab,Rel}`) with the 12 goals the path checker leaves
   proved by `bv_decide` (`RqGoals`, one tactic `rq_bv` in `RqBv` for all twelve, toolkit `RqTk`;
   named in `examples/rel/goals/requant_fast.lem`);
-- the dead registers: `L4FastDead` (the dead map of `nocompiler equiv l4 … --dead-regs a1,…,a7`,
-  scanned by the kernel in the original outside the region and in the candidate's region);
+- the dead registers: a dead map `K` (the tool's, `nocompiler equiv l4 … --dead-regs a1,…,a7`),
+  with jumps `J` and call sites `C`;
 - the files: `Orig` (person-orig embedded as a tree of 8-byte leaves, read by the kernel only
   where a check needs it), `Parsed` (the ELF headers parse to `Orig.elfL`), `L4FastImg` (the
   patched file, the two images equal outside the region, the initial states);
-- the image checks that discharge hypotheses: `Cfi` (no static successor lands in the region),
-  `Hyps` (requant's words, its 18 call sites, no `ecall` in it), `Addr` (the address-taken scan
-  behind H-call), `L4FastChecks` (no dead-map pc is an `ecall`; the region's exits);
 - `L4Fast.person_l4_fast` (every hypothesis open) and `L4FastFull.person_l4_fast_full`.
+
+The scans of the two images are hypotheses **checked by the tool** (`nocompiler equiv l4`'s Rust
+precheck), the same trust as the tool that produced `K`, `J` and `C`, as H-bind in
+benchmarks/optimization/unzip. They are closed Boolean checks over finite ranges:
+- the CFI scan of the text: no static successor lands in requant's region;
+- requant's 35 words;
+- the call sites `C`;
+- no `ecall` in the region;
+- the region's exits and the return sites of `C` keep the observed registers;
+- no pc of `K` is an `ecall`;
+- `K`'s scans of the original outside the region and of the candidate's region.
+
+The opt-in library `PersonScan` checks them all in the kernel for person's `K` (1,025 pcs), `J`
+(22) and `C` (18): `PersonScan.Final.person_l4_fast_full_kernel` is the theorem without them.
+It is built from `Cfi`, `Hyps`, `Dead`, `Checks` and `Final`. `Addr` (the address-taken scan behind
+H-call) is not used by the theorem.
 
 | hypothesis | class |
 | --- | --- |
@@ -39,22 +52,24 @@ It is built from:
 | H-sysmiss: no system call reads requant's code | original-program obligation |
 | H-deadjump: at 22 indirect jumps and returns the target keeps the registers dead | original-program obligation |
 | H-pre: at every entry of requant, `x`, `m` ∈ int32, `s` ∈ [−31, 31] | input precondition |
+| the image scans (9, above) | checked by the tool; by the kernel in `PersonScan` |
 | `EnvLocal E linuxFoot`: the kernel's answer depends only on the call's registers, trace and footprint | environment |
 
 The hypotheses' exact Lean statements are audited in `statements.toml` here (below).
 
 ## Building
 
-Files in `lean/` (library `PersonProof`, not a default target):
+Files in `lean/` (libraries `PersonProof` and `PersonScan`, not default targets):
 
 ```
-cd lean && lake build PersonProof
+cd lean && lake build PersonProof     # the theorem; under a minute
+cd lean && lake build PersonScan      # optional: the image scans by the kernel, ~13 min
 ```
 
-Build one module at a time if memory is short (`lake build Person.RqFastL4Rel`, then the next):
-a `lake build` of a module rebuilds its outdated dependencies in parallel. Times on one core, each
-module under 8 GB: `Cfi` ~3 min, `L4FastDead` ~2 min, the rest seconds to a minute (the region's
-path check `RqFastL4Rel` ~1 s by `native_decide`; ~25 min in the kernel).
+Build one module at a time if memory is short: a `lake build` of a module rebuilds its outdated
+dependencies in parallel. Every `PersonProof` module takes seconds (the region's path check
+`RqFastL4Rel` ~1 s by `native_decide`; ~25 min in the kernel). `PersonScan`, on one core, each
+module under 8 GB: `Addr` ~7 min, `Cfi` ~3 min, `Dead` ~2 min.
 
 `examples/rel/goals/requant_fast.lean` (the hand goals for `--lemmas … --lean-check`) imports the
 goal module: build it first (`lake build Person.RqGoals`). These goals use `bv_decide`, so
@@ -82,5 +97,6 @@ CI builds neither this library nor its audit (the default targets and `lake buil
 include it). Run locally:
 - `cargo run --release -p nocompiler-audit -- statements --file benchmarks/optimization/person/statements.toml`
   after `lake build PersonProof` (the audit runs Lean on the built module);
-- the kernel negatives are `example`s in `Orig`, `L4FastImg`, `Hyps`, `Addr` (a patch one byte off,
-  the images' words swapped, a fetch inside the region, a call site off by one word).
+- the kernel negatives are `example`s in `Orig` and `L4FastImg` (a patch one byte off, the images'
+  words swapped, a fetch inside the region), and in `PersonScan.Hyps` and `PersonScan.Addr`
+  (a call site off by one word).

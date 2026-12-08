@@ -626,7 +626,7 @@ theorem pcOf_aligned {f : Fn} (h : f.entry.toNat % 4 = 0) (k : Nat) : aligned (f
 def Fn.CalleesWith (f : Fn) (c : Code) (D : Dom) (T : TokEnv)
     (resolved : Word → Sig → Dom → Prop) : Prop :=
   ∀ p ∈ f.callees, ∃ Dg, MeetsFA c Dg p.1 T p.2 ∧ Dg.sub D ∧
-    (∀ j < f.size, ¬ Dg.mem (f.pcOf j)) ∧ resolved p.1 p.2 Dg
+    (∀ j < f.span, ¬ Dg.mem (f.pcOf j)) ∧ resolved p.1 p.2 Dg
 
 abbrev Fn.CalleesOk (f : Fn) (c : Code) (D : Dom) (T : TokEnv) : Prop :=
   f.CalleesWith c D T (fun _ _ _ => True)

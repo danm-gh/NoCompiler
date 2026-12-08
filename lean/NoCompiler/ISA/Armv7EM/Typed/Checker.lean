@@ -1,3 +1,5 @@
+import NoCompiler.Generic.TypedBindings
+import NoCompiler.Generic.TypedAccess
 import NoCompiler.Generic.TypedMemory
 import NoCompiler.Generic.Typed
 import NoCompiler.ISA.Armv7EM.Typed.Sem
@@ -59,10 +61,10 @@ namespace Ty
 def reg (S : Ty) (r : Reg4) : Option IExpr := S.regs.lookup r
 
 def setReg (S : Ty) (r : Reg4) (e : IExpr) : Ty :=
-  { S with regs := (r, e) :: S.regs.filter (fun p => p.1 != r) }
+  { S with regs := Generic.Typed.setBinding S.regs r e }
 
 def dropReg (S : Ty) (r : Reg4) : Ty :=
-  { S with regs := S.regs.filter (fun p => p.1 != r) }
+  { S with regs := Generic.Typed.dropBinding S.regs r }
 
 def addFacts (S : Ty) (ps : List Constr) : Ty :=
   { S with facts := ps ++ S.facts }
@@ -411,8 +413,7 @@ def guardOk (H : List Constr) (b : Typed.Borrow) : Bool :=
     and naturally aligned to `align`. -/
 def capCovers (f : Fn) (S : Ty) (ea : IExpr) (width align : Nat) (needWrite : Bool) : Bool :=
   let H := f.hypsOf S
-  let alignedOk := align ≤ 1 || ent H (.dvd align ea)
-  if !alignedOk then false
+  if !Generic.Typed.alignCheck (ent H) align ea then false
   else f.sig.borrow.any fun b =>
     match b.cap.kind with
     | .bytes bc =>
@@ -425,8 +426,7 @@ def stackCovers (f : Fn) (S : Ty) (ea : IExpr) (width align : Nat) : Bool :=
   | none => false
   | some sp =>
     let H := f.hypsOf S
-    let alignedOk := align ≤ 1 || ent H (.dvd align ea)
-    alignedOk &&
+    Generic.Typed.alignCheck (ent H) align ea &&
     ent H (.le (sp.sub (.lit (Int.ofNat f.sig.stack))) ea) &&
     ent H (.le (ea.add (.lit (Int.ofNat width))) sp)
 

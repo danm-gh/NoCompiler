@@ -167,8 +167,11 @@ pub enum Instr {
         rd: u8,
         set_flags: bool,
         dsp: bool,
-        /// `Some((rn, shift))` for `lsl rd, rn, #shift` when `shift < 32`.
-        lsl_imm: Option<(u8, u8)>,
+        /// `Some((kind, rn, amount))` for `lsl`/`lsr`/`asr rd, rn, #amount` (`lsl` amounts
+        /// `0..32`, `lsr`/`asr` amounts `1..=32`).
+        shift_imm: Option<(ShiftKind, u8, u8)>,
+        /// `udiv`/`sdiv`: the model faults on a zero divisor, so these need a divisor proof.
+        divide: bool,
         /// `Some((rn, mask_bits))` for `and rd, rn, #(2^k - 1)` / `uxtb` / `uxth`.
         zero_mask: Option<(u8, u8)>,
     },
@@ -228,6 +231,56 @@ pub enum Instr {
         /// Initial 8-bit `ITSTATE` value `(first_cond << 4) | mask`.
         it_state: u8,
     },
+    /// `umull`/`smull rdlo, rdhi, rn, rm`: the 64-bit product's two words.
+    MulLong {
+        lo: u8,
+        hi: u8,
+    },
+    /// An instruction in an IT block, executed when `cond` holds (`movhi r0, r3`). Only a
+    /// non-flag-setting `mov` (register or immediate) is accepted.
+    Predicated {
+        cond: Cond,
+        instr: Box<Instr>,
+    },
+}
+
+/// The `ITSTATE` before each instruction an IT block covers (the Lean `Ty.it` of that point),
+/// keyed by instruction index; instructions outside IT blocks have `ITSTATE = 0`.
+pub fn it_states(instrs: &[PInstr]) -> std::collections::BTreeMap<usize, u8> {
+    let mut states = std::collections::BTreeMap::new();
+    for (index, p) in instrs.iter().enumerate() {
+        if let Instr::It { it_state, .. } = p.instr {
+            let mut state = it_state;
+            let mut slot = index + 1;
+            while state & 0xF != 0 && slot <= index + 4 {
+                states.insert(slot, state);
+                state = if state & 0x7 == 0 {
+                    0
+                } else {
+                    (state & 0xE0) | ((state << 1) & 0x1F)
+                };
+                slot += 1;
+            }
+        }
+    }
+    states
+}
+
+/// The conditions of the instructions an IT block covers, from its initial `ITSTATE`
+/// (Armv7-M ARM A7.3: the condition is `ITSTATE[7:4]`; the state advances by shifting
+/// `ITSTATE[4:0]` left until `ITSTATE[2:0]` is zero).
+pub fn it_conditions(it_state: u8) -> Vec<Cond> {
+    let mut state = it_state;
+    let mut conds = Vec::new();
+    while state & 0xF != 0 && conds.len() < 4 {
+        conds.extend(Cond::from_u8(state >> 4));
+        state = if state & 0x7 == 0 {
+            0
+        } else {
+            (state & 0xE0) | ((state << 1) & 0x1F)
+        };
+    }
+    conds
 }
 
 impl Instr {
@@ -242,7 +295,8 @@ impl Instr {
             | Instr::Movt { .. }
             | Instr::Ldrd { .. }
             | Instr::Strd { .. }
-            | Instr::Bl { .. } => 4,
+            | Instr::Bl { .. }
+            | Instr::MulLong { .. } => 4,
             Instr::PureOp { dsp: true, .. } => 4,
             Instr::Load {
                 mode: AddrMode::PreIndex { .. } | AddrMode::PostIndex { .. },
@@ -543,6 +597,27 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
         let (regs, pop_pc) = parse_reg_list(ops[0])?;
         return Ok(Instr::Pop { regs, pop_pc });
     }
+    if (mn == "umull" || mn == "smull") && ops.len() == 4 {
+        let reg = |s: &str| parse_reg(s).ok_or_else(|| format!("bad register '{s}'"));
+        let (lo, hi) = (reg(ops[0])?, reg(ops[1])?);
+        reg(ops[2])?;
+        reg(ops[3])?;
+        return Ok(Instr::MulLong { lo, hi });
+    }
+    if let Some(cond) = mn
+        .strip_prefix("mov")
+        .filter(|suffix| suffix.len() == 2)
+        .and_then(Cond::parse)
+        .filter(|&cond| cond != Cond::Al)
+    {
+        return match parse_instr("mov", rest)? {
+            instr @ (Instr::MovImm { .. } | Instr::MovReg { .. }) => Ok(Instr::Predicated {
+                cond,
+                instr: Box::new(instr),
+            }),
+            _ => Err(format!("unsupported Thumb-2 instruction '{mn_raw} {rest}'")),
+        };
+    }
     if (mn == "mov" || mn == "movs") && ops.len() == 2 {
         let rd = parse_reg(ops[0]).ok_or_else(|| format!("bad register '{}'", ops[0]))?;
         let set_flags = mn == "movs";
@@ -661,9 +736,11 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
         let rt = parse_reg(ops[0]).ok_or_else(|| format!("bad register '{}'", ops[0]))?;
         let mode = parse_addr_mode(&ops[1..])?;
         let (width, align, signed) = match mn {
-            "ldr" | "str" => (4, 1, false),
-            "ldrh" | "strh" => (2, 1, false),
-            "ldrsh" => (2, 1, true),
+            // The Armv7-M model (Lean `Lower/Memory`) faults on an unaligned word or halfword
+            // access, so the checker requires natural alignment, as the Lean checker does.
+            "ldr" | "str" => (4, 4, false),
+            "ldrh" | "strh" => (2, 2, false),
+            "ldrsh" => (2, 2, true),
             "ldrb" | "strb" => (1, 1, false),
             "ldrsb" => (1, 1, true),
             _ => unreachable!(),
@@ -715,6 +792,8 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
             | "mvns"
             | "mul"
             | "muls"
+            | "mla"
+            | "mls"
             | "uxtb"
             | "uxth"
             | "sxtb"
@@ -742,22 +821,25 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
             mn,
             "qadd" | "qsub" | "qdadd" | "qdsub" | "smlabb" | "smlabt" | "smlatb" | "smlatt"
         );
-        let lsl_imm = if matches!(mn, "lsl" | "lsls") {
-            match ops.as_slice() {
-                [_, rn, imm] => parse_reg(rn).zip(
-                    parse_imm(imm)
-                        .and_then(|v| u8::try_from(v).ok())
-                        .filter(|&v| v < 32),
-                ),
-                [_, imm] => parse_imm(imm)
-                    .and_then(|v| u8::try_from(v).ok())
-                    .filter(|&v| v < 32)
-                    .map(|s| (rd, s)),
-                _ => None,
-            }
-        } else {
-            None
+        let shift_kind = match mn {
+            "lsl" | "lsls" => Some(ShiftKind::Lsl),
+            "lsr" | "lsrs" => Some(ShiftKind::Lsr),
+            "asr" | "asrs" => Some(ShiftKind::Asr),
+            _ => None,
         };
+        let shift_imm = shift_kind.and_then(|kind| {
+            let (rn, imm) = match ops.as_slice() {
+                [_, rn, imm] => (parse_reg(rn)?, *imm),
+                [_, imm] => (rd, *imm),
+                _ => return None,
+            };
+            let amount = parse_imm(imm).and_then(|v| u8::try_from(v).ok())?;
+            let ok = match kind {
+                ShiftKind::Lsl => amount < 32,
+                _ => (1..=32).contains(&amount),
+            };
+            ok.then_some((kind, rn, amount))
+        });
         let zero_mask = match mn {
             "uxtb" if ops.len() == 2 => parse_reg(ops[1]).map(|rn| (rn, 8)),
             "uxth" if ops.len() == 2 => parse_reg(ops[1]).map(|rn| (rn, 16)),
@@ -767,7 +849,8 @@ fn parse_instr(mn_raw: &str, rest: &str) -> Result<Instr, String> {
             rd,
             set_flags,
             dsp,
-            lsl_imm,
+            shift_imm,
+            divide: matches!(mn, "udiv" | "sdiv"),
             zero_mask,
         });
     }

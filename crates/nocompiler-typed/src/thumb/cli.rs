@@ -223,6 +223,7 @@ pub(crate) fn check_sources<'a>(
                 };
                 callees.push(format!("(0x{address:x}#32, sig_{target})"));
             }
+            let it_states = super::parse::it_states(&func.instrs);
             let points = point_table(
                 &mut out,
                 id,
@@ -231,9 +232,14 @@ pub(crate) fn check_sources<'a>(
                     .points
                     .iter()
                     .enumerate()
-                    .filter_map(|(index, point)| point.as_ref().map(|point| (index, point))),
-                |_, point| {
+                    .filter_map(|(index, point)| {
+                        point.as_ref().map(|point| (index, (index, point)))
+                    }),
+                |_, (index, point)| {
                     let registers = lean_bindings(&point.regs);
+                    let it = it_states
+                        .get(&index)
+                        .map_or_else(String::new, |state| format!(", it := 0x{state:02x}#8"));
                     let facts = point
                         .facts
                         .iter()
@@ -252,7 +258,7 @@ pub(crate) fn check_sources<'a>(
                         },
                     );
                     format!(
-                        "{{ regs := {registers}, facts := [{facts}], slots4 := {slots}, flags := {flags} }}"
+                        "{{ regs := {registers}, facts := [{facts}], slots4 := {slots}, flags := {flags}{it} }}"
                     )
                 },
             );

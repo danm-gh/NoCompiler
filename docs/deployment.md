@@ -116,7 +116,7 @@ A report lists each remaining hypothesis with one of five kinds; the deployment 
 | `environment` | the system-call (SVC) handler keeps the system-call contract | assumption ([trust.md](trust.md)) |
 | `input-precondition` | the entry function's precondition at the initial state | caller or user |
 
-The other two kinds, `original-program-obligation` and `candidate-obligation`, come from the replacement composition ([specification/replacement.md](specification/replacement.md)). That the processor implements the modelled ISA is part of the trusted base, not a listed hypothesis.
+The other kinds, `original-program-obligation`, `candidate-obligation` and `checked-by-tool`, come from the replacement composition ([specification/replacement.md](specification/replacement.md)). That the processor implements the modelled ISA is part of the trusted base, not a listed hypothesis.
 
 ## Reproducing
 
