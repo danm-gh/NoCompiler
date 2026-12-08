@@ -9,3 +9,6 @@ ld.lld --build-id=none -z max-page-size=4096 -T ../deploy/layout.ld -e _start "$
 # caller2.elf: two replaced functions in one file (nocompiler verify caller2.elf:F,G …).
 clang --target=riscv64-unknown-elf -march=rv64im -mabi=lp64 -mno-relax -c caller2.s -o "$scratch/caller2.o"
 ld.lld --build-id=none -z max-page-size=4096 -T ../deploy/layout.ld -e _start "$scratch/caller2.o" -o caller2.elf
+# caller2_a64.elf: static AArch64 ET_EXEC with two replaced functions (nocompiler verify caller2_a64.elf:inc3,mul5 …).
+clang --target=aarch64-unknown-elf -c caller2_a64.s -o "$scratch/caller2_a64.o"
+ld.lld --build-id=none -z max-page-size=4096 -T ../deploy/layout.ld -e _start "$scratch/caller2_a64.o" -o caller2_a64.elf

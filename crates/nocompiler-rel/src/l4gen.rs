@@ -20,31 +20,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-use nocompiler_rv::isa::{IOp, Instr, Reg, decode};
-
+mod a64;
 mod deadstack;
 mod deadx;
 pub(crate) mod export;
-
-/// All 31 registers, in the order the region certificate lists them.
-/// The registers a caller sees after the call besides the results (RISC-V psABI): the
-/// callee-saved `s0`–`s11`, and `ra`, `sp`, `gp`, `tp`.
-const ABI_KEPT: &str = "ra,sp,gp,tp,s0,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11";
-/// The caller-saved registers (`t0`–`t6`, `a0`–`a7`).
-const CALLER_SAVED: [u8; 15] = [5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17, 28, 29, 30, 31];
-
-/// The result registers of the candidate function's signature (its `out` list, from the typed
-/// parser's structured signature), as numbers; `None` for a register other than `a0`–`a7`, or
-/// when the file does not parse or has no signature for `fname` (then every register is observed).
-fn sig_outs(src: &str, fname: &str) -> Option<Vec<u8>> {
-    let prog = nocompiler_typed::asm::parse(src).ok()?;
-    let (sig, _) = prog.sigs.iter().find(|(s, _)| s.name == fname)?;
-    sig.outs
-        .iter()
-        .map(|o| (10..=17).contains(&o.reg.0).then_some(o.reg.0))
-        .collect()
-}
-const ALL_OUTS: &str = "a0,a1,a2,a3,a4,a5,a6,a7,ra,sp,gp,tp,t0,t1,t2,s0,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,t3,t4,t5,t6";
+pub(crate) mod isa;
+mod rv64;
 /// Text bytes per kernel walk (`walkT`) of the control-flow and immediate-pair scans. A walk's
 /// memory grows with its chunk: 0xc000 bytes peaked at 8.8 GB (Person.Addr, benchmarks/optimization/person), 0x3000
 /// stays under 3 GB.
@@ -127,6 +108,11 @@ pub struct L4Args {
     /// set needs the region's certificate (or hand proof) to observe the others.
     #[arg(long, hide = true, value_name = "REGS")]
     pub(crate) dead_regs: Option<String>,
+    /// Opt-in: also generate per-binary Lean scan modules under `L4GenScan.<NAME>.*`
+    /// (`Parsed`, `Cfi`, `Hyps`, `Addr`, `Scan`). By default, image scans are checked by this
+    /// tool and listed as tool-checked hypotheses on `L4Gen.<NAME>.Main.l4_contracts`.
+    #[arg(long)]
+    pub(crate) kernel_scans: bool,
 }
 
 /// The kind of a hypothesis the generated L4 theorem keeps, by its binder name in the templates
@@ -136,7 +122,11 @@ pub struct L4Args {
 /// the original program, not a contract of its inputs.
 pub(crate) fn l4_hypothesis_kind(name: &str) -> nocompiler_proof::report::AssumptionKind {
     use nocompiler_proof::report::AssumptionKind as K;
-    match name.trim_end_matches(|c: char| c.is_ascii_digit()) {
+    let base = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    if base.starts_with("hscan_") {
+        return K::ToolChecked;
+    }
+    match base {
         // both processes start from the same input, choices and auxiliary vector
         "h" | "aux" => K::Deployment,
         // the kernel's answers depend only on what the call reads
@@ -264,7 +254,7 @@ impl ProofBuild<'_> {
         let audit = nocompiler_proof::audit::run_audit(
             self.lean_dir,
             &spec,
-            nocompiler_typed::prove::AxiomPolicy::Kernel,
+            nocompiler_typed::prove::AxiomPolicy::configured(),
         );
         if let Some(r) = &audit.report {
             report["audit"] = serde_json::json!({
@@ -300,7 +290,8 @@ impl ProofBuild<'_> {
         }
         report["axioms"] = serde_json::json!(axioms);
         report["artifacts"] = serde_json::Value::Object(artifacts);
-        report["trust"] = serde_json::json!("kernel");
+        report["trust"] =
+            serde_json::json!(nocompiler_proof::report::Trust::of_axioms(&axioms).as_str());
         report["verified"] = serde_json::json!(true);
         Ok(())
     }
@@ -316,6 +307,7 @@ pub(crate) struct Seg {
 }
 
 pub(crate) struct ElfFile {
+    pub(crate) machine: u16,
     pub(crate) bytes: Vec<u8>,
     pub(crate) entry: u64,
     pub(crate) phdr: u64,
@@ -339,9 +331,8 @@ pub(crate) fn parse_elf(bytes: Vec<u8>) -> Result<ElfFile, String> {
     if rd(b, 16, 2)? != 2 {
         return Err("not ET_EXEC: only static executables are supported".into());
     }
-    if rd(b, 18, 2)? != 243 {
-        return Err("not RISC-V (e_machine 243)".into());
-    }
+    let machine = rd(b, 18, 2)? as u16;
+    isa::isa_for_machine(machine)?;
     let entry = rd(b, 24, 8)?;
     let phoff = rd(b, 32, 8)?;
     let shoff = rd(b, 40, 8)?;
@@ -388,6 +379,7 @@ pub(crate) fn parse_elf(bytes: Vec<u8>) -> Result<ElfFile, String> {
     };
     let phdr = s.vaddr + phoff - s.off;
     Ok(ElfFile {
+        machine,
         bytes,
         entry,
         phdr,
@@ -397,7 +389,7 @@ pub(crate) fn parse_elf(bytes: Vec<u8>) -> Result<ElfFile, String> {
 }
 
 /// The text segment as a reader of halfwords and words at virtual addresses.
-struct Text<'a> {
+pub(crate) struct Text<'a> {
     bytes: &'a [u8],
     base: u64,
     off: u64,
@@ -411,128 +403,6 @@ impl Text<'_> {
         }
         let at = (self.off + va - self.base) as usize;
         rd(self.bytes, at, n as usize).ok().map(|v| v as u32)
-    }
-
-    /// The instruction fetched at `va`: its width and, for a 4-byte one, its decoding.
-    fn fetch(&self, va: u64) -> Option<(u64, u32)> {
-        let h = self.get(va, 2)?;
-        if h & 3 != 3 {
-            Some((2, h))
-        } else if h & 0x1f == 0x1f {
-            None
-        } else {
-            Some((4, self.get(va, 4)?))
-        }
-    }
-}
-
-fn sext(v: u64, bits: u32) -> i64 {
-    ((v << (64 - bits)) as i64) >> (64 - bits)
-}
-
-fn bit(x: u32, i: u32) -> u64 {
-    ((x >> i) & 1) as u64
-}
-
-/// The static jump target of a compressed `c.j`, `c.beqz`, `c.bnez`.
-fn cjump(h: u32, pc: u64) -> Option<u64> {
-    if h & 3 != 1 {
-        return None;
-    }
-    let off = match h >> 13 {
-        5 => sext(
-            bit(h, 12) << 11
-                | bit(h, 11) << 4
-                | bit(h, 10) << 9
-                | bit(h, 9) << 8
-                | bit(h, 8) << 10
-                | bit(h, 7) << 6
-                | bit(h, 6) << 7
-                | bit(h, 5) << 3
-                | bit(h, 4) << 2
-                | bit(h, 3) << 1
-                | bit(h, 2) << 5,
-            12,
-        ),
-        6 | 7 => sext(
-            bit(h, 12) << 8
-                | bit(h, 11) << 4
-                | bit(h, 10) << 3
-                | bit(h, 6) << 7
-                | bit(h, 5) << 6
-                | bit(h, 4) << 2
-                | bit(h, 3) << 1
-                | bit(h, 2) << 5,
-            9,
-        ),
-        _ => return None,
-    };
-    Some(pc.wrapping_add(off as u64))
-}
-
-fn upper(imm: u32) -> i64 {
-    ((imm << 12) as i32) as i64
-}
-
-/// `auipc`/`lui rd` (ordinary, or compressed `c.lui`): destination and value.
-fn upper_of(t: &Text, pc: u64) -> Option<(u8, u64)> {
-    let (w, x) = t.fetch(pc)?;
-    if w == 4 {
-        match decode(x)? {
-            Instr::Auipc(Reg(r), i) => Some((r, pc.wrapping_add(upper(i.value) as u64))),
-            Instr::Lui(Reg(r), i) => Some((r, upper(i.value) as u64)),
-            _ => None,
-        }
-    } else {
-        let r = ((x >> 7) & 31) as u8;
-        if x & 3 == 1 && x >> 13 == 3 && r != 0 && r != 2 {
-            let v = sext(bit(x, 12) << 17 | (((x >> 2) & 31) as u64) << 12, 18);
-            Some((r, v as u64))
-        } else {
-            None
-        }
-    }
-}
-
-/// An instruction adding an immediate to a base register: base, immediate, destination, `jalr`.
-fn low_of(t: &Text, pc: u64) -> Option<(u8, i64, u8, bool)> {
-    let (w, x) = t.fetch(pc)?;
-    if w == 4 {
-        return match decode(x)? {
-            Instr::IOp(IOp::Addi, Reg(d), Reg(b), i) => Some((b, i.signed(), d, false)),
-            Instr::Addiw(Reg(d), Reg(b), i) => Some((b, i.signed(), d, false)),
-            Instr::Jalr(Reg(d), Reg(b), i) => Some((b, i.signed(), d, true)),
-            Instr::Load(_, Reg(d), Reg(b), i) => Some((b, i.signed(), d, false)),
-            _ => None,
-        };
-    }
-    let r = ((x >> 7) & 31) as u8;
-    let imm6 = sext(bit(x, 12) << 5 | ((x >> 2) & 31) as u64, 6);
-    match (x & 3, x >> 13) {
-        (1, 0) if r != 0 => Some((r, imm6, r, false)),
-        (1, 1) if r != 0 => Some((r, imm6, r, false)),
-        (2, 4) if r != 0 && (x >> 2) & 31 == 0 => Some((r, 0, bit(x, 12) as u8, true)),
-        _ => None,
-    }
-}
-
-/// The precheck of `addrOk` (Rel/ReplaceMixedAddr) at `pc`.
-fn addr_ok(t: &Text, e: u64, sites: &BTreeSet<u64>, pc: u64) -> bool {
-    let Some((r, hi)) = upper_of(t, pc) else {
-        return true;
-    };
-    if r == 0 || e.wrapping_sub(hi).wrapping_add(2048) >= 4096 {
-        return true;
-    }
-    let w = t.fetch(pc).map_or(4, |f| f.0);
-    match low_of(t, pc + w) {
-        Some((b, off, d, j)) => {
-            b == r
-                && d == r
-                && (hi.wrapping_add(off as u64) & !1 != e
-                    || (j && r == 1 && sites.contains(&(pc + w))))
-        }
-        None => false,
     }
 }
 
@@ -565,7 +435,7 @@ fn chunks(lo: u64, hi: u64, c: u64) -> Vec<(u64, u64)> {
 }
 
 /// The by-cases chain picking the walk of a chunk: `walks x h1 h2 : ∃ lo hi, …`.
-fn pick_chain(out: &mut String, cs: &[(u64, u64)], walk: &str) {
+pub(super) fn pick_chain(out: &mut String, cs: &[(u64, u64)], walk: &str) {
     let n = cs.len();
     for (i, (a, b)) in cs.iter().enumerate() {
         if i + 1 < n {
@@ -587,7 +457,6 @@ fn pick_chain(out: &mut String, cs: &[(u64, u64)], walk: &str) {
 }
 
 struct Gen {
-    p: String,
     vars: Vec<(&'static str, String)>,
 }
 
@@ -650,6 +519,7 @@ impl L4Args {
         }
         let elf_path = fs::canonicalize(path).map_err(|e| format!("{path}: {e}"))?;
         let elf = parse_elf(fs::read(&elf_path).map_err(|e| format!("{path}: {e}"))?)?;
+        let isa = isa::isa_for_machine(elf.machine)?;
         let (lo, hi) = match range {
             Some(r) => r,
             None => {
@@ -698,7 +568,6 @@ impl L4Args {
             size: ts.filesz,
         };
         let fo = ts.off + lo - ts.vaddr;
-        let in_region = |x: u64| lo <= x && x < hi;
         // Segment coverage of the text (segmentAt_of_covers): no other segment's pages meet it.
         let page = |a: u64| a - a % 4096;
         let page_end = |a: u64| a.div_ceil(4096) * 4096;
@@ -714,7 +583,7 @@ impl L4Args {
         let linked_words = self
             .linked_candidate
             .as_ref()
-            .map(|path| linked_candidate_words(path, &elf, ts, lo, hi))
+            .map(|path| linked_candidate_words(path, &elf, ts, lo, hi, isa))
             .transpose()?;
 
         // The candidate: function name and signature header.
@@ -737,68 +606,18 @@ impl L4Args {
         };
 
         // The region, disassembled.
-        let mut instrs = Vec::new();
-        let mut targets = BTreeSet::new();
-        for pc in (lo..hi).step_by(4) {
-            let w = text.get(pc, 4).ok_or("region outside the text")?;
-            let i = decode(w).filter(|_| w & 3 == 3).ok_or_else(|| {
-                format!("{}: not a 4-byte integer instruction ({w:#010x})", hex(pc))
-            })?;
-            if let Instr::Jal(_, off) | Instr::Branch(_, _, _, off) = i {
-                let t = pc.wrapping_add(off.signed() as u64);
-                if !in_region(t) {
-                    return Err(format!("{}: static jump out of the region", hex(pc)));
-                }
-                targets.insert(t);
-            }
-            instrs.push((pc, i));
-        }
-        let mut orig = String::new();
-        for l in &header {
-            let _ = writeln!(orig, "{l}");
-        }
-        let _ = writeln!(orig, "\t.text\n\t.globl\t{fname}\n\t.p2align\t2\n{fname}:");
-        for (pc, i) in &instrs {
-            if targets.contains(pc) {
-                let _ = writeln!(orig, ".Lt{pc:x}:");
-            }
-            let mut s = i.asm(*pc);
-            if let Instr::Jal(_, off) | Instr::Branch(_, _, _, off) = i {
-                let t = pc.wrapping_add(off.signed() as u64);
-                let h = hex(t);
-                s = format!("{}.Lt{t:x}", s.strip_suffix(&h).unwrap_or(&s));
-            }
-            let _ = writeln!(orig, "\t{s}");
-        }
+        let mut orig = isa.disassemble_region(&text, &header, &fname, lo, hi)?;
 
         // The observed registers: the ABI outputs when the registers they leave out are dead
         // after every return site (`dead_map`), else all.
-        let rets: Vec<u64> = call_sites(&text, ts.vaddr, ts.vaddr + ts.filesz, lo)
-            .into_iter()
-            .map(|s| s + 4)
-            .collect();
-        let outs_r = sig_outs(&cand_src, &fname);
+        let rets = isa.return_sites(&isa.call_sites(&text, ts.vaddr, ts.vaddr + ts.filesz, lo));
+        let outs_r = isa.sig_outs(&cand_src, &fname);
         // The registers that may differ after the region: `--dead-regs`, else the caller-saved
         // ones but the results.
-        let dead_regs: Option<BTreeSet<u8>> = match &self.dead_regs {
-            Some(list) => Some(
-                list.split(',')
-                    .map(|r| {
-                        crate::prove::reg(r.trim())
-                            .map_err(|_| format!("--dead-regs: unknown register `{r}`"))
-                    })
-                    .collect::<Result<_, _>>()?,
-            ),
-            None => outs_r.as_ref().map(|o| {
-                CALLER_SAVED
-                    .into_iter()
-                    .filter(|r| !o.contains(r))
-                    .collect()
-            }),
-        };
+        let dead_regs = isa.dead_regs(self.dead_regs.as_deref(), outs_r.as_deref())?;
         let dead = dead_regs
             .as_ref()
-            .and_then(|k0| dead_map(&text, &rets, k0, lo, hi));
+            .and_then(|k0| isa.dead_map(&text, &rets, k0, lo, hi));
         // A hand-written region proof always takes the dead-register route (an empty dead map
         // and all registers observed when the walk does not close).
         let dead_closed = dead.is_some();
@@ -814,16 +633,7 @@ impl L4Args {
                 return Err("--stack-zone with a hand-written region proof or export".into());
             }
             let k = dead.clone().unwrap_or_default();
-            let s = deadstack::stack_map(
-                &text,
-                &deadx::functions(&elf.bytes),
-                &rets,
-                &k,
-                self.stack_zone,
-                lo,
-                hi,
-            )
-            .ok_or("the stack map (--stack-zone) gave up: an instruction writes sp other than by `addi sp, sp, imm`, an unmodelled instruction, a dynamic jump other than a `ret` or an `auipc ra` call, or the region, is met with the window nonempty")?;
+            let s = isa.stack_map(&text, &elf.bytes, &rets, &k, self.stack_zone, lo, hi)?;
             eprintln!(
                 "l4: stack map: {} pcs; H-deadstack reads at {} pcs, jumps at {} pcs",
                 s.map.len(),
@@ -834,23 +644,13 @@ impl L4Args {
         } else {
             None
         };
-        let abi_outs = match &outs_r {
-            Some(o) => {
-                o.iter()
-                    .map(|r| format!("a{},", r - 10))
-                    .collect::<String>()
-                    + ABI_KEPT
-            }
-            None => ALL_OUTS.into(),
-        };
+        let abi_outs = isa.abi_outs(outs_r.as_deref());
         // Where the plain scan gives up: the dead map with exceptions (`deadx`), whose jumps
         // the input contract H-deadjump covers (reported only; `Rel/ReplaceMixedDeadX`).
         // It stops at the region's entry, listing the registers still dead when the region is
         // entered again (`Rel/Replacement/Mixed/DeadEntry`); `dead_map_x` in the report.
         let dead_xmap = match (dead_closed, &dead_regs) {
-            (false, Some(k0)) => {
-                deadx::dead_map_x(&text, &deadx::functions(&elf.bytes), &rets, k0, lo, hi)
-            }
+            (false, Some(k0)) => isa.dead_map_x(&text, &elf.bytes, &rets, k0, lo, hi),
             _ => None,
         };
         let dead_x = dead_xmap
@@ -899,9 +699,13 @@ impl L4Args {
             .arg(format!("{cand_path}:{fname}"))
             .args([
                 "--target",
-                "riscv64",
+                isa.target_name(),
                 "--outs",
-                if dead.is_some() { &abi_outs } else { ALL_OUTS },
+                if dead.is_some() {
+                    &abi_outs
+                } else {
+                    isa.all_outs()
+                },
                 "--zone",
                 &self.stack_zone.to_string(),
                 "--infer",
@@ -1012,7 +816,7 @@ impl L4Args {
 
         if let (true, Some(out)) = (self.export_only, &self.export_file) {
             let ns = &self.export_ns;
-            let exports = stage1_exports(&stage1, ns)?;
+            let exports = isa.stage1_exports(&stage1, ns)?;
             let code_r = stage1
                 .lines()
                 .find(|l| l.starts_with("def codeR : Code"))
@@ -1028,7 +832,7 @@ impl L4Args {
                 code_r,
                 fname: fname.clone(),
                 cert,
-                obligation: region_obligation(&obs_list(dead_closed, outs_r.as_deref())),
+                obligation: region_obligation(&isa.obs_list(dead_closed, outs_r.as_deref())),
                 cand_path: fs::canonicalize(&cand_path)
                     .map_or(cand_path.clone(), |p| p.display().to_string()),
                 cand_sha: sha256_hex(cand_src.as_bytes()),
@@ -1049,14 +853,11 @@ impl L4Args {
         }
         if self.export_only {
             let p = format!("L4Gen.{}", self.name);
-            let g = Gen {
-                p: p.clone(),
-                vars: vec![],
-            };
             fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-            let region = g.region(&stage1, None, &fname, path, &cand_path, self.infer())?;
+            let region =
+                isa.region_module(&p, &stage1, None, &fname, path, &cand_path, self.infer())?;
             fs::write(dir.join("Region.lean"), region).map_err(|e| format!("Region.lean: {e}"))?;
-            let obs = obs_list(dead_closed, outs_r.as_deref());
+            let obs = isa.obs_list(dead_closed, outs_r.as_deref());
             let statement = region_obligation(&obs);
             fs::write(
                 dir.join("Obligation.lean"),
@@ -1088,73 +889,7 @@ impl L4Args {
         }
 
         // Call sites, and the prechecks of the kernel scans.
-        let mut sites = BTreeSet::new();
-        let mut problems = Vec::new();
-        for pc in (ts.vaddr..ts.vaddr + ts.filesz).step_by(2) {
-            if let (Some(w1), Some(w2)) = (text.get(pc, 4), text.get(pc + 4, 4))
-                && let (Some(Instr::Auipc(Reg(1), i)), Some(Instr::Jalr(Reg(1), Reg(1), o))) = (
-                    decode(w1).filter(|_| w1 & 3 == 3),
-                    decode(w2).filter(|_| w2 & 3 == 3),
-                )
-                && pc
-                    .wrapping_add(upper(i.value) as u64)
-                    .wrapping_add(o.signed() as u64)
-                    & !1
-                    == lo
-            {
-                if (pc + 8) % 4 != 0 {
-                    problems.push(format!(
-                        "call site {}: return address not 4-aligned (callOk)",
-                        hex(pc + 4)
-                    ));
-                }
-                sites.insert(pc + 4);
-            }
-            if in_region(pc) {
-                continue;
-            }
-            let succ = match text.fetch(pc) {
-                Some((4, w)) => match decode(w) {
-                    Some(Instr::Jal(_, o) | Instr::Branch(_, _, _, o)) => {
-                        Some(pc.wrapping_add(o.signed() as u64))
-                    }
-                    _ => None,
-                },
-                Some((_, h)) => cjump(h, pc),
-                None => None,
-            };
-            let falls = match text.fetch(pc) {
-                Some((4, w)) => {
-                    in_region(pc + 4)
-                        && !matches!(
-                            decode(w),
-                            None | Some(Instr::Jal(..) | Instr::Jalr(..) | Instr::Ecall)
-                        )
-                }
-                Some((_, h)) => {
-                    in_region(pc + 2)
-                        && h != 0
-                        && cjump(h, pc).is_none()
-                        && !(h & 3 == 2 && h >> 13 == 4 && (h >> 2) & 31 == 0)
-                }
-                None => false,
-            };
-            if falls {
-                problems.push(format!(
-                    "{}: falls through into the region (cfiOk)",
-                    hex(pc)
-                ));
-            }
-            if succ.is_some_and(in_region) {
-                problems.push(format!("{}: static jump into the region (cfiOk)", hex(pc)));
-            }
-            if !addr_ok(&text, lo, &sites, pc) {
-                problems.push(format!(
-                    "{}: auipc/lui pair may materialize the entry (addrOk)",
-                    hex(pc)
-                ));
-            }
-        }
+        let (sites, mut problems) = isa.precheck_text(&text, lo, hi);
         // Data: the file part of the LOAD segments, merged, without the region.
         let mut ranges: Vec<(u64, u64)> = Vec::new();
         let mut parts: Vec<(u64, u64)> =
@@ -1221,15 +956,17 @@ impl L4Args {
         );
         let sha = sha256_hex(&elf.bytes);
         let (t0, tsz, base) = (ts.off, ts.filesz, ts.vaddr);
+        let lean = isa.lean();
         // H-pre and H-rdz: checked (`freePre`, `noFpR`) when the signatures allow, else input
         // contracts.
         let (sig_l, sig_r) = sig_lines(&stage1)?;
         let (free, nofp) = (free_pre(&sig_l), no_fp(&sig_r));
         let contract = |b: bool, s: &str| if b { String::new() } else { s.to_owned() };
-        let pre_param = contract(
-            free,
-            "\n    (hpre : PreHyp E imgL fullDom (initM elfL inL chL fp) fnL T)",
+        let pre_param_str = format!(
+            "\n    (hpre : PreHyp E imgL fullDom ({}) fnL T)",
+            lean.init_l
         );
+        let pre_param = contract(free, &pre_param_str);
         let rd_param = contract(
             nofp,
             "\n    (hrd : RdHyp E imgL fullDom (initM elfL inL chL fp) fnL fnR T Z)",
@@ -1243,10 +980,102 @@ impl L4Args {
                 v.iter().map(|x| hex(*x)).collect::<Vec<_>>().join(", ")
             )
         };
+        let sig_pre_str = match &cert {
+            Some(c) => isa.sig_pre_thms(c)?,
+            None => String::new(),
+        };
+        let dec = nocompiler_typed::prove::decide_tactic();
+        let free_str = if free {
+            format!("theorem free_ok : freePre fnL.sig = true := by {dec}\n")
+        } else {
+            String::new()
+        };
+        let pre_arg = if free {
+            "(preHyp_of_free free_ok)"
+        } else {
+            "hpre"
+        };
+        let rd_arg = if nofp {
+            "(rdHyp_of_noFp _ _ _ _ noFp_ok)"
+        } else {
+            "hrd"
+        };
+        let pscan = format!("L4GenScan.{}", self.name);
+        let tcs = chunks(t0, t0 + tsz, TEXT_CHUNK);
+        let cfi_body = isa.cfi_body(&tcs, base, t0, tsz, fsize, d, lo, &sites_l);
+        let hyps_body = isa.hyps_body(
+            &pscan,
+            base,
+            lo,
+            len,
+            len / 4,
+            len / 2,
+            &sites_l,
+            elf.entry,
+            &free_str,
+            &pre_param,
+            pre_arg,
+        );
+        let cfi_scan_ty = isa.cfi_scan_ty("fnL", "callSites");
+        let call_scan_ty = isa.call_scan_ty("fnL", "callSites");
+        let cfi_from_scan = isa.cfi_from_scan("zero_out", "hscan_cfi");
+        let entry_from_scan = isa.entry_from_scan(
+            "hcfi",
+            "hscan_cfi",
+            "zero_out",
+            "hscan_reg",
+            "hscan_calls",
+            pre_arg,
+            "entry_mem",
+            "init_out",
+            "hcall",
+            "hcallsp",
+        );
+        let fp_binder_at0 = if lean.fp_binder.is_empty() {
+            String::new()
+        } else {
+            format!(" {}", lean.fp_binder.trim_end())
+        };
         let g = Gen {
-            p: p.clone(),
             vars: vec![
                 ("P", p.clone()),
+                ("PSCAN", pscan.clone()),
+                ("EMACHINE", lean.emachine.to_string()),
+                ("ISALABEL", lean.isa_label.to_owned()),
+                ("PAGERULES", lean.page_rules.to_owned()),
+                ("IMGTYPE", lean.image_type.to_owned()),
+                ("CHOICETYPE", lean.choice_type.to_owned()),
+                ("COUPLED", lean.coupled_pred.to_owned()),
+                ("FPBINDER", lean.fp_binder.to_owned()),
+                ("FPBINDER_AT0", fp_binder_at0),
+                ("FPIMP", lean.fp_imp_binder.to_owned()),
+                ("FPARG", lean.fp_arg.to_owned()),
+                ("INITL", lean.init_l.to_owned()),
+                ("INITR", lean.init_r.to_owned()),
+                ("NOSYSNAME", lean.no_sys_name.to_owned()),
+                ("CFISCAN_TY", cfi_scan_ty),
+                ("CALLSCAN_TY", call_scan_ty),
+                ("CFIFROMSCAN", cfi_from_scan),
+                ("ENTRYFROMSCAN", entry_from_scan),
+                ("REGIONOK_IMPORTS", lean.region_ok_imports.to_owned()),
+                ("REGIONOK_OPENS", lean.region_ok_opens.to_owned()),
+                ("REGIONOK_BODY", isa.region_ok_body(&sig_pre_str)),
+                ("ELF_IMPORTS", lean.elf_imports.to_owned()),
+                ("ELF_OPENS", lean.elf_opens.to_owned()),
+                ("FETCHBEFORE", isa.elf_fetch_before(base, lo)),
+                ("HFETCHBODY", isa.elf_hfetch_proof(lo - base, len)),
+                ("INVM", isa.elf_invm_expr(&p)),
+                ("ELFL4BODY", isa.elf_l4_proof(&p, rd_arg)),
+                ("CFI_IMPORTS", lean.cfi_imports.to_owned()),
+                ("CFI_OPENS", lean.cfi_opens.to_owned()),
+                ("CFIBODY", cfi_body),
+                ("HYPS_IMPORTS", lean.hyps_imports.to_owned()),
+                ("HYPS_OPENS", lean.hyps_opens.to_owned()),
+                ("HYPSBODY", hyps_body),
+                ("ADDR_IMPORTS", lean.addr_imports.to_owned()),
+                ("ADDR_OPENS", lean.addr_opens.to_owned()),
+                ("MAIN_IMPORTS", lean.main_imports.to_owned()),
+                ("MAIN_OPENS", lean.main_opens.to_owned()),
                 ("ELFPATH", relative(&elf_path, &dir)),
                 ("ELFNAME", path.to_owned()),
                 ("CAND", cand_path.clone()),
@@ -1270,12 +1099,13 @@ impl L4Args {
                 ("NW", (len / 4).to_string()),
                 ("NH", (len / 2).to_string()),
                 ("SITES", sites_l),
+                ("DECIDE", dec.to_owned()),
                 (
                     "OUTSOK",
                     if dead.is_some() || cert.is_none() {
                         String::new()
                     } else {
-                        "theorem outs_ok : outsAll cert = true := by decide +kernel\n".into()
+                        format!("theorem outs_ok : outsAll cert = true := by {dec}\n")
                     },
                 ),
                 (
@@ -1296,19 +1126,13 @@ impl L4Args {
                         None => String::new(),
                     },
                 ),
-                (
-                    "SIGPRE",
-                    match &cert {
-                        Some(c) => sig_pre_thms(c)?,
-                        None => String::new(),
-                    },
-                ),
+                ("SIGPRE", sig_pre_str),
                 (
                     "OBSV",
                     match (&cert, &hand) {
                         (Some(_), _) => "outsV cert".to_string(),
                         (None, _) => {
-                            format!("obsOf [{}]", obs_list(dead_closed, outs_r.as_deref()))
+                            format!("obsOf [{}]", isa.obs_list(dead_closed, outs_r.as_deref()))
                         }
                     },
                 ),
@@ -1325,49 +1149,26 @@ impl L4Args {
                     "ZONEOK",
                     if cert.is_some() {
                         format!(
-                            "theorem zone_ok : cert.zone = {} := by decide +kernel\n",
+                            "theorem zone_ok : cert.zone = {} := by {dec}\n",
                             self.stack_zone
                         )
                     } else {
                         String::new()
                     },
                 ),
-                (
-                    "FREE",
-                    if free {
-                        "theorem free_ok : freePre fnL.sig = true := by decide +kernel\n".into()
-                    } else {
-                        String::new()
-                    },
-                ),
-                (
-                    "PREARG",
-                    if free {
-                        "(preHyp_of_free free_ok)"
-                    } else {
-                        "hpre"
-                    }
-                    .into(),
-                ),
+                ("FREE", free_str),
+                ("PREARG", pre_arg.into()),
                 ("PREUSE", contract(free, " hpre")),
                 ("PREPARAM", pre_param),
                 (
                     "NOFP",
                     if nofp {
-                        "theorem noFp_ok : noFpR fnR = true := by decide +kernel\n".into()
+                        format!("theorem noFp_ok : noFpR fnR = true := by {dec}\n")
                     } else {
                         String::new()
                     },
                 ),
-                (
-                    "RDARG",
-                    if nofp {
-                        "(rdHyp_of_noFp _ _ _ _ noFp_ok)"
-                    } else {
-                        "hrd"
-                    }
-                    .into(),
-                ),
+                ("RDARG", rd_arg.into()),
                 ("RDUSE", contract(nofp, " hrd")),
                 ("RDPARAM", rd_param),
                 (
@@ -1439,7 +1240,8 @@ impl L4Args {
         };
         write(
             "Region",
-            g.region(
+            isa.region_module(
+                &p,
                 &stage1,
                 cert.as_deref(),
                 &fname,
@@ -1467,118 +1269,12 @@ impl L4Args {
         let mut elf_in = include_str!("l4gen/Elf.lean.in").replace("@L4THM@", l4thm);
         if stack.is_some() {
             elf_in = elf_in.replacen(
-                "import NoCompiler.Rel.ReplaceMixedDead\n",
-                "import NoCompiler.Rel.ReplaceMixedDead\nimport NoCompiler.Replacement.Mixed.DeadStackScan\n",
+                "@ELF_IMPORTS@\n",
+                "@ELF_IMPORTS@\nimport NoCompiler.Replacement.Mixed.DeadStackScan\n",
                 1,
             );
         }
         write("Elf", g.fill(&elf_in))?;
-        write("Parsed", g.fill(include_str!("l4gen/Parsed.lean.in")))?;
-        let tcs = chunks(t0, t0 + tsz, TEXT_CHUNK);
-        let mut walks = String::new();
-        for (i, (a, b)) in tcs.iter().enumerate() {
-            let _ = writeln!(
-                walks,
-                "theorem walk_{i} : walkT (chkLeaf {} {} {} {fsize} D 0 {a2} {b2}) {a2} {b2} {d} origTree 0 0 = true := by\n  decide +kernel\n",
-                hex(base),
-                hex(t0),
-                hex(tsz),
-                a2 = hex(*a),
-                b2 = hex(*b)
-            );
-        }
-        let _ = writeln!(
-            walks,
-            "theorem walks (x : Nat) (h1 : {} ≤ x) (h2 : x < {} + {}) : ∃ lo hi, lo ≤ x ∧ x < hi ∧\n    walkT (chkLeaf {} {} {} {fsize} D 0 lo hi) lo hi {d} origTree 0 0 = true := by",
-            hex(t0),
-            hex(t0),
-            hex(tsz),
-            hex(base),
-            hex(t0),
-            hex(tsz)
-        );
-        pick_chain(&mut walks, &tcs, "walk");
-        write(
-            "Cfi",
-            g.fill(&include_str!("l4gen/Cfi.lean.in").replace("@WALKS@", &walks)),
-        )?;
-        let hyps_dead = if dead.is_some() || stack.is_some() {
-            include_str!("l4gen/HypsDead.lean.in")
-        } else {
-            ""
-        };
-        write(
-            "Hyps",
-            g.fill(&include_str!("l4gen/Hyps.lean.in").replace("@HYPSDEAD@", hyps_dead)),
-        )?;
-        let mut tw = String::new();
-        for (i, (a, b)) in tcs.iter().enumerate() {
-            let _ = writeln!(
-                tw,
-                "theorem text_{i} : walkT (addrLeaf {} {} {} {fsize} {} callSites {a2} {b2}) {a2} {b2} {d} origTree 0 0 = true := by\n  decide +kernel\n",
-                hex(base),
-                hex(t0),
-                hex(tsz),
-                hex(lo),
-                a2 = hex(*a),
-                b2 = hex(*b)
-            );
-        }
-        let _ = writeln!(
-            tw,
-            "theorem text_walks (x : Nat) (h1 : {} ≤ x) (h2 : x < {} + {}) : ∃ lo hi, lo ≤ x ∧ x < hi ∧\n    walkT (addrLeaf {} {} {} {fsize} {} callSites lo hi) lo hi {d} origTree 0 0 = true := by",
-            hex(t0),
-            hex(t0),
-            hex(tsz),
-            hex(base),
-            hex(t0),
-            hex(tsz),
-            hex(lo)
-        );
-        pick_chain(&mut tw, &tcs, "text");
-        let mut dw = String::new();
-        let mut dcs = Vec::new();
-        for (a, b) in &ranges {
-            for (x, y) in chunks(*a, *b, DATA_CHUNK) {
-                dcs.push((x, if y < *b { y + 3 } else { y }));
-            }
-        }
-        for (i, (a, b)) in dcs.iter().enumerate() {
-            let _ = writeln!(
-                dw,
-                "theorem data_{i} : walkT (dataLeaf {} {a2} {b2}) {a2} {b2} {d} origTree 0 0 = true := by\n  decide +kernel\n",
-                hex(lo),
-                a2 = hex(*a),
-                b2 = hex(*b)
-            );
-        }
-        let cond = ranges
-            .iter()
-            .map(|(a, b)| format!("({} ≤ x ∧ x + 4 ≤ {})", hex(*a), hex(*b)))
-            .collect::<Vec<_>>()
-            .join(" ∨ ");
-        let _ = writeln!(
-            dw,
-            "/-- **No 4-byte value of the loaded file bytes outside the region is the entry.** -/\ntheorem data_free (x : Nat) (hx : {cond}) :\n    le32At {d} origTree x ≠ some {} := by",
-            hex(lo)
-        );
-        for (i, (a, b)) in dcs.iter().enumerate() {
-            let _ = writeln!(
-                dw,
-                "  by_cases c{i} : {} ≤ x ∧ x + 4 ≤ {}\n  · exact dataFree_of_walk (by decide) data_{i} x c{i}.1 c{i}.2",
-                hex(*a),
-                hex(*b)
-            );
-        }
-        let _ = writeln!(dw, "  omega");
-        write(
-            "Addr",
-            g.fill(
-                &include_str!("l4gen/Addr.lean.in")
-                    .replace("@TEXTWALKS@", &tw)
-                    .replace("@DATAWALKS@", &dw),
-            ),
-        )?;
         write(
             "Main",
             g.fill(if stack.is_some() {
@@ -1589,6 +1285,93 @@ impl L4Args {
                 include_str!("l4gen/Main.lean.in")
             }),
         )?;
+        let scan_dir = self.lean.join("L4GenScan").join(&self.name);
+        if self.kernel_scans {
+            fs::create_dir_all(&scan_dir).map_err(|e| format!("{}: {e}", scan_dir.display()))?;
+            let write_scan = |m: &str, body: String| -> Result<(), String> {
+                fs::write(scan_dir.join(format!("{m}.lean")), body)
+                    .map_err(|e| format!("{m}.lean: {e}"))
+            };
+            write_scan("Parsed", g.fill(include_str!("l4gen/Parsed.lean.in")))?;
+            write_scan("Cfi", g.fill(include_str!("l4gen/Cfi.lean.in")))?;
+            let hyps_dead = if dead.is_some() || stack.is_some() {
+                include_str!("l4gen/HypsDead.lean.in")
+            } else {
+                ""
+            };
+            write_scan(
+                "Hyps",
+                g.fill(&include_str!("l4gen/Hyps.lean.in").replace("@HYPSDEAD@", hyps_dead)),
+            )?;
+            let mut tw = String::new();
+            for (i, (a, b)) in tcs.iter().enumerate() {
+                let _ = writeln!(
+                    tw,
+                    "theorem text_{i} : walkT (addrLeaf {} {} {} {fsize} {} callSites {a2} {b2}) {a2} {b2} {d} origTree 0 0 = true := by\n  decide +kernel\n",
+                    hex(base),
+                    hex(t0),
+                    hex(tsz),
+                    hex(lo),
+                    a2 = hex(*a),
+                    b2 = hex(*b)
+                );
+            }
+            let _ = writeln!(
+                tw,
+                "theorem text_walks (x : Nat) (h1 : {} ≤ x) (h2 : x < {} + {}) : ∃ lo hi, lo ≤ x ∧ x < hi ∧\n    walkT (addrLeaf {} {} {} {fsize} {} callSites lo hi) lo hi {d} origTree 0 0 = true := by",
+                hex(t0),
+                hex(t0),
+                hex(tsz),
+                hex(base),
+                hex(t0),
+                hex(tsz),
+                hex(lo)
+            );
+            pick_chain(&mut tw, &tcs, "text");
+            let mut dw = String::new();
+            let mut dcs = Vec::new();
+            for (a, b) in &ranges {
+                for (x, y) in chunks(*a, *b, DATA_CHUNK) {
+                    dcs.push((x, if y < *b { y + 3 } else { y }));
+                }
+            }
+            for (i, (a, b)) in dcs.iter().enumerate() {
+                let _ = writeln!(
+                    dw,
+                    "theorem data_{i} : walkT (dataLeaf {} {a2} {b2}) {a2} {b2} {d} origTree 0 0 = true := by\n  decide +kernel\n",
+                    hex(lo),
+                    a2 = hex(*a),
+                    b2 = hex(*b)
+                );
+            }
+            let cond = ranges
+                .iter()
+                .map(|(a, b)| format!("({} ≤ x ∧ x + 4 ≤ {})", hex(*a), hex(*b)))
+                .collect::<Vec<_>>()
+                .join(" ∨ ");
+            let _ = writeln!(
+                dw,
+                "/-- **No 4-byte value of the loaded file bytes outside the region is the entry.** -/\ntheorem data_free (x : Nat) (hx : {cond}) :\n    le32At {d} origTree x ≠ some {} := by",
+                hex(lo)
+            );
+            for (i, (a, b)) in dcs.iter().enumerate() {
+                let _ = writeln!(
+                    dw,
+                    "  by_cases c{i} : {} ≤ x ∧ x + 4 ≤ {}\n  · exact dataFree_of_walk (by decide) data_{i} x c{i}.1 c{i}.2",
+                    hex(*a),
+                    hex(*b)
+                );
+            }
+            let _ = writeln!(dw, "  omega");
+            write_scan(
+                "Addr",
+                g.fill(
+                    &include_str!("l4gen/Addr.lean.in")
+                        .replace("@TEXTWALKS@", &tw)
+                        .replace("@DATAWALKS@", &dw),
+                ),
+            )?;
+        }
         let mut report = serde_json::json!({
             "modules": format!("{p}.Main"),
             "dir": dir.display().to_string(),
@@ -1596,6 +1379,9 @@ impl L4Args {
             "candidate_elf": keep.join("cand.elf").display().to_string(),
             "call_sites": sites.iter().map(|s| hex(*s)).collect::<Vec<_>>(),
             "prechecks": problems,
+            "free_pre": free,
+            "scan_mode": if self.kernel_scans { "kernel" } else { "tool-checked" },
+            "scan_dir": self.kernel_scans.then(|| scan_dir.display().to_string()),
             "dead_jump_contract": dead_x,
             "dead_map_x": dead_map_x,
             "dead_stack": stack.as_ref().map(|s| serde_json::json!({
@@ -1654,42 +1440,6 @@ impl Gen {
         );
         out
     }
-
-    /// `Region.lean`: the typed exports of both sides and the region certificate.
-    fn region(
-        &self,
-        stage1: &str,
-        cert: Option<&str>,
-        fname: &str,
-        orig: &str,
-        cand: &str,
-        infer: &str,
-    ) -> Result<String, String> {
-        let p = &self.p;
-        let exports = stage1_exports(stage1, p)?;
-        let line = |pre: &str| {
-            stage1
-                .lines()
-                .find(|l| l.starts_with(pre))
-                .map(str::to_owned)
-                .ok_or(format!("Stage1.lean: no `{pre}`"))
-        };
-        Ok(format!(
-            "import NoCompiler.Rel.InferTyped\nimport NoCompiler.Typed.Sound.Main\nset_option maxRecDepth 200000\nset_option maxHeartbeats 0\n\n\
-/-!\nGenerated by `nocompiler-rel l4` (crates/nocompiler-rel/src/l4gen.rs): `nocompiler-rel prove orig.s:{fname} {cand}:{fname} --outs <all 31> --zone 0 --infer {infer} --kernel`,\n\
-both sides linked at the region's address (`orig.s`: the region of `{orig}`, disassembled).\nThe typed exports `Left` (the original's words)\n\
-and `Right` (the candidate), and the region certificate `R.cert` (none when a hand-written region\n\
-proof replaces it).\n-/\n\
-{exports}\n\nnamespace {p}.R\nopen NoCompiler NoCompiler.Rel\n{code_l}\n{code_r}\nopen {p}.Left in\ndef fnL : Typed.Fn := fn_{fname}\nopen {p}.Right in\ndef fnR : Typed.Fn := fn_{fname}\n\
-{tabs}\nend {p}.R\n",
-            code_l = line("def codeL : Code")?,
-            code_r = line("def codeR : Code")?,
-            tabs = match cert {
-                Some(c) => table_thms(c.trim())?,
-                None => String::new(),
-            },
-        ))
-    }
 }
 
 /// Read the candidate's actual relocations after linking, with the exact shared context.
@@ -1699,9 +1449,11 @@ fn linked_candidate_words(
     text: &Seg,
     lo: u64,
     hi: u64,
+    isa: &dyn isa::L4Isa,
 ) -> Result<Vec<u32>, String> {
     let candidate = parse_elf(fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?)?;
-    if candidate.segs != original.segs
+    if candidate.machine != original.machine
+        || candidate.segs != original.segs
         || candidate.entry != original.entry
         || candidate.phdr != original.phdr
         || candidate.phnum != original.phnum
@@ -1738,42 +1490,7 @@ fn linked_candidate_words(
         off: text.off,
         size: text.filesz,
     };
-    let mut words = Vec::new();
-    for pc in (lo..hi).step_by(4) {
-        let word = image
-            .get(pc, 4)
-            .ok_or("linked candidate region is truncated")?;
-        let instr = decode(word)
-            .filter(|_| word & 3 == 3)
-            .ok_or_else(|| format!("{}: invalid linked candidate word", hex(pc)))?;
-        let dependency = match instr {
-            Instr::Jal(_, off) | Instr::Branch(_, _, _, off) => {
-                Some((pc.wrapping_add(off.signed() as u64), "control flow"))
-            }
-            Instr::Auipc(Reg(reg), imm) if pc + 4 < hi => low_of(&image, pc + 4)
-                .filter(|(base, ..)| *base == reg)
-                .map(|(_, low, _, jump)| {
-                    let address = pc
-                        .wrapping_add(upper(imm.value) as u64)
-                        .wrapping_add(low as u64);
-                    if jump {
-                        (address & !1, "call or tail transfer")
-                    } else {
-                        (address, "data")
-                    }
-                }),
-            _ => None,
-        };
-        if let Some((address, kind)) = dependency.filter(|(addr, _)| !(lo..hi).contains(addr)) {
-            return Err(format!(
-                "linked candidate requires external {kind} at {} (instruction {})",
-                hex(address),
-                hex(pc)
-            ));
-        }
-        words.push(word);
-    }
-    Ok(words)
+    isa.check_linked_region(&image, lo, hi)
 }
 
 /// Recover exactly the linked code region from the relational checker's Lean export.
@@ -1803,31 +1520,13 @@ fn region_words(stage: &str, side: &str, lo: u64, len: u64) -> Result<Vec<u32>, 
     Ok(words)
 }
 
-/// `RegionOk`: one kernel `decide` per entry fact of the certificate (`pre_ok_k`; one `decide`
-/// over all of them can exceed the memory cap), combined into `sig_pre`.
-fn sig_pre_thms(cert: &str) -> Result<String, String> {
-    let (_, pres) = split_list(cert, "pre := [", "pre")?;
-    let mut t = String::new();
-    let mut names = Vec::new();
-    for k in 0..pres.len() {
-        t += &format!(
-            "theorem pre_ok_{k} : (sigEntails fnL.sig pre_{k} || sigEntails fnR.sig pre_{k}) = true := by\n  decide +kernel\n\n"
-        );
-        names.push(format!("pre_ok_{k}"));
-    }
-    let list: Vec<String> = (0..pres.len()).map(|k| format!("pre_{k}")).collect();
-    t += &format!(
-        "theorem sig_pre : sigPreOk2 fnL.sig fnR.sig cert.pre = true := by\n  unfold sigPreOk2\n  rw [show cert.pre = [{}] from rfl]\n  simp only [List.all_cons, List.all_nil{}{}]\n",
-        list.join(", "),
-        names.iter().map(|n| format!(", {n}")).collect::<String>(),
-        ", Bool.and_true"
-    );
-    Ok(t)
-}
-
 /// The list after `key` (`key` ends with `[`) in `cert`: its items (split at top-level commas),
 /// and `cert` with the items replaced by `{name}_k`.
-fn split_list(cert: &str, key: &str, name: &str) -> Result<(String, Vec<String>), String> {
+pub(super) fn split_list(
+    cert: &str,
+    key: &str,
+    name: &str,
+) -> Result<(String, Vec<String>), String> {
     let i = cert
         .find(key)
         .ok_or(format!("no `{key}` in the certificate"))?
@@ -1862,16 +1561,25 @@ fn split_list(cert: &str, key: &str, name: &str) -> Result<(String, Vec<String>)
     ))
 }
 
-/// The left and the right signature lines of `Stage1.lean` (the line after each `def sig_… : Sig
-/// :=`, left export first).
+/// The left and the right signature bodies of `Stage1.lean` (either inline after `def sig_… : Sig
+/// :=` or on the following line, left export first).
 fn sig_lines(stage1: &str) -> Result<(String, String), String> {
     let ls: Vec<&str> = stage1.lines().collect();
-    let v: Vec<String> = ls
-        .iter()
-        .enumerate()
-        .filter(|(_, l)| l.starts_with("def sig_") && l.trim_end().ends_with(": Sig :="))
-        .filter_map(|(i, _)| ls.get(i + 1).map(|l| l.trim().to_owned()))
-        .collect();
+    let mut v = Vec::new();
+    for (i, l) in ls.iter().enumerate() {
+        if !l.starts_with("def sig_") {
+            continue;
+        }
+        let Some((_, tail)) = l.split_once(": Sig :=") else {
+            continue;
+        };
+        let tail = tail.trim();
+        if !tail.is_empty() {
+            v.push(tail.to_owned());
+        } else if let Some(next) = ls.get(i + 1) {
+            v.push(next.trim().to_owned());
+        }
+    }
     match v.as_slice() {
         [l, r, ..] => Ok((l.clone(), r.clone())),
         _ => Err("Stage1.lean: no left and right signature".into()),
@@ -1911,127 +1619,6 @@ fn free_pre(sig: &str) -> bool {
     no_fp(sig) && sig.contains("take := [], pre := .tt,")
 }
 
-/// The observed registers as numbers: the results and `ABI_KEPT` when the dead map closed, else
-/// all of `x1`–`x31`.
-fn obs_list(closed: bool, results: Option<&[u8]>) -> String {
-    let v: Vec<u8> = match results {
-        Some(r) if closed => r
-            .iter()
-            .copied()
-            .chain([1, 2, 3, 4, 8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27])
-            .collect(),
-        _ => (1..32).collect(),
-    };
-    v.iter().map(u8::to_string).collect::<Vec<_>>().join(", ")
-}
-
-/// The `jalr ra` of each `auipc ra; jalr ra` pair in `[a, b)` targeting `lo`.
-fn call_sites(text: &Text, a: u64, b: u64, lo: u64) -> BTreeSet<u64> {
-    let mut sites = BTreeSet::new();
-    for pc in (a..b).step_by(2) {
-        if let (Some(w1), Some(w2)) = (text.get(pc, 4), text.get(pc + 4, 4))
-            && let (Some(Instr::Auipc(Reg(1), i)), Some(Instr::Jalr(Reg(1), Reg(1), o))) = (
-                decode(w1).filter(|_| w1 & 3 == 3),
-                decode(w2).filter(|_| w2 & 3 == 3),
-            )
-            && pc
-                .wrapping_add(upper(i.value) as u64)
-                .wrapping_add(o.signed() as u64)
-                & !1
-                == lo
-        {
-            sites.insert(pc + 4);
-        }
-    }
-    sites
-}
-
-/// The dead map (`Rel/ReplaceMixedDead`, `deadOk`): forward from each return site with the
-/// registers `k0` (caller-saved, not results), each instruction dropping the register it writes, until none is left.
-/// `None` when an instruction reads one of them, a dynamic jump or a compressed or undecoded
-/// instruction is met with one left, or the walk enters the region `[lo, hi)`. An `ecall` keeps
-/// them (`SysDeadHyp` asks that the call reads none); a pc fetching nothing ends the walk.
-fn dead_map(
-    text: &Text,
-    rets: &[u64],
-    k0: &BTreeSet<u8>,
-    lo: u64,
-    hi: u64,
-) -> Option<Vec<(u64, Vec<u8>)>> {
-    use std::collections::BTreeMap;
-    let mut map: BTreeMap<u64, BTreeSet<u8>> = BTreeMap::new();
-    let mut work: Vec<u64> = Vec::new();
-    let join =
-        |map: &mut BTreeMap<u64, BTreeSet<u8>>, work: &mut Vec<u64>, q: u64, k: &BTreeSet<u8>| {
-            let e = map.entry(q).or_default();
-            if !k.is_subset(e) {
-                e.extend(k.iter().copied());
-                work.push(q);
-            }
-        };
-    for &q in rets {
-        join(&mut map, &mut work, q, k0);
-    }
-    let mut fuel = 100_000;
-    while let Some(pc) = work.pop() {
-        fuel -= 1;
-        if fuel == 0 || (lo <= pc && pc < hi) {
-            return None;
-        }
-        let k = map[&pc].clone();
-        let w = match text.fetch(pc) {
-            None => continue,
-            Some((4, w)) => w,
-            Some(_) => return None,
-        };
-        let i = decode(w)?;
-        if let Instr::Ecall = i {
-            join(&mut map, &mut work, pc + 4, &k);
-            continue;
-        }
-        if i.srcs().iter().any(|r| k.contains(&r.0)) {
-            return None;
-        }
-        let mut k2 = k.clone();
-        if let Some(rd) = i.dest() {
-            k2.remove(&rd.0);
-        }
-        if k2.is_empty() {
-            continue;
-        }
-        let succs = match i {
-            Instr::Jal(_, o) => vec![pc.wrapping_add(o.signed() as u64)],
-            Instr::Branch(_, _, _, o) => vec![pc + 4, pc.wrapping_add(o.signed() as u64)],
-            Instr::Jalr(..) | Instr::Unimp | Instr::Ecall => return None,
-            _ => vec![pc + 4],
-        };
-        for q in succs {
-            join(&mut map, &mut work, q, &k2);
-        }
-    }
-    Some(
-        map.into_iter()
-            .filter(|(_, k)| !k.is_empty())
-            .map(|(pc, k)| (pc, k.into_iter().collect()))
-            .collect(),
-    )
-}
-
-/// The certificate with its agreement table's entries split out (`ref_k`), each entry checked by
-/// its own kernel `decide` (`tab_k`), and `tab_ok : TableOk cert.table`.
-/// The typed exports of `Stage1.lean`, in `{p}.Left` and `{p}.Right`.
-fn stage1_exports(stage1: &str, p: &str) -> Result<String, String> {
-    let a = stage1
-        .find("namespace NoCompiler.Typed.Export.left")
-        .ok_or("Stage1.lean: no left export")?;
-    let b = stage1
-        .find("end NoCompiler.Typed.Export.right")
-        .ok_or("Stage1.lean: no right export")?;
-    Ok(stage1[a..b + "end NoCompiler.Typed.Export.right".len()]
-        .replace("NoCompiler.Typed.Export.left", &format!("{p}.Left"))
-        .replace("NoCompiler.Typed.Export.right", &format!("{p}.Right")))
-}
-
 /// The certificate's definitions (`pre_k`, `ref_k`, `cert`) and its number of table entries.
 fn cert_defs(cert: &str) -> Result<(String, usize), String> {
     let (main, ents) = crate::prove::split_table(cert)?;
@@ -2048,12 +1635,13 @@ fn cert_defs(cert: &str) -> Result<(String, usize), String> {
 }
 
 fn table_thms(cert: &str) -> Result<String, String> {
+    let dec = nocompiler_typed::prove::decide_tactic();
     let (mut t, n) = cert_defs(cert)?;
     let ents = 0..n;
     let mut v = Vec::new();
     for k in ents.clone() {
         t += &format!(
-            "theorem tab_{k} : (refuteQuery ref_{k}.1).check ref_{k}.2 = true := by decide +kernel\n"
+            "theorem tab_{k} : (refuteQuery ref_{k}.1).check ref_{k}.2 = true := by {dec}\n"
         );
         v.push(format!("tab_{k}"));
     }
@@ -2214,14 +1802,14 @@ identity:
     /// The result registers come from the parsed signature of the named function.
     #[test]
     fn sig_outs_from_the_structured_signature() {
-        assert_eq!(sig_outs(CAND, "identity"), Some(vec![11]));
+        assert_eq!(rv64::sig_outs(CAND, "identity"), Some(vec![11]));
         // another function: no signature, every register observed
-        assert_eq!(sig_outs(CAND, "other"), None);
+        assert_eq!(rv64::sig_outs(CAND, "other"), None);
         // a result outside a0–a7
         let s0 = CAND.replace("out a1: int", "out s0: int");
-        assert_eq!(sig_outs(&s0, "identity"), None);
+        assert_eq!(rv64::sig_outs(&s0, "identity"), None);
         // a commented-out `out` line is not a result (the old text scan read any `#: … out`)
         let two = CAND.replace("#:   stack 0", "#:   stack 0\n# out a2: int");
-        assert_eq!(sig_outs(&two, "identity"), Some(vec![11]));
+        assert_eq!(rv64::sig_outs(&two, "identity"), Some(vec![11]));
     }
 }

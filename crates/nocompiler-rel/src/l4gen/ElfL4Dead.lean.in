@@ -13,21 +13,17 @@ theorem region_equiv (T : Typed.TokEnv) :
     until each is written. -/
 def deadK : DeadMap := @DEADK@
 
-theorem dead_scan : deadOk (fetchG getL @BASE@) [(@LO@, @LEN@)] deadK = true := by decide +kernel
-
-theorem dead_ok : deadOk imgL.fetch (regionDL fnL []) deadK = true := by
-  rw [fetchL, region_eq]; exact dead_scan
-
 /-- **L4, in place, ABI outputs**: as the full-register L4, the region's equivalence observing
     the ABI outputs and the callee-saved registers (`obsV`); the other registers may
-    differ after the region while dead (`deadK`, checked). Hypotheses on the original's run:
-    H-safe, H-term, H-cfi, H-entry, H-miss, H-exit and H-sys with dead registers;
-    `Main.l4_contracts` discharges the checkable ones. The results are equal but for memory in
+    differ after the region while dead (`deadK`, checked by the tool). Hypotheses on the
+    original's run: H-safe, H-term, H-cfi, H-entry, H-miss, H-exit and H-sys with dead registers;
+    `Main.l4_contracts` discharges the region-level checks. The results are equal but for memory in
     the replaced bytes and the registers still dead (none outside `deadK`; a finished process is
     observed by its trace, exit and memory). -/
 theorem l4 (E : SysEnv) {inL inR : Linux.Input} {chL chR : LinuxRV64.Choice}
     (h : Linux.Coupled inL inR chL chR) (aux : chL.auxiliary = chR.auxiliary)
     (fp : NoCompiler.Reg → Word) (T : Typed.TokEnv)
+    (hscan_dead : deadOk imgL.fetch (regionDL fnL []) deadK = true)
     (hsafe : FaultFreeS (stepM E imgL) (inP fullDom) (initM elfL inL chL fp))
     (hterm : TermS (stepM E imgL) (inP fullDom) (initM elfL inL chL fp))
     (hcfi : CfiHyp E imgL fullDom (initM elfL inL chL fp) (regionDL fnL []) fnL.entry)
@@ -41,7 +37,7 @@ theorem l4 (E : SysEnv) {inL inR : Linux.Input} {chL chR : LinuxRV64.Choice}
       (initM elfL inL chL fp) (initM elfR inR chR fp) :=
   ⟨imageLoaded_of (img := imgL) fun i hi => byteL i (imgL_size ▸ hi),
     imageLoaded_of (img := imgR) fun i hi => byteR i (imgR_size ▸ hi),
-    refineVE (region_equiv T) bindL bindR hfetch (fun _ _ => fullDom_mem _) dead_ok
+    refineVE (region_equiv T) bindL bindR hfetch (fun _ _ => fullDom_mem _) hscan_dead
       (agm_initial h aux entry_eq same_bytes fp) hsafe hterm hcfi
       (entryHypE_typed hentry @RDARG@) hmiss hexit hsys⟩
 

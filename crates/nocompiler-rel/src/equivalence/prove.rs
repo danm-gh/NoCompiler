@@ -214,12 +214,23 @@ pub fn prove(o: &Opts) -> Result<(Map<String, Value>, u8), String> {
         if !(crate::a64::is_a64(&l) && crate::a64::is_a64(&r)) {
             return Err("the two sides are for different targets (one is AArch64)".into());
         }
+        let typed = crate::a64::typed(&l, &r);
+        if o.require_typed && !typed {
+            let missing = [&l, &r]
+                .into_iter()
+                .filter(|side| side.export.is_none())
+                .map(|side| format!("{}:{}", side.src, side.func))
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(format!("missing required typed export: {missing}"));
+        }
         crate::relcert::set_a64(true);
         let outs_v = crate::a64::outs(o)?;
         let zone = zone_of(o, &l, &r);
         let mut res = Map::new();
         res.insert("left".into(), json!(format!("{}:{}", l.src, l.func)));
         res.insert("right".into(), json!(format!("{}:{}", r.src, r.func)));
+        res.insert("typed".into(), json!(typed));
         res.insert("dir".into(), json!(tmp.to_string_lossy()));
         if o.sides {
             res.insert("verdict".into(), json!("sides"));
