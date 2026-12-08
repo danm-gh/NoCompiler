@@ -125,11 +125,11 @@ theorem checkWith_of_parts {dec : Path → Tm → Option Bool} {cL : Code} {DL :
     {cR : Code} {DR : Dom} {eR : Word} {X : Cert}
     (hz : (X.zoneOk && (X.entryZone == 0 || Lowered.isa.sp == 2)) = true)
     (hw : X.cuts.all (fun C => C.wf && C.keepsEntryMemories X) = true)
-    (he : Gen.checkSegWith Lowered.isa dec (Gen.defaultChecks Lowered.isa dec [] X)
+    (he : Gen.checkSegWith Lowered.isa (decLem X.lemmas dec) (Gen.defaultChecks Lowered.isa (decLem X.lemmas dec) [] X)
       (fun _ _ path => path) X cL DL cR DR true true [] (entrySide eL) (X.rightEntryZ eR)
       (factsPath X.pre) = true)
-    (hc : X.cuts.all (fun C => Gen.checkSegWith Lowered.isa dec
-      (Gen.defaultChecks Lowered.isa dec [] X) (fun _ _ path => path) X cL DL cR DR C.stepL
+    (hc : X.cuts.all (fun C => Gen.checkSegWith Lowered.isa (decLem X.lemmas dec)
+      (Gen.defaultChecks Lowered.isa (decLem X.lemmas dec) [] X) (fun _ _ path => path) X cL DL cR DR C.stepL
       C.stepR C.carry (cutSide false C.pcLo C.regsL C.slotsL C.mem)
       (cutSide true (some C.pcR) C.regsR C.slotsR C.rightMemory)
       (factsPath (C.facts ++ Cut.uniFacts C))) = true) :

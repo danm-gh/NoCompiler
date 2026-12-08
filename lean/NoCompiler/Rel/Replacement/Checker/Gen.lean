@@ -104,7 +104,7 @@ theorem checkWith_sound_split (hI : Sym M I) (hdec : DecSound dec)
     ⟨by rw [era]; exact hretL, by rw [era]; exact hretR, by rw [era]; exact hretOk,
       fun i hi => by simp [splitEnv, regN, hi], rfl,
       fun _ => ⟨splitEnv_m0 X s t, splitEnv_mR X s t ht⟩⟩
-  exact checkWith_sound_fromEntries hI hdec hck ctx
+  exact checkWith_sound_fromEntries hI (decLem_sound hdec) hck ctx
     (splitLeft_rep I.ra X s t eL hpc hlive hxinit) (splitRight_rep I.ra X s t eR ht)
     rfl rfl (factsPath_holds hpre) runL runR
 

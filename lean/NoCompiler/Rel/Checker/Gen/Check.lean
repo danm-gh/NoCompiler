@@ -242,7 +242,7 @@ def checkWithFrom (keep : List Reg) (cL : Img) (DL : DomT) (cR : Img) (DR : DomT
 /-- Verify the certificate with its standard entry sides. -/
 def checkWith (keep : List Reg) (cL : Img) (DL : DomT) (eL : Word) (cR : Img) (DR : DomT)
     (eR : Word) (X : Cert) : Bool :=
-  checkWithFrom I dec keep cL DL cR DR X (entrySide eL) (X.rightEntry eR)
+  checkWithFrom I (decLem X.lemmas dec) keep cL DL cR DR X (entrySide eL) (X.rightEntry eR)
 end
 
 end NoCompiler.Rel.Gen

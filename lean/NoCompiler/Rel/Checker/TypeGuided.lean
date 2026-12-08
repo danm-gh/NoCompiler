@@ -195,8 +195,8 @@ variable {Img DomT : Type} (I : Isa Img DomT) (dec : Path → Tm → Option Bool
     segment. With no unary facts it checks exactly what `checkWith` checks. -/
 def checkWithU (keep : List Reg) (cL : Img) (DL : DomT) (eL : Word) (cR : Img) (DR : DomT)
     (eR : Word) (X : Cert) : Bool :=
-  checkWithChecks I dec (defaultChecks I dec keep X) (fun _ _ path => path) cL DL cR DR X
-    (entrySide eL) (X.rightEntry eR) Cut.uniFactsG
+  checkWithChecks I (decLem X.lemmas dec) (defaultChecks I (decLem X.lemmas dec) keep X)
+    (fun _ _ path => path) cL DL cR DR X (entrySide eL) (X.rightEntry eR) Cut.uniFactsG
 end
 
 section
@@ -228,13 +228,13 @@ theorem checkWithU_sound (hI : Sym M I) (hdec : DecSound dec)
     exact ⟨this.1, this.2.1, this.2.2.1, this.2.2.2.1,
       M.setPc_mem s eR, this.2.2.2.2.2⟩
   obtain ⟨pc, liveL, liveR, regs, mem, xiL, xiR⟩ :=
-    checkWith_sound_withCutFacts (Inv := fun _ => True) (checks := defaultChecks I dec keep X)
-      hI hdec hck (fun _ _ _ _ _ h => h) (fun _ _ _ _ _ _ _ _ _ _ _ _ _ => trivial) hctx
+    checkWith_sound_withCutFacts (Inv := fun _ => True)
+      (checks := defaultChecks I (decLem X.lemmas dec) keep X) hI (decLem_sound hdec) hck (fun _ _ _ _ _ h => h) (fun _ _ _ _ _ _ _ _ _ _ _ _ _ => trivial) hctx
       (entrySide_rep I.ra s eL hpc hlive hxinit) hR rfl rfl (factsPath_holds hpre) trivial
       (fun _ _ _ _ _ _ _ path checked ctx left right pcL pcR => by
         obtain ⟨cutOk, rest⟩ := Bool.and_eq_true_iff.mp checked
         obtain ⟨regs, memory⟩ := Bool.and_eq_true_iff.mp rest
-        exact final_obs hI hdec path cutOk regs memory ctx left right pcL pcR)
+        exact final_obs hI (decLem_sound hdec) path cutOk regs memory ctx left right pcL pcR)
       (cutFactsSound_of_uniFrom huni) hrL hrR
   exact ⟨pc, liveL, liveR, regs, fun x hx => mem x hx (congrFun (M.setPc_mem s eR).symm x), xiL, xiR⟩
 

@@ -1,4 +1,5 @@
 import NoCompiler.Rel.Checker.Gen.Check
+import NoCompiler.Rel.Symbolic.LemmaSound
 import NoCompiler.Rel.Symbolic.Sound
 import NoCompiler.Core.Equiv
 
@@ -839,7 +840,7 @@ theorem checkWith_sound (hI : Sym M I) (hdec : DecSound dec)
     exact ⟨this.1, this.2.1, this.2.2.1, this.2.2.2.1,
       M.setPc_mem s eR, this.2.2.2.2.2⟩
   obtain ⟨pc, liveL, liveR, regs, mem, xiL, xiR⟩ :=
-    checkWith_sound_fromEntries hI hdec hck hctx (entrySide_rep I.ra s eL hpc hlive hxinit) hR
+    checkWith_sound_fromEntries hI (decLem_sound hdec) hck hctx (entrySide_rep I.ra s eL hpc hlive hxinit) hR
       rfl rfl (factsPath_holds hpre) hrL hrR
   exact ⟨pc, liveL, liveR, regs, fun x hx => mem x hx (congrFun (M.setPc_mem s eR).symm x), xiL, xiR⟩
 
