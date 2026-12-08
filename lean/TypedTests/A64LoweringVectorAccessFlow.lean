@@ -1,4 +1,4 @@
-import NoCompiler.A64.Lower.VectorAccessFlow
+import NoCompiler.ISA.AArch64.Lower.VectorAccessFlow
 
 open NoCompiler NoCompiler.A64 NoCompiler.A64.Lower
 open NoCompiler.Shared NoCompiler.Generic

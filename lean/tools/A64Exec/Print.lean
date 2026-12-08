@@ -1,5 +1,5 @@
 import Arm64.Trusted.ISA.Syntax
-import NoCompiler.A64.Ext.Instr
+import NoCompiler.ISA.AArch64.Ext.Instr
 
 /-
 Upstream's decoded instructions (`Arm64.Instr`) printed in LLVM's assembly syntax, in the base

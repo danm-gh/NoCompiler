@@ -59,7 +59,7 @@ for variant in Left Right; do
 
     cat > "$tmp/${variant}Call.lean" <<LEAN
 import $variant
-import NoCompiler.Rel.Compose
+import NoCompiler.Rel.Composition
 
 open NoCompiler
 

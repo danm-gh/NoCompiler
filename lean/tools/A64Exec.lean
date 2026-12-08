@@ -1,4 +1,4 @@
-import NoCompiler.A64.Machine
+import NoCompiler.ISA.AArch64.Machine
 import Std.Data.HashMap
 import A64Exec.Print
 

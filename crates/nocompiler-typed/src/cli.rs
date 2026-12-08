@@ -765,7 +765,10 @@ pub(crate) fn check_thumb_lean(
         .join("\n");
 
     let mut base_module = String::new();
-    let _ = writeln!(base_module, "import NoCompiler.Armv7em.Sound.Main");
+    let _ = writeln!(
+        base_module,
+        "import NoCompiler.ISA.Armv7EM.Typed.Checker.Soundness"
+    );
     // the proofs use the library tactics `nocompiler_check` / `nocompiler_decide` (one guarded
     // `native_decide`; one kernel check per point under kernel-only)
     if args.prove {

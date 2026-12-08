@@ -1,5 +1,5 @@
-import NoCompiler.Rel.ReplaceCtx
-import NoCompiler.A64.Lower
+import NoCompiler.Rel.Replacement.Context
+import NoCompiler.ISA.AArch64.Lower
 
 /-!
 The shared context checker (`Rel/ReplaceCtx`) on AArch64 through `A64.Lower.isa`, the same

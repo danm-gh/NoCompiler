@@ -1,5 +1,5 @@
-import NoCompiler.Rel.DagNSound
-import NoCompiler.A64.Rel.DagSound
+import NoCompiler.Rel.Symbolic.DagNSound
+import NoCompiler.ISA.AArch64.Rel.DagSound
 
 namespace RelTests.DagBounds
 

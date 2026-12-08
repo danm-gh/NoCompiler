@@ -1,6 +1,6 @@
 import RelTests.ReplaceTwo
 import RelTests.ReplaceRV64Facts
-import NoCompiler.Rel.ReplaceCtxRV64
+import NoCompiler.Rel.Replacement.Context.RV64
 
 /-!
 Whole-program replacement of a function **called from several sites** (M4 (c), the shape of

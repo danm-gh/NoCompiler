@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.Main
+import NoCompiler.Typed.Checker.Soundness
 /-! The note's `sum`, assembled by clang, checked by the Lean checker.
     The record below is written by hand (the Rust export will produce it). -/
 open NoCompiler NoCompiler.Typed

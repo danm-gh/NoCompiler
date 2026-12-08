@@ -1,4 +1,4 @@
-import NoCompiler.Rel.ReplaceCongr
+import NoCompiler.Rel.Replacement.Composition.Congr
 
 /-!
 Tests of `Rel.ReplaceCongr` on a 4-register, 8-bit toy lowering.

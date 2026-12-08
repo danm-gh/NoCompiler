@@ -140,7 +140,7 @@ fn render(
 ) -> String {
     let attr = |k: &str| meta.get(k).map_or("-", String::as_str).to_owned();
     let mut m = format!(
-        "import NoCompiler.Armv7em.ImageStep\n\n/-! ARMv7E-M Thumb-2 range [{start:#x}, {:#x}) of a linked ELF\n\
+        "import NoCompiler.ISA.Armv7EM.ImageStep\n\n/-! ARMv7E-M Thumb-2 range [{start:#x}, {:#x}) of a linked ELF\n\
          (`.ARM.attributes`: cpu {}, arch {}, dsp {}, fp {}, float ABI {}). -/\n\n\
          namespace «{namespace}»\nopen NoCompiler NoCompiler.Armv7em\n\n",
         start + 2 * halfwords.len() as u64,

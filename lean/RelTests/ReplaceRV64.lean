@@ -1,5 +1,5 @@
 import RelTests.ReplaceRV64Facts
-import NoCompiler.Rel.Compose
+import NoCompiler.Rel.Composition
 
 /-!
 RV64 integration test of the replacement composition (review of PR #95, item 4): existing typed +

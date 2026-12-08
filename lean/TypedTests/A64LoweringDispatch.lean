@@ -1,4 +1,4 @@
-import NoCompiler.A64.Check
+import NoCompiler.ISA.AArch64.Typed.Checker
 
 open NoCompiler NoCompiler.A64 NoCompiler.A64.Lower
 

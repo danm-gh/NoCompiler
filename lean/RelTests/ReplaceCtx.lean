@@ -1,4 +1,4 @@
-import NoCompiler.Rel.ReplaceCtx
+import NoCompiler.Rel.Replacement.Context
 
 /-!
 Tests of the context checker `Rel.ReplaceCtx` on a toy 8-bit ISA with four registers, lowered to

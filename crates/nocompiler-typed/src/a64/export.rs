@@ -252,7 +252,10 @@ pub fn to_lean(
     theorems: bool,
 ) -> String {
     let mut s = String::new();
-    let _ = writeln!(s, "import NoCompiler.A64.Sound.Prog");
+    let _ = writeln!(
+        s,
+        "import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Prog"
+    );
     if theorems {
         let _ = writeln!(s, "import NoCompiler.Tactic");
     }

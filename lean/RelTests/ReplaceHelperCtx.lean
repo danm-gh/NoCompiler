@@ -1,6 +1,6 @@
 import RelTests.ReplaceHelper
 import RelTests.ReplaceRV64Facts
-import NoCompiler.Rel.ReplaceCtxRV64
+import NoCompiler.Rel.Replacement.Context.RV64
 
 /-!
 Whole-program replacement with an **added helper** (P1-A item 4): `examples/rel/replace_helper_{l,r}.s`.

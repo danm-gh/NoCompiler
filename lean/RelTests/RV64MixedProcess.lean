@@ -1,4 +1,4 @@
-import NoCompiler.Rel.RV64MixedProcess
+import NoCompiler.ISA.RV64.Mixed.Process
 
 open NoCompiler
 open NoCompiler.Rel.RV64Mixed

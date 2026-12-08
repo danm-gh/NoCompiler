@@ -1,4 +1,4 @@
-import NoCompiler.A64.Lower.PairFlow
+import NoCompiler.ISA.AArch64.Lower.PairFlow
 
 namespace TypedTests.A64LoweringPairFlow
 

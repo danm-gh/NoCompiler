@@ -4,7 +4,7 @@
 -- Regenerate it when crates/nocompiler-rel/src/deploy.rs changes.
 import NoCompiler.Deployment.L2
 import Lean
-import NoCompiler.Rel.InferTyped
+import NoCompiler.Rel.Certificate.InferTyped
 set_option maxRecDepth 200000
 set_option maxHeartbeats 0
 namespace RelTests.VerifyL2

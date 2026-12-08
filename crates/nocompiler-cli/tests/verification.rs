@@ -871,7 +871,7 @@ impl SafetyOracle {
                 .is_ok_and(|o| o.status.success())
         });
         let library = lean.join(format!(
-            ".lake/build/lib/lean/NoCompiler/{checker}/Sound/Prog.olean"
+            ".lake/build/lib/lean/NoCompiler/{checker}/Soundness/Prog.olean"
         ));
         let unavailable = missing
             .map(|tool| format!("cannot run {tool} --version"))
@@ -986,7 +986,7 @@ fn safety_evidence<'a>(
 
 #[test]
 fn rv64_safety_proof_excludes_a_call_without_a_contract() {
-    let Some(oracle) = SafetyOracle::new("riscv64", "Typed") else {
+    let Some(oracle) = SafetyOracle::new("riscv64", "Typed/Checker") else {
         return;
     };
     let source = "#: partial fn f [x] in a0: int(x) stack 0\n\
@@ -1009,7 +1009,7 @@ fn rv64_safety_proof_excludes_a_call_without_a_contract() {
 
 #[test]
 fn safety_oracles_rv64() {
-    let Some(oracle) = SafetyOracle::new("riscv64", "Typed") else {
+    let Some(oracle) = SafetyOracle::new("riscv64", "Typed/Checker") else {
         return;
     };
     // The only instruction jumps to itself.
@@ -1149,7 +1149,7 @@ fn safety_oracles_rv64() {
 
 #[test]
 fn safety_oracles_aarch64() {
-    let Some(oracle) = SafetyOracle::new("aarch64", "A64") else {
+    let Some(oracle) = SafetyOracle::new("aarch64", "ISA/AArch64/Typed/Checker") else {
         return;
     };
     let spin = "#: partial fn spin [n] in x0: int(n) stack 0\n\

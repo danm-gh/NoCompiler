@@ -1,5 +1,5 @@
-import NoCompiler.A64.Sound.Prog
-import NoCompiler.Rel.ReplaceCtxA64
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Prog
+import NoCompiler.Rel.Replacement.Context.AArch64
 import RelTests.ReplaceMainA64Fixture
 
 /-!

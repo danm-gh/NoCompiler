@@ -1,4 +1,4 @@
-import NoCompiler.A64.Sound.Prog
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Prog
 
 /-! Soundness audit of the AArch64 call rule (A-8, audit E-24): the record of
     `tests/typed/corpus/a64/o1_call_ext.s` (two `bl` of an external `sum`, exported by

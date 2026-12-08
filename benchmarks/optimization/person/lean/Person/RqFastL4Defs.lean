@@ -1,8 +1,8 @@
 import Lean
-import NoCompiler.Rel.HandGoal
-import NoCompiler.Rel.InferTyped
+import NoCompiler.Rel.Symbolic.HandGoal
+import NoCompiler.Rel.Certificate.InferTyped
 import NoCompiler.Tactic
-import NoCompiler.Typed.Sound.Main
+import NoCompiler.Typed.Checker.Soundness
 /-!
 # person requant, fast candidate at its place in person-orig: the region (definitions)
 

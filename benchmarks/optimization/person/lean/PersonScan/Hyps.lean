@@ -1,5 +1,5 @@
 import PersonScan.Cfi
-import NoCompiler.Rel.ReplaceMixedSys
+import NoCompiler.Rel.Replacement.Mixed.Sys
 
 /-!
 # person: the checks over person-orig's image for H-entry and H-sys

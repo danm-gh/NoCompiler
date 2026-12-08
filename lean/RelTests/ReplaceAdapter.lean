@@ -1,5 +1,5 @@
 import RelTests.EntryZone
-import NoCompiler.Rel.ReplaceAdapter
+import NoCompiler.Rel.Replacement.Checker.Adapter
 
 /-!
 Positive adapter test (docs/specification/replacement.md): the checked RV64 pair of `RelTests/EntryZone`

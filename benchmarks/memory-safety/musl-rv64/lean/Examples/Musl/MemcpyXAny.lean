@@ -1,5 +1,5 @@
 import Examples.Musl.MemcpyXCerts
-import NoCompiler.Typed.Sound.TrackArgs
+import NoCompiler.Typed.Checker.Soundness.TrackArgs
 
 /-!
 # musl `memcpy` (memcpy-x.s, the other compiled variant): functional correctness (T)

@@ -1,6 +1,6 @@
-import NoCompiler.Rel.InferTyped
-import NoCompiler.Typed.Sound.Main
-import NoCompiler.Rel.ReplaceMixedMulti
+import NoCompiler.Rel.Certificate.InferTyped
+import NoCompiler.Typed.Checker.Soundness
+import NoCompiler.Rel.Replacement.Mixed.Multi
 set_option maxRecDepth 200000
 set_option maxHeartbeats 0
 

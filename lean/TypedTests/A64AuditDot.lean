@@ -1,4 +1,4 @@
-import NoCompiler.A64.Sound.Prog
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness.Prog
 
 /-! Soundness audit of the dot product rule (the extension layer `A64/Ext`, audit E-24): the
     record of `sdot16` in `tests/typed/corpus/a64/o3_dotprod.s` (`ldr q; ldr q; subs; sdot;

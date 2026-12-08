@@ -1,6 +1,6 @@
 import RelTests.Elf.CortexM4Kernels
 import RelTests.Elf.CortexM7Kernels
-import NoCompiler.Armv7em.Sound.Main
+import NoCompiler.ISA.Armv7EM.Typed.Checker.Soundness
 
 /-!
 Typed loops on the linked ARMv7E-M ELFs (`fixtures/armv7em`, `sum_words` and `fill_words`,

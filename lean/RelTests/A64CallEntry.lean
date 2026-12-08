@@ -1,4 +1,4 @@
-import NoCompiler.A64.Rel.CallEntry
+import NoCompiler.ISA.AArch64.Rel.CallEntry
 
 open NoCompiler NoCompiler.A64.Rel
 

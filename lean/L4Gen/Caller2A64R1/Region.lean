@@ -1,5 +1,5 @@
-import NoCompiler.A64.Rel.SigPre
-import NoCompiler.A64.Sound.Main
+import NoCompiler.ISA.AArch64.Rel.SigPre
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness
 set_option maxRecDepth 200000
 set_option maxHeartbeats 0
 

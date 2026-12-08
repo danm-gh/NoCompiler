@@ -1,4 +1,4 @@
-import NoCompiler.A64.Lower.BranchFlow
+import NoCompiler.ISA.AArch64.Lower.BranchFlow
 
 namespace TypedTests.A64LoweringBranch
 

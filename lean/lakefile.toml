@@ -1,6 +1,6 @@
 name = "nocompiler"
 version = "0.1.0"
-defaultTargets = ["NoCompiler", "NoCompilerCompat", "TypedTests", "RelTests", "GuideExamples", "LeanExamples"]
+defaultTargets = ["NoCompiler", "TypedTests", "RelTests", "GuideExamples", "LeanExamples"]
 
 # No dependencies on purpose: the trusted base of a nocompiler proof is the Lean
 # kernel plus the definitions docs/trust.md lists.
@@ -49,14 +49,6 @@ name = "AArch64Extensions"
 srcDir = "isa/aarch64"
 roots = ["NoCompiler.ISA.AArch64.Ext.Dot", "NoCompiler.ISA.AArch64.Ext.Instr"]
 precompileModules = true
-
-# The old module names of the Lean layout before the move to NoCompiler/ISA/<target>,
-# Rel/{Symbolic,Certificate,Checker,Composition}, Typed/Checker and Replacement: one-line
-# shims (lean/NoCompiler/...) that import the moved modules. Built by default so generated
-# proofs and tests that still import the old names find them.
-[[lean_lib]]
-name = "NoCompilerCompat"
-roots = ["NoCompilerCompat"]
 
 # Tests of the core library; not part of it.
 [[lean_lib]]

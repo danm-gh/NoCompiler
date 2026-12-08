@@ -1,5 +1,5 @@
 import RelTests.A64Basic
-import NoCompiler.Rel.ReplaceGen
+import NoCompiler.Rel.Replacement.Checker.Gen
 
 /-!
 The split-entry adapter `Rel.Gen.checkWith_sound_split` instantiated on AArch64

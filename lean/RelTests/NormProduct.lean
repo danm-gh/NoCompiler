@@ -1,5 +1,5 @@
-import NoCompiler.Rel.NormSound
-import NoCompiler.Rel.Arith
+import NoCompiler.Rel.Symbolic.NormSound
+import NoCompiler.Rel.Symbolic.Arith
 
 /-! The normaliser distributes a product of linear forms: a strength-reduced step `(i + 1)·k`
 meets `i·k + k`, and a hoisted `a·a + 1` times a load meets the product recomputed in the loop. -/

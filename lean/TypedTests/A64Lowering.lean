@@ -1,4 +1,4 @@
-import NoCompiler.A64.Lower.Extension
+import NoCompiler.ISA.AArch64.Lower.Extension
 
 namespace TypedTests.A64Lowering
 

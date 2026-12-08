@@ -1,4 +1,4 @@
-import NoCompiler.Armv7em.Rel.Main
+import NoCompiler.ISA.Armv7EM.Rel.Main
 
 /-! The dead stack zone below the entry `sp` may not wrap below address 0: `RelEntry.spNoWrap`
 (part of every `Armv7em.Rel.PartialEquiv` entry condition) rejects a zone larger than `sp`. -/

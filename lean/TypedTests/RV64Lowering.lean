@@ -1,4 +1,4 @@
-import NoCompiler.RV64.Lower
+import NoCompiler.ISA.RV64.Lower
 
 /-!
 Kernel tests of the RV64 lowering (`NoCompiler/RV64/Lower.lean`): lowered runs on concrete

@@ -107,7 +107,7 @@ pub(crate) fn prove_bv(
             .collect::<Vec<_>>()
             .join(", ")
     );
-    let head = header(l, r, false, "NoCompiler.Rel.BvEquiv");
+    let head = header(l, r, false, "NoCompiler.Rel.Symbolic.BvEquiv");
     // pass 1: the explored paths, printed
     let mut pr = String::new();
     for s in ["L", "R"] {

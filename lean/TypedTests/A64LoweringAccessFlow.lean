@@ -1,4 +1,4 @@
-import NoCompiler.A64.Lower.AccessFlow
+import NoCompiler.ISA.AArch64.Lower.AccessFlow
 
 namespace TypedTests.A64LoweringAccessFlow
 

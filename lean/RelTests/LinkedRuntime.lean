@@ -1,5 +1,5 @@
-import NoCompiler.Rel.Runtime.Memcpy
-import NoCompiler.Rel.LinkedData
+import NoCompiler.ISA.RV64.Rel.Runtime.Memcpy
+import NoCompiler.Rel.Composition.LinkedData
 
 open NoCompiler NoCompiler.Rel
 namespace LinkedRuntimeTests

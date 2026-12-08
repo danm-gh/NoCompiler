@@ -1,7 +1,7 @@
 import Person.L4Fast
-import NoCompiler.Rel.ReplaceMixedCfi
-import NoCompiler.Rel.ReplaceMixedSys
-import NoCompiler.Rel.ReplaceMixedMiss
+import NoCompiler.Rel.Replacement.Mixed.Cfi
+import NoCompiler.Rel.Replacement.Mixed.Sys
+import NoCompiler.Rel.Replacement.Mixed.Miss
 
 /-!
 # person L4, fast candidate, with the image checks as tool-checked hypotheses

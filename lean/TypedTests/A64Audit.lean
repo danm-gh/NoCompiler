@@ -1,4 +1,4 @@
-import NoCompiler.A64.Sound.Main
+import NoCompiler.ISA.AArch64.Typed.Checker.Soundness
 /-! Soundness audit of the AArch64 rules (audit E-24, as RISC-V's `SoundnessAudit.lean`): the
     record of `tests/typed/corpus/a64/o1_set.s` (a store with a `uxtw` index, exported by
     `nocompiler safe check --image … --export-lean`) is accepted, and each wrong variant of the

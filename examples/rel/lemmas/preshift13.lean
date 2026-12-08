@@ -3,7 +3,7 @@ Lean proofs of lemmas in `preshift13.lem`, named there with `(proof lean preshif
 `nocompiler-rel lemmas preshift13.lem --lean-check` (or `check … --lean-check`) has Lean check
 each named theorem at its lemma's statement (variables, then the bound hypotheses, in order).
 -/
-import NoCompiler.Machine
+import NoCompiler.ISA.RV64.Machine
 import Std.Tactic.BVDecide
 
 open NoCompiler

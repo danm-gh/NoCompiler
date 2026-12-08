@@ -1,4 +1,4 @@
-import NoCompiler.Typed.Sound.Main
+import NoCompiler.Typed.Checker.Soundness
 /-! Static data in the Lean checker (I30/I32 with the linked image, docs/implementation/checker.md):
     `auipc a1, 0; ld a0, 16(a1); ret` reads the read-only word at 0x1010. The data symbol's
     capability is a `borrow ℓ ↦ bytes[8] ro` clause and the image gives `ℓ = 0x1010`;

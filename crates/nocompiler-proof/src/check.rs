@@ -339,7 +339,7 @@ mod tests {
     #[test]
     fn expected_source_defines_the_statement() {
         let e = ExpectedStatement {
-            imports: vec!["NoCompiler.Typed.Sound.Main".into()],
+            imports: vec!["NoCompiler.Typed.Checker.Soundness".into()],
             definitions: "def n : Nat := 1".into(),
             statement: "n = 1".into(),
             artifacts: vec![],
@@ -349,7 +349,7 @@ mod tests {
             guarantees: Guarantees::default(),
         };
         let s = expected_source(&e);
-        assert!(s.starts_with("import Lean\nimport NoCompiler.Typed.Sound.Main\n"));
+        assert!(s.starts_with("import Lean\nimport NoCompiler.Typed.Checker.Soundness\n"));
         assert!(s.contains("namespace NcCheck.Expected\ndef n : Nat := 1"));
         assert!(s.contains("def expected : Prop :=\n  n = 1"));
     }

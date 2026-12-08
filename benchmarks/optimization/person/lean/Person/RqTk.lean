@@ -1,5 +1,5 @@
 import Lean
-import NoCompiler.Rel.HandGoal
+import NoCompiler.Rel.Symbolic.HandGoal
 import NoCompiler.Rel.Symbolic.BvEquiv
 open NoCompiler NoCompiler.Rel
 

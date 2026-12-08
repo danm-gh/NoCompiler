@@ -1,4 +1,4 @@
-import NoCompiler.A64.Check
+import NoCompiler.ISA.AArch64.Typed.Checker
 
 namespace TypedTests.A64LoweringVectorFlow
 

@@ -38,7 +38,7 @@ fn lean_semantics_agree_with_qemu() {
         .unwrap_or(48);
     let dir = std::env::temp_dir().join(format!("nocompiler-semantics-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let mut lean = String::from("import NoCompiler.Run\nopen NoCompiler\n\n");
+    let mut lean = String::from("import NoCompiler.ISA.RV64.Run\nopen NoCompiler\n\n");
     let mut want = Vec::new();
     for p in 0..n {
         let asm = dir.join(format!("p{p}.S"));
@@ -259,7 +259,7 @@ fn unimp_is_sigill_under_qemu_and_no_step_in_lean() {
     );
     let words: Vec<String> = bin.text.iter().map(|w| format!("0x{w:08x}#32")).collect();
     let lean = format!(
-        "import NoCompiler.Run\nopen NoCompiler\n\ndef code : Code := ⟨0x{:x}#64, #[{}]⟩\n#eval IO.println (match runToEcall code 100 {{ regs := fun _ => 0, pc := 0x{:x}#64, mem := fun _ => 0, trace := [], exit := none }} with\n  | some _ => \"REACHED\"\n  | none => \"FAULT\")\n#eval IO.println s!\"DECODE {{decode 0xc0001073#32 == some .unimp}}\"\n",
+        "import NoCompiler.ISA.RV64.Run\nopen NoCompiler\n\ndef code : Code := ⟨0x{:x}#64, #[{}]⟩\n#eval IO.println (match runToEcall code 100 {{ regs := fun _ => 0, pc := 0x{:x}#64, mem := fun _ => 0, trace := [], exit := none }} with\n  | some _ => \"REACHED\"\n  | none => \"FAULT\")\n#eval IO.println s!\"DECODE {{decode 0xc0001073#32 == some .unimp}}\"\n",
         bin.text_addr,
         words.join(", "),
         bin.text_addr
