@@ -515,16 +515,17 @@ jobs:
       #                          and the recorded output of every executed
       #                          AArch64 fixture
       #   golang-go              the Go fixture, which found five decoder bugs
+      #   z3                     nocompiler-rel's SMT bridge unit test (smt::answers)
       - name: Install the oracles
         run: |
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y clang llvm binutils qemu-user-static golang-go \
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y clang llvm binutils qemu-user-static golang-go z3 \
             gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
       - name: Build the fixture corpus
         run: ./scripts/toolkit/build-fixtures.sh
       - name: Say which oracles are present
         run: |
-          for t in clang llvm-objdump objdump readelf c++filt qemu-x86_64 go rustc; do
+          for t in clang llvm-objdump objdump readelf c++filt qemu-x86_64 go rustc z3; do
             printf '%-16s %s\n' "$t" "$(command -v $t || echo MISSING)"
           done
       # `--no-fail-fast`: without it cargo stops at the first failing test
