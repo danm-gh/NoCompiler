@@ -3,9 +3,81 @@
 
 use crate::lean_runtime::{self, Limits, Mode, Run};
 use std::path::Path;
-/// The axioms a proof in the Lean core may use (docs/trust.md); anything else (`sorryAx`,
-/// a user axiom, `Lean.ofReduceBool` from `native_decide`) means not proved.
+/// The axioms a proof in the Lean core may use (docs/trust.md); in kernel-only mode anything
+/// else (`sorryAx`, a user axiom, `Lean.ofReduceBool` from `native_decide`) means not proved.
 pub const STANDARD_AXIOMS: [&str; 3] = ["propext", "Classical.choice", "Quot.sound"];
+
+/// The proof mode (docs/trust.md, "Proof modes"). Native is the default: the checkers run by
+/// `native_decide` / `bv_decide`, and a proof may use `Lean.ofReduceBool`, `Lean.trustCompiler`
+/// and their per-call axioms (`*._native.native_decide.ax_*`, `*._native.bv_decide.ax_*`) besides
+/// the standard ones. Kernel-only (`--kernel-only`, or this variable set to anything but `0` or
+/// empty) is the high-assurance mode: kernel reduction, the standard axioms only. `sorryAx` and
+/// user axioms are refused in both.
+pub const KERNEL_ONLY_ENV: &str = "NOCOMPILER_KERNEL_ONLY";
+/// The flag every proving command accepts; it sets [`KERNEL_ONLY_ENV`] for the whole process
+/// tree (the tools run each other).
+pub const KERNEL_ONLY_FLAG: &str = "--kernel-only";
+/// The native tactics whose per-call axioms the native mode accepts.
+pub const NATIVE_KINDS: [&str; 2] = ["native_decide", "bv_decide"];
+
+/// Whether the high-assurance kernel-only mode is selected.
+pub fn kernel_only() -> bool {
+    std::env::var_os(KERNEL_ONLY_ENV).is_some_and(|v| !v.is_empty() && v != "0")
+}
+
+/// Select kernel-only mode for this process and the tools it runs.
+pub fn set_kernel_only() {
+    // SAFETY: called by the binaries' `main` before any thread is spawned.
+    unsafe { std::env::set_var(KERNEL_ONLY_ENV, "1") };
+}
+
+/// Remove every `--kernel-only` from `args` (a command line), selecting kernel-only mode if any.
+pub fn take_kernel_only_flag<T: AsRef<std::ffi::OsStr>>(args: Vec<T>) -> Vec<T> {
+    let before = args.len();
+    let args: Vec<T> = args
+        .into_iter()
+        .filter(|a| a.as_ref() != std::ffi::OsStr::new(KERNEL_ONLY_FLAG))
+        .collect();
+    if args.len() != before {
+        set_kernel_only();
+    }
+    args
+}
+
+/// For a generated theorem proved by a library tactic (`nocompiler_check`, `nocompiler_kernel`,
+/// `nocompiler_decide`): the prefix selecting the proof mode, `set_option nocompiler.native true in`
+/// (one guarded `native_decide`) unless kernel-only.
+pub fn native_option_in() -> &'static str {
+    if kernel_only() {
+        ""
+    } else {
+        "set_option nocompiler.native true in\n"
+    }
+}
+
+/// For a generated closed decidable check in a module without the library tactics: `native_decide`,
+/// or `decide +kernel` under kernel-only.
+pub fn decide_tactic() -> &'static str {
+    if kernel_only() {
+        "decide +kernel"
+    } else {
+        "native_decide"
+    }
+}
+
+/// The axioms beyond the standard ones that a theorem uses (reported with every native proof).
+pub fn extra_axioms(axioms: &[String]) -> Vec<String> {
+    axioms
+        .iter()
+        .filter(|a| !STANDARD_AXIOMS.contains(&a.as_str()))
+        .cloned()
+        .collect()
+}
+
+/// The configured policy accepts `axioms` (see [`AxiomPolicy::configured`]).
+pub fn accepted(axioms: &[String]) -> bool {
+    AxiomPolicy::configured().accepts(axioms)
+}
 
 pub const AXIOM_REPORT: &str = "NOCOMPILER_AXIOMS ";
 
@@ -49,6 +121,18 @@ pub fn parse_axiom_report(report: &str, theorem: &str) -> Option<Vec<String>> {
 pub enum AxiomPolicy<'a> {
     Kernel,
     Native(&'a [&'a str]),
+}
+
+impl AxiomPolicy<'static> {
+    /// The policy of the selected proof mode: `Kernel` under kernel-only, else `Native` with
+    /// [`NATIVE_KINDS`].
+    pub fn configured() -> Self {
+        if kernel_only() {
+            Self::Kernel
+        } else {
+            Self::Native(&NATIVE_KINDS)
+        }
+    }
 }
 
 impl AxiomPolicy<'_> {
@@ -110,18 +194,23 @@ impl Evidence<'_> {
     }
 }
 
-/// Check a generated module in kernel mode and return the named theorem's audited axioms.
+/// Check a generated module and return the named theorem's audited axioms, accepted by the
+/// selected proof mode ([`AxiomPolicy::configured`]).
 pub fn run_lean(lean_dir: &Path, module_text: &str, theorem: &str) -> Result<Vec<String>, String> {
     let evidence = Evidence {
         theorem,
-        policy: AxiomPolicy::Kernel,
+        policy: AxiomPolicy::configured(),
     };
     let job = run_module(lean_dir, &evidence.module(module_text))?;
     let axioms = evidence
         .report(&job)
         .ok_or_else(|| format!("no valid axiom report for {theorem}"))?;
     if !evidence.policy.accepts(&axioms) {
-        return Err(format!("nonstandard axioms {}", axioms.join(", ")));
+        return Err(format!(
+            "axioms not accepted{}: {}",
+            if kernel_only() { " (kernel-only)" } else { "" },
+            evidence.policy.unexpected(&axioms).join(", ")
+        ));
     }
     Ok(axioms)
 }
@@ -143,7 +232,47 @@ pub fn run_module(lean_dir: &Path, source: &str) -> Result<Run, String> {
     Ok(job)
 }
 
-/// Only the standard axioms.
+/// Only the standard axioms (what kernel-only accepts; see [`accepted`] for the selected mode).
 pub fn standard(axioms: &[String]) -> bool {
     AxiomPolicy::Kernel.accepts(axioms)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn v(xs: &[&str]) -> Vec<String> {
+        xs.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn modes_accept_and_refuse() {
+        let native = AxiomPolicy::Native(&NATIVE_KINDS);
+        let ok = v(&[
+            "propext",
+            "Lean.ofReduceBool",
+            "Lean.trustCompiler",
+            "M.rel_ok._native.native_decide.ax_1_3",
+            "M.q._native.bv_decide.ax_2_1",
+        ]);
+        assert!(native.accepts(&ok));
+        assert_eq!(AxiomPolicy::Kernel.unexpected(&ok), ok[1..].to_vec());
+        assert_eq!(extra_axioms(&ok), ok[1..].to_vec());
+        for bad in [
+            "sorryAx",
+            "My.axiom",
+            "M._native.other.ax_1_1",
+            "._native.bv_decide.ax_1_1",
+        ] {
+            assert!(!native.accepts(&v(&[bad])), "{bad}");
+            assert!(!AxiomPolicy::Kernel.accepts(&v(&[bad])), "{bad}");
+        }
+        assert!(AxiomPolicy::Kernel.accepts(&v(&STANDARD_AXIOMS)));
+    }
+
+    #[test]
+    fn kernel_only_flag_is_taken() {
+        let args = take_kernel_only_flag(vec!["prove".to_string(), "x".into()]);
+        assert_eq!(args, ["prove", "x"]);
+    }
 }

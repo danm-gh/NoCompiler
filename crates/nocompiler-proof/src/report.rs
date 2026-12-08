@@ -135,6 +135,26 @@ pub enum Trust {
     Native,
 }
 
+impl Trust {
+    /// What a proof with these axioms trusts: `Native` if it uses any beyond the standard ones.
+    pub fn of_axioms(axioms: &[String]) -> Self {
+        if crate::axioms::extra_axioms(axioms).is_empty() {
+            Self::Kernel
+        } else {
+            Self::Native
+        }
+    }
+
+    /// The trust the selected proof mode allows (docs/trust.md "Proof modes").
+    pub fn configured() -> Self {
+        if crate::axioms::kernel_only() {
+            Self::Kernel
+        } else {
+            Self::Native
+        }
+    }
+}
+
 /// The kind of a hypothesis the theorem keeps (docs: residual assumptions).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AssumptionKind {
@@ -349,13 +369,20 @@ impl ProofReport {
                 .filter_map(|x| x.as_str().map(str::to_owned))
                 .collect()
         });
+        // a result that names its mode keeps it; otherwise its axioms say (docs/trust.md
+        // "Proof modes"); under kernel-only nothing beyond the standard axioms is accepted
         let trust = match s("trust").or(s("mode")) {
             Some("native") => Trust::Native,
-            _ => Trust::Kernel,
+            Some("kernel") => Trust::Kernel,
+            _ => axioms
+                .as_deref()
+                .map(Trust::of_axioms)
+                .unwrap_or(Trust::Kernel),
         };
         let policy = match trust {
+            _ if crate::axioms::kernel_only() => crate::axioms::AxiomPolicy::Kernel,
             Trust::Kernel => crate::axioms::AxiomPolicy::Kernel,
-            Trust::Native => crate::axioms::AxiomPolicy::Native(&["native_decide", "bv_decide"]),
+            Trust::Native => crate::axioms::AxiomPolicy::Native(&crate::axioms::NATIVE_KINDS),
         };
         let verified = matches!(
             status,
@@ -483,7 +510,8 @@ mod tests {
             json!({"status": "verified-l4", "theorem": "T", "axioms": [], "verified": false}),
             json!({"status": "verified-l4", "axioms": []}),
             json!({"status": "generated", "theorem": "T", "axioms": []}),
-            json!({"status": "verified-l4", "theorem": "T", "axioms": ["Lean.ofReduceBool"]}),
+            json!({"status": "verified-l4", "theorem": "T", "axioms": ["Lean.ofReduceBool"], "trust": "kernel"}),
+            json!({"status": "verified-l4", "theorem": "T", "axioms": ["Lean.ofReduceBool", "My.ax"]}),
         ] {
             let r = ProofReport::from_legacy(
                 &legacy(bad.clone()),
@@ -496,6 +524,16 @@ mod tests {
             assert_eq!(j["guarantees"]["memory_safety"], false, "{bad}");
             assert!(j["reason"].is_string(), "{bad}");
         }
+    }
+
+    #[test]
+    fn native_axioms_without_a_mode_are_a_native_proof() {
+        // the default proof mode (docs/trust.md); `NOCOMPILER_KERNEL_ONLY` is not set in tests
+        let native = legacy(json!({"status": "verified-l4", "theorem": "T",
+            "axioms": ["propext", "Lean.ofReduceBool", "T._native.native_decide.ax_1_1"]}));
+        let r = ProofReport::from_legacy(&native, Property::Replacement, Scope::WholeProgram);
+        assert!(r.is_proved());
+        assert_eq!(r.to_json()["proof"]["trust"], "native");
     }
 
     #[test]
