@@ -40,8 +40,8 @@ fn lean_semantics_agree_with_sail() {
     let lld = tool("LLD", &["ld.lld", "ld.lld-20", "ld.lld-19", "ld.lld-18"]);
     let lake = tool("LAKE", &["lake"]);
     let (Some(clang), Some(lld), Some(lake), Some(sim)) = (clang, lld, lake, sail()) else {
-        eprintln!(
-            "SKIPPED lean_semantics_agree_with_sail: needs clang, ld.lld, lake and SAIL_RISCV_SIM"
+        common::skipped(
+            "lean_semantics_agree_with_sail: needs clang, ld.lld, lake and SAIL_RISCV_SIM",
         );
         return;
     };
@@ -199,7 +199,7 @@ fn unimp_traps_in_sail() {
     let clang = tool("CLANG", &["clang"]);
     let lld = tool("LLD", &["ld.lld", "ld.lld-20", "ld.lld-19", "ld.lld-18"]);
     let (Some(clang), Some(lld), Some(sim)) = (clang, lld, sail()) else {
-        eprintln!("SKIPPED unimp_traps_in_sail: needs clang, ld.lld and SAIL_RISCV_SIM");
+        common::skipped("unimp_traps_in_sail: needs clang, ld.lld and SAIL_RISCV_SIM");
         return;
     };
     let dir = std::env::temp_dir().join(format!("nocompiler-sail-unimp-{}", std::process::id()));

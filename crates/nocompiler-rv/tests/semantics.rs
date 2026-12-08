@@ -27,8 +27,8 @@ fn lean_semantics_agree_with_qemu() {
     let qemu = tool("QEMU_RISCV64", &["qemu-riscv64", "qemu-riscv64-static"]);
     let lake = tool("LAKE", &["lake"]);
     let (Some(clang), Some(lld), Some(qemu), Some(lake)) = (clang, lld, qemu, lake) else {
-        eprintln!(
-            "SKIPPED lean_semantics_agree_with_qemu: needs clang, ld.lld, qemu-riscv64 and lake"
+        common::skipped(
+            "lean_semantics_agree_with_qemu: needs clang, ld.lld, qemu-riscv64 and lake",
         );
         return;
     };
@@ -209,8 +209,8 @@ fn unimp_is_sigill_under_qemu_and_no_step_in_lean() {
     let qemu = tool("QEMU_RISCV64", &["qemu-riscv64", "qemu-riscv64-static"]);
     let lake = tool("LAKE", &["lake"]);
     let (Some(clang), Some(lld), Some(qemu), Some(lake)) = (clang, lld, qemu, lake) else {
-        eprintln!(
-            "SKIPPED unimp_is_sigill_under_qemu_and_no_step_in_lean: needs clang, ld.lld, qemu-riscv64 and lake"
+        common::skipped(
+            "unimp_is_sigill_under_qemu_and_no_step_in_lean: needs clang, ld.lld, qemu-riscv64 and lake",
         );
         return;
     };

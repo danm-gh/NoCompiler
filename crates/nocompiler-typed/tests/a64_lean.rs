@@ -4,6 +4,8 @@
 //!
 //! Needs clang, ld.lld and lake (with the Lean project built); prints SKIPPED without them.
 
+mod oracle;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -19,7 +21,7 @@ fn a64_corpus_proves() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let lean = root.join("lean");
     if !have("clang") || !have("ld.lld") || !have("lake") || !lean.join(".lake/build").exists() {
-        println!("SKIPPED: needs clang, ld.lld, lake and a built lean/ project");
+        oracle::skipped("needs clang, ld.lld, lake and a built lean/ project");
         return;
     }
     let bin = PathBuf::from(env!("CARGO_BIN_EXE_nocompiler-typed"));
@@ -139,7 +141,7 @@ fn a64_corpus_certs() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let lean = root.join("lean");
     if !have("clang") || !have("ld.lld") || !have("lake") || !lean.join(".lake/build").exists() {
-        println!("SKIPPED: needs clang, ld.lld, lake and a built lean/ project");
+        oracle::skipped("needs clang, ld.lld, lake and a built lean/ project");
         return;
     }
     let bin = PathBuf::from(env!("CARGO_BIN_EXE_nocompiler-typed"));
@@ -208,7 +210,7 @@ fn a64_corpus_certs() {
 fn a64_object_compare() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     if !have("clang") {
-        println!("SKIPPED: needs clang");
+        oracle::skipped("needs clang");
         return;
     }
     let bin = PathBuf::from(env!("CARGO_BIN_EXE_nocompiler-typed"));
@@ -263,7 +265,7 @@ fn a64_generated_agree() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let lean = root.join("lean");
     if !have("clang") || !have("ld.lld") || !have("lake") || !lean.join(".lake/build").exists() {
-        println!("SKIPPED: needs clang, ld.lld, lake and a built lean/ project");
+        oracle::skipped("needs clang, ld.lld, lake and a built lean/ project");
         return;
     }
     let bin = PathBuf::from(env!("CARGO_BIN_EXE_nocompiler-typed"));

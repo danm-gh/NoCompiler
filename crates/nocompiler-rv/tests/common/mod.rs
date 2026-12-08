@@ -5,6 +5,15 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// A test whose oracle is missing: prints `SKIPPED why`, or fails when
+/// `NOCOMPILER_REQUIRE_ORACLES=1` (CI sets it where the oracles are installed).
+pub fn skipped(why: &str) {
+    if std::env::var("NOCOMPILER_REQUIRE_ORACLES").as_deref() == Ok("1") {
+        panic!("NOCOMPILER_REQUIRE_ORACLES=1 but the oracle is missing: {why}");
+    }
+    eprintln!("SKIPPED {why}");
+}
+
 pub fn tool(var: &str, names: &[&str]) -> Option<String> {
     let cands: Vec<String> = match std::env::var(var) {
         Ok(v) => vec![v],

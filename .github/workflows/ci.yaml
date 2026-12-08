@@ -243,11 +243,20 @@ jobs:
           REL_MEM: 4G
 
   # The machine model's oracle tests (llvm-mc, qemu, Sail; they run Lean on generated
-  # programs), the typed-RISC-V checker, and the RV64/AArch64 safety proof oracles.
+  # programs), the AArch64 Lean/QEMU differential tests, and the RV64/AArch64 safety proof
+  # oracles. NOCOMPILER_REQUIRE_ORACLES / _LEAN / _SAFETY_ORACLES make a missing tool fail here
+  # instead of skipping. The other nocompiler-rv / nocompiler-typed tests are pure Rust and run
+  # in `test`. One profile for every step, so the test dependencies are built once.
   rv-oracles:
     needs: lean
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "true"
+      CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: "true"
+      # each test binary would otherwise go through a thin-LTO link: optimized code, quick links
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -255,7 +264,7 @@ jobs:
         with:
           # only main saves (see `on:`); pull requests restore main's cache
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Oracles (llvm-mc, clang, ld.lld, qemu-riscv64)
+      - name: Oracles (llvm-mc, clang, ld.lld, qemu-riscv64, qemu-aarch64)
         run: |
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -q
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends clang jq lld llvm qemu-user
@@ -287,16 +296,12 @@ jobs:
         env:
           NOCOMPILER_REQUIRE_SAFETY_ORACLES: "1"
           NOCOMPILER_REQUIRE_LEAN: "1"
-          CARGO_PROFILE_RELEASE_LTO: "false"
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
-      # the machine model's oracle tests (llvm-mc, qemu, Sail) and the typed-RISC-V checker
-      - run: cargo test --release -p nocompiler-rv -p nocompiler-typed --no-fail-fast -- --nocapture
+      - name: Machine-model and AArch64 oracle tests (llvm-mc, qemu, Sail, Lean)
+        run: |
+          cargo test --locked --release -p nocompiler-rv --test decode --test semantics --test sail --no-fail-fast -- --nocapture
+          cargo test --locked --release -p nocompiler-typed --test a64_decode --test a64_lean --test a64_exec --test a64_crc32 --test a64_dotprod --no-fail-fast -- --nocapture
         env:
-          CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "true"
-          CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: "true"
-          # each test binary would otherwise go through a thin-LTO link: optimized code, quick links
-          CARGO_PROFILE_RELEASE_LTO: "false"
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
+          NOCOMPILER_REQUIRE_ORACLES: "1"
 
   # The relational checker: proof runtime, RV64 replacement proofs from the public CLI, and
   # AArch64 Rust certificate inference.
@@ -388,10 +393,6 @@ jobs:
         run: |
           lake env lean --version
           ../scripts/ci/lake.sh build NoCompiler.Armv7em.Machine
-      # elan is installed with --default-toolchain none: `lake` outside lean/ (the test runs in the
-      # crate directory) has no toolchain until a default is set.
-      - name: Default Lean toolchain for lake outside lean/
-        run: elan default "$(cat lean/lean-toolchain)"
       - name: Compare Thumb semantics with QEMU
         env:
           NOCOMPILER_REQUIRE_THUMB_ORACLES: "1"
