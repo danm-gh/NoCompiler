@@ -16,6 +16,9 @@
 //! outs a0                    result registers (default: prove's --outs)
 //! zone 16                    stack bytes below the entry sp not compared
 //! pre  a1 <u 2**61           an entry fact (over the entry registers)
+//! sep  a0, 8*a2, a1, 64      two byte ranges [a0, a0+8*a2) and [a1, a1+64) that do not overlap
+//!                            (or wrap): an entry fact, so a precondition of the theorem;
+//!                            loads then pass stores the ranges show they miss
 //! cut L .LBB0_1 R .LBB0_1    a cut: the left and right program points, each a label of its
 //!                            file (.Lxxx or a symbol), label+offset, or an address (0x...)
 //!   k 1 1                    visits that end a segment on each side (default 1 1)
@@ -1201,6 +1204,40 @@ fn side_ix(h: &str) -> usize {
     usize::from(h == "R")
 }
 
+/// The entry facts of `sep A, LA, B, LB`: `[A, A+LA)` and `[B, B+LB)` neither wrap nor overlap.
+/// Both no-wrap conditions are needed (the checker's disjointness query, `disjP` in
+/// `Rel/Certificate.lean`, asks that the accessed range's last byte does not wrap either). They
+/// are separate facts, so that the only disjunction is the order of the two ranges: the query
+/// splits on a path's disjunctions up to a small depth.
+fn sep_facts(rest: &str) -> Result<[String; 3], String> {
+    let mut parts = Vec::new();
+    let (mut depth, mut start) = (0i32, 0usize);
+    for (i, ch) in rest.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth == 0 => {
+                parts.push(rest[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(rest[start..].trim());
+    let [a, la, b, lb] = parts[..] else {
+        return Err("sep A, LA, B, LB".into());
+    };
+    if parts.iter().any(|p| p.is_empty()) {
+        return Err("sep A, LA, B, LB".into());
+    }
+    let (ae, be) = (format!("({a}) + ({la})"), format!("({b}) + ({lb})"));
+    Ok([
+        format!("({a}) <=u {ae}"),
+        format!("({b}) <=u {be}"),
+        format!("{ae} <=u ({b}) || {be} <=u ({a})"),
+    ])
+}
+
 /// Text as a Lean `Cert` term. `outs`/`zone` are the defaults when the text has none.
 pub fn text_to_cert(
     src: &str,
@@ -1251,6 +1288,12 @@ pub fn text_to_cert(
                 }
                 "pre" => {
                     pre.push(expr(rest, &names)?);
+                    return Ok(());
+                }
+                "sep" => {
+                    for f in sep_facts(rest)? {
+                        pre.push(expr(&f, &names)?);
+                    }
                     return Ok(());
                 }
                 "cut" => {
@@ -1589,6 +1632,44 @@ mod tests {
         assert_eq!(parse_expr("2**64", &names).unwrap(), T::Lit(0));
         assert!(parse_expr("a0 $ a1", &names).is_err());
         assert!(parse_expr("foo + 1", &names).is_err());
+    }
+
+    #[test]
+    fn sep_is_an_entry_fact() {
+        let names = BTreeMap::new();
+        let with = text_to_cert("sep a0, 8*a2, a1, 64\n", None, None, None, None).unwrap();
+        let by_hand = text_to_cert(
+            "pre a0 <=u a0 + 8*a2\npre a1 <=u a1 + 64\npre a0 + 8*a2 <=u a1 || a1 + 64 <=u a0\n",
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(with, by_hand);
+        // with a cut: the fact is the cut's too (proved on arrival, assumed after)
+        let cut = text_to_cert(
+            "sep a0, 8, a1, 8\ncut L 0x1000 R 0x2000\n",
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        for f in sep_facts("a0, 8, a1, 8").unwrap() {
+            let fact = lean(&parse_expr(&f, &names).unwrap());
+            assert_eq!(cut.matches(&fact).count(), 2, "{cut}");
+        }
+        for bad in [
+            "sep a0, 8, a1",
+            "sep a0, 8, a1, 8, 9",
+            "sep a0, , a1, 8",
+            "sep a0 8 a1 8",
+        ] {
+            assert!(text_to_cert(bad, None, None, None, None).is_err(), "{bad}");
+        }
+        // commas inside calls are not separators
+        assert!(text_to_cert("sep max(a0, a1), 8, a2, 8\n", None, None, None, None).is_ok());
     }
 
     #[test]

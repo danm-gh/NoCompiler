@@ -34,7 +34,8 @@ Commands and options: [reference/cli.md](../reference/cli.md#equivalence-equiv-p
 Rejected on RV64:
 - system calls; indirect jumps other than the return; calls out of the region (calls into it are
   followed);
-- loads that partially overlap a store, or are at a symbolic distance from it;
+- loads that partially overlap a store, or are at a symbolic distance from it unless the path
+  shows they miss (e.g. from a certificate's `sep` ranges);
 - loops needing a ratio other than 1:1, 2:1, 1:2, or an invariant not affine in registers and
   stack slots;
 - against `-O0`, loops that read an array between their own stack stores.

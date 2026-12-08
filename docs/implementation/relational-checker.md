@@ -27,8 +27,11 @@ cut L .LBB0_1 R .LBB0_1         # label, label+offset, or 0x… address
   fact k != 0                   # proved on arrival, assumed after
 ```
 
-Other lines: `pre`, `slot` (a stack slot's value), `uni` (a fact from the type), `k 2 1` (visits
-per side, for unrolled loops). On rejection, the reasons come back in the same notation, and
+Other lines: `pre`, `sep`, `slot` (a stack slot's value), `uni` (a fact from the type), `k 2 1`
+(visits per side, for unrolled loops). `sep A, LA, B, LB` is the entry fact that the byte ranges
+`[A, A+LA)` and `[B, B+LB)` neither wrap nor overlap (`lean/RelTests/CertSep.lean`). Like every
+`pre` line it is a precondition of the theorem and a fact at every cut, and it lets a load pass a
+store at a symbolic distance when the ranges show they miss (`resolveP`). On rejection, the reasons come back in the same notation, and
 `cert.txt` holds the certificate tried.
 
 The checker runs every left path from the entry or a cut to a return or a cut, then the right
