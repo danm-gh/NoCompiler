@@ -701,7 +701,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends clang jq lld llvm python3 ripgrep z3
-          rustup toolchain install nightly-2026-09-17 --component rustc-dev,llvm-tools --target riscv64imac-unknown-none-elf
+          rustup toolchain install nightly-2026-09-17 --component rustc-dev,llvm-tools --target riscv64imac-unknown-none-elf,aarch64-unknown-none-softfloat,thumbv7em-none-eabihf
       - name: Lean (elan; the build comes from the lean job)
         uses: ./.github/actions/lean
         with:
@@ -723,6 +723,8 @@ jobs:
           done
       - name: Run the smoke regressions
         run: scripts/ci/typed-regressions.sh -j 2 -o "$RUNNER_TEMP/regressions" $(grep -v '^#' scripts/ci/typed-smoke.txt)
+        env:
+          NOCOMPILER_REQUIRE_ORACLES: "1"
       - name: Upload the regression logs
         if: failure()
         uses: actions/upload-artifact@v4
@@ -753,7 +755,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends clang jq lld llvm python3 ripgrep z3
-          rustup toolchain install nightly-2026-09-17 --component rustc-dev,llvm-tools --target riscv64imac-unknown-none-elf
+          rustup toolchain install nightly-2026-09-17 --component rustc-dev,llvm-tools --target riscv64imac-unknown-none-elf,aarch64-unknown-none-softfloat,thumbv7em-none-eabihf
       - name: Lean (elan; the build comes from the lean job)
         uses: ./.github/actions/lean
         with:
@@ -775,6 +777,8 @@ jobs:
           done
       - name: Run the verification regressions
         run: scripts/ci/typed-regressions.sh -j 2 -s ${{ matrix.shard }}/3 -o "$RUNNER_TEMP/regressions"
+        env:
+          NOCOMPILER_REQUIRE_ORACLES: "1"
       - name: Upload the regression logs
         if: failure()
         uses: actions/upload-artifact@v4
