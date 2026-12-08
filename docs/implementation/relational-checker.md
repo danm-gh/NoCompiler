@@ -34,6 +34,31 @@ Other lines: `pre`, `sep`, `slot` (a stack slot's value), `uni` (a fact from the
 store at a symbolic distance when the ranges show they miss (`resolveP`). On rejection, the reasons come back in the same notation, and
 `cert.txt` holds the certificate tried.
 
+### Nonlinear lemma hints (`use`)
+
+The arithmetic is linear: a product of two unknowns is an atom it knows almost nothing about, so
+a row-major index bound such as `p·D + oc < P·D` from `p < P` and `oc < D` is out of its reach. A
+`use` line names a proved lemma and its terms (`Cert.lemmas`, `Rel/Symbolic/Lemma.lean`):
+
+| line | premises | conclusions |
+|---|---|---|
+| `use mulLe a, b, c, d, B, D` | `a ≤ b`, `c ≤ d`, `b ≤ B`, `d ≤ D` | `a·c ≤ b·d` |
+| `use rowMajor a, b, c, d, B, D` | `a < b`, `c < d`, `b ≤ B`, `d ≤ D` | `a·d + c < b·d`, `a·d ≤ a·d + c` |
+| `use mulBound a, b, A, B` | `a ≤ A`, `b ≤ B` | `a·b ≤ A·B` |
+
+All comparisons are unsigned. `B`, `D` (`A`, `B`) are constants whose product is below `2^64`
+(checked when the line is read and again by Lean), so no product overflows. When the decision
+leaves a condition open and a hint's conclusions mention one of its products, the checker proves
+the hint's premises with the same decision under the path and retries with the conclusions as
+facts (`decLem`). Each lemma is proved once (`Rel/Symbolic/LemmaSound.lean`), and `decLem`
+keeps the decision sound, so the theorem is unchanged: a wrong hint is not used.
+
+A hint may stand anywhere; inside a cut it uses that cut's variable names. The Rust inferrer
+proposes `rowMajor` hints at a cut with two strict bounds on its variables (32-bit factor
+bounds). Example: `lean/RelTests/CertNonlinear.lean`, a loop whose bounds check needs the
+row-major bound, rejected without the hint, with a wrong instantiation, a missing premise and
+overflowing or unproved bounds.
+
 The checker runs every left path from the entry or a cut to a return or a cut, then the right
 side under that path's conditions. Paired ends must both return with equal results and memory, or
 both reach one cut and establish its invariant. Symbolic terms are compared after normalisation
