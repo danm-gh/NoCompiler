@@ -11,7 +11,7 @@ H-cfi's static part for person **discharged by a scan of the original's image**
 `cfiHyp_of_scan`, `CfiHyp` reduces to H-dyn (`DynHyp`: dynamic jumps and `ecall` outside the
 region do not land strictly inside it), and the start state is not in the region.
 -/
-namespace Person.Cfi
+namespace PersonScan.Cfi
 open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64
 open NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceMixedElf Person.Orig
 open Person.RqFastL4 (fnL)
@@ -84,4 +84,4 @@ theorem atEntry0 (inL : Linux.Input) (chL : LinuxRV64.Choice) (fp : NoCompiler.R
   have hn : ¬ D.mem elfL.entry := by decide +kernel
   exact absurd h hn
 
-end Person.Cfi
+end PersonScan.Cfi

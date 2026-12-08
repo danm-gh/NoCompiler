@@ -19,9 +19,10 @@ needs more than 8 GB).
 set_option maxRecDepth 200000
 set_option maxHeartbeats 0
 
-namespace Person.L4Fast
+namespace PersonScan.Dead
 open NoCompiler NoCompiler.Rel NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceCtxRV64
 open NoCompiler.Rel.ReplaceMixedElf
+open Person.L4Fast (getR)
 
 /-- The dead registers in the candidate's region (pcs not listed: none dead). -/
 def deadIn : DeadMap :=
@@ -337,4 +338,4 @@ theorem dead_scan : deadOkXE (fetchG Person.Orig.getL 0x8341c) [(0x8dbf4, 140)] 
 theorem in_scan : regionInOk (fetchG getR 0x8341c) [(0x8dbf4, 140)] deadK Person.RqFastL4.obsV = true := by
   decide +kernel
 
-end Person.L4Fast
+end PersonScan.Dead

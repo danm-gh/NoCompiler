@@ -44,6 +44,8 @@ pub struct MultiSpec {
     pub force: bool,
     /// Replace existing `L4Gen/<NAME>` and `L4Gen/<NAME>R<k>` directories.
     pub overwrite: bool,
+    /// Opt-in: also generate per-binary Lean scan modules under `L4GenScan/<NAME>*`.
+    pub kernel_scans: bool,
 }
 
 struct Region {
@@ -111,6 +113,8 @@ impl MultiSpec {
         }
         let elf_path = fs::canonicalize(&self.elf).map_err(|e| format!("{}: {e}", self.elf))?;
         let elf = parse_elf(fs::read(&elf_path).map_err(|e| format!("{}: {e}", self.elf))?)?;
+        let isa = crate::l4gen::isa::isa_for_machine(elf.machine)?;
+        let lean = isa.lean();
         let mut rs = self
             .regions
             .iter()
@@ -173,12 +177,18 @@ impl MultiSpec {
                 keep: Some(keep.join(format!("r{k}"))),
                 force: self.force,
                 overwrite: self.overwrite,
+                kernel_scans: self.kernel_scans,
                 ..Default::default()
             };
             let report = one
                 .generate()
                 .map_err(|e| format!("region {k} ({}): {e}", hex(r.lo)))?;
-            sites.push((report["call_sites"].clone(), report["prechecks"].clone()));
+            let free = report["free_pre"].as_bool().unwrap_or(true);
+            sites.push((
+                report["call_sites"].clone(),
+                report["prechecks"].clone(),
+                free,
+            ));
         }
 
         // The multi-region modules.
@@ -256,9 +266,9 @@ impl MultiSpec {
                 hex(r.lo)
             );
             // The fetch that straddles the region's start, unless it lies in a region.
-            // the fetch straddling the region's start, unless it is inside another region
-            let prev = r.lo.wrapping_sub(2);
-            if !in_any(prev) {
+            if let Some(prev) = isa.straddle_prev(r.lo)
+                && !in_any(prev)
+            {
                 prevs.push(hex(prev));
             }
             let _ = writeln!(
@@ -269,23 +279,64 @@ impl MultiSpec {
             );
             let _ = writeln!(
                 noecalls,
-                "  · exact {q}.Hyps.noEcall_ok pc (({q}.Elf.region_mem pc).mpr h)"
+                "    · exact hscan_nosys{k} pc (({q}.Elf.region_mem pc).mpr h)"
             );
+            let fn_l = format!("{q}.R.fnL");
+            let cs = format!("{q}.Elf.callSites");
+            let cfi_ty = isa.cfi_scan_ty(&fn_l, &cs);
+            let call_ty = isa.call_scan_ty(&fn_l, &cs);
+            let free_k = sites[k - 1].2;
+            let pre_hyp = if free_k {
+                String::new()
+            } else {
+                format!(
+                    "\n    (hpre{k} : PreHyp E imgL fullDom ({init_l}) {fn_l} T)",
+                    init_l = lean.init_l
+                )
+            };
             let _ = writeln!(
                 rhyps,
-                "    (hdyn{k} : DynHyp E imgL fullDom (initM elfL inL chL fp)\n      \
-                 (regionDL {q}.R.fnL []) {q}.R.fnL.entry)\n    \
-                 (hcall{k} : CallHyp E imgL fullDom (initM elfL inL chL fp)\n      \
-                 (regionDL {q}.R.fnL []) {q}.R.fnL.entry {q}.Hyps.callSites)\n    \
-                 (hcallsp{k} : CallSpHyp E imgL fullDom (initM elfL inL chL fp) {q}.Hyps.callSites)"
+                "    (hscan_cfi{k} : {cfi_ty})\n    \
+                 (hscan_reg{k} : ∀ pc, (regionDL {fn_l} []).mem pc → (pc - {fn_l}.entry).toNat % 4 = 0 →\n      \
+                 regionOk imgL.fetch (regionDL {fn_l} []) {fn_l}.entry pc = true)\n    \
+                 (hscan_calls{k} : {call_ty})\n    \
+                 (hscan_nosys{k} : ∀ pc, (regionDL {fn_l} []).mem pc → {no_sys} imgL.fetch pc = true)\n    \
+                 (hdyn{k} : DynHyp E imgL fullDom ({init_l})\n      \
+                 (regionDL {fn_l} []) {fn_l}.entry)\n    \
+                 (hcall{k} : CallHyp E imgL fullDom ({init_l})\n      \
+                 (regionDL {fn_l} []) {fn_l}.entry {cs})\n    \
+                 (hcallsp{k} : CallSpHyp E imgL fullDom ({init_l}) {cs}){pre_hyp}",
+                no_sys = lean.no_sys_name,
+                init_l = lean.init_l
             );
-            let _ = writeln!(
-                cfis,
-                "    · exact cfiHyp_of_scan {q}.Cfi.scan ({q}.Cfi.atEntry0 inL chL fp) hdyn{k}"
+            let cfi_scan_k =
+                isa.cfi_from_scan(&format!("{q}.Elf.zero_out"), &format!("hscan_cfi{k}"));
+            let init_l = lean.init_l;
+            let cfi_term_k = format!(
+                "(cfiHyp_of_scan {cfi_scan_k} (atEntry_of_out (s := {init_l}) {q}.Elf.entry_out) hdyn{k})"
+            );
+            let pre_arg_k = if free_k {
+                format!("(preHyp_of_free {q}.Elf.free_ok)")
+            } else {
+                format!("hpre{k}")
+            };
+            let _ = writeln!(cfis, "      · exact {cfi_term_k}");
+            let entry_term_k = isa.entry_from_scan(
+                &cfi_term_k,
+                &format!("hscan_cfi{k}"),
+                &format!("{q}.Elf.zero_out"),
+                &format!("hscan_reg{k}"),
+                &format!("hscan_calls{k}"),
+                &pre_arg_k,
+                &format!("{q}.Elf.entry_mem"),
+                &format!("(entInv_of_out (s := {init_l}) {q}.Elf.entry_out)"),
+                &format!("hcall{k}"),
+                &format!("hcallsp{k}"),
             );
             let _ = writeln!(
                 entries,
-                "    · exact {q}.Hyps.entry E fp T hdyn{k} hcall{k} hcallsp{k}"
+                "      · exact {}",
+                isa.multi_entry_term(&entry_term_k)
             );
         }
         let chain = (2..=n).fold("e1".to_owned(), |a, k| format!("({a}).trans e{k}"));
@@ -319,17 +370,35 @@ impl MultiSpec {
             },
             "\n",
         );
+        let rs_bounds: Vec<(u64, u64)> = rs.iter().map(|r| (r.lo, r.hi)).collect();
         let vars: Vec<(&str, String)> = vec![
             ("P", p.clone()),
             ("P1", p1.clone()),
             ("N", n.to_string()),
+            ("MULTI_ELF_IMPORTS", lean.multi_elf_imports.to_owned()),
+            ("MULTI_ELF_OPENS", lean.multi_elf_opens.to_owned()),
+            ("IMGTYPE", lean.image_type.to_owned()),
+            ("PAGERULES", lean.page_rules.to_owned()),
+            ("CHOICETYPE", lean.choice_type.to_owned()),
+            ("COUPLED", lean.coupled_pred.to_owned()),
+            ("FPBINDER", lean.fp_binder.to_owned()),
+            ("FPARG", lean.fp_arg.to_owned()),
+            ("INITL", lean.init_l.to_owned()),
+            ("INITR", lean.init_r.to_owned()),
+            ("AGMINIT", lean.agm_init.to_owned()),
+            ("AGM_PRED", lean.agm_pred.to_owned()),
+            ("NOSYSNAME", lean.no_sys_name.to_owned()),
+            (
+                "MULTI_HFETCH",
+                isa.multi_hfetch_proof(&p1, base, &rs_bounds, &prevs),
+            ),
             ("ELFNAME", self.elf.clone()),
             ("REGIONLIST", list),
             (
                 "IMPORTS",
                 join(
                     &|k, r| {
-                        let mut s = format!("import {}.Hyps", pk(k));
+                        let mut s = format!("import {}.Elf", pk(k));
                         if let Some(t) = &r.proof {
                             let m = t.rsplit_once('.').map_or(t.as_str(), |x| x.0);
                             let _ = write!(s, "\nimport {m}");
@@ -447,6 +516,7 @@ impl MultiSpec {
             "dir": dir.display().to_string(),
             "elf": relative(&elf_path, &std::env::current_dir().unwrap_or_default()),
             "keep": keep.display().to_string(),
+            "scan_mode": if self.kernel_scans { "kernel" } else { "tool-checked" },
             "regions": ks().map(|(k, r)| serde_json::json!({
                 "module": pk(k),
                 "start": hex(r.lo),
@@ -464,7 +534,7 @@ impl MultiSpec {
         if self.build {
             let module = format!("{p}.Main");
             let mut trusted = crate::l4gen::generated_imports(&dir);
-            trusted.extend((1..=n).map(|k| format!("{}.Hyps", pk(k))));
+            trusted.extend((1..=n).map(|k| format!("{}.Elf", pk(k))));
             let untrusted: Vec<String> = rs
                 .iter()
                 .filter_map(|r| r.proof.as_ref())
@@ -521,6 +591,7 @@ mod tests {
             build: false,
             force: false,
             overwrite: true,
+            kernel_scans: false,
         }
     }
 
@@ -552,5 +623,32 @@ mod tests {
             .generate()
             .unwrap_err();
         assert!(e.contains("fully qualified"), "{e}");
+    }
+
+    /// Overlapping AArch64 regions are rejected before any generation.
+    #[test]
+    fn overlapping_a64_regions_rejected() {
+        let r = root();
+        let elf = r.join("examples/l4gen/caller2_a64.elf");
+        if !elf.exists() {
+            return;
+        }
+        let e = MultiSpec {
+            elf: elf.display().to_string(),
+            regions: vec![
+                "0x100090:0x1000a0:examples/l4gen/inc3_fast_a64.s".into(),
+                "mul5:examples/l4gen/mul5_fast_a64.s".into(),
+            ],
+            name: "BadA64".into(),
+            lean: r.join("lean"),
+            keep: None,
+            build: false,
+            force: false,
+            overwrite: true,
+            kernel_scans: false,
+        }
+        .generate()
+        .unwrap_err();
+        assert!(e.contains("overlap"), "{e}");
     }
 }

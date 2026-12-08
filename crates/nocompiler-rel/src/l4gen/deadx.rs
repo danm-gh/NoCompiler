@@ -13,7 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use nocompiler_rv::isa::{Instr, Reg, decode};
 
-use super::{Text, cjump, rd, upper};
+use super::rv64::{cjump, fetch, upper};
+use super::{Text, rd};
 
 /// A dead map (pc, the registers that may differ) and the exception pcs.
 pub(super) type DeadMapX = (Vec<(u64, Vec<u8>)>, Vec<u64>);
@@ -206,7 +207,7 @@ pub(super) fn dead_map_x(
             return None;
         }
         let k = map[&pc].clone();
-        let w = match text.fetch(pc) {
+        let w = match fetch(text, pc) {
             None => continue,
             Some((4, w)) => w,
             Some((_, h)) => {
