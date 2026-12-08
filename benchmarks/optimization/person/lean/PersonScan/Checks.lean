@@ -1,5 +1,5 @@
-import Person.L4FastDead
-import Person.Hyps
+import PersonScan.Dead
+import PersonScan.Hyps
 
 /-!
 # person L4, fast candidate: the checks for H-sys and H-exit
@@ -16,9 +16,10 @@ Kernel checks over person-orig's image (read through the file's tree), for `Pers
 set_option maxRecDepth 200000
 set_option maxHeartbeats 0
 
-namespace Person.L4Fast
+namespace PersonScan.Checks
 open NoCompiler NoCompiler.Rel NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceCtxRV64
 open NoCompiler.Rel.ReplaceMixedElf
+open PersonScan.Dead
 
 /-- The dead-map entry's pc does not fetch as `ecall` in the original. -/
 noncomputable def noEcK (p : Word × List NoCompiler.Reg) : Bool := noEcall (fetchG Person.Orig.getL 0x8341c) p.1
@@ -55,7 +56,7 @@ theorem exit_scan : NoCompiler.Rel.ReplaceMixed.scan4 (exitOk (fetchG Person.Ori
   decide +kernel
 
 /-- The return sites of requant's call sites keep the observed registers. -/
-theorem ret_ok : retOk deadK Person.RqFastL4.obsV Person.Hyps.callSites = true := by
+theorem ret_ok : retOk deadK Person.RqFastL4.obsV PersonScan.Hyps.callSites = true := by
   decide +kernel
 
-end Person.L4Fast
+end PersonScan.Checks
