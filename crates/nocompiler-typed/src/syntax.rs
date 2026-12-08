@@ -250,6 +250,8 @@ pub struct SField {
     /// `u8(e)`: the byte at `off` is `e` (an integer in `[0, 2^8)`); otherwise `int(e)`,
     /// the 8-byte word at `off`.
     pub byte: bool,
+    /// `i32(e)`: the aligned 4-byte word at `off` is the signed 32-bit integer `e`.
+    pub w4: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -670,20 +672,22 @@ impl<'a> P<'a> {
             loop {
                 let off = self.num()?;
                 self.expect_p(":")?;
-                let byte = if self.eat_kw("int") {
-                    false
+                let (byte, w4) = if self.eat_kw("int") {
+                    (false, false)
                 } else if self.eat_kw("u8") {
-                    true
+                    (true, false)
+                } else if self.eat_kw("i32") {
+                    (false, true)
                 } else {
                     return Err(format!(
-                        "expected 'int(e)' or 'u8(e)' for a field, found {}",
+                        "expected 'int(e)', 'u8(e)' or 'i32(e)' for a field, found {}",
                         self.here()
                     ));
                 };
                 self.expect_p("(")?;
                 let ty = self.expr()?;
                 self.expect_p(")")?;
-                v.push(SField { off, ty, byte });
+                v.push(SField { off, ty, byte, w4 });
                 if self.eat_p("}") {
                     break;
                 }

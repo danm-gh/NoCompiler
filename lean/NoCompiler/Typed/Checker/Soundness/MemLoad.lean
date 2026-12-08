@@ -273,7 +273,7 @@ theorem Fn.loadE_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S' : 
           have hco := constOff_sound hko ι1
           have hfh := hf fd hfm
           unfold Cap.Field.holds at hfh
-          rw [if_neg (by simp [hfo.2])] at hfh
+          rw [if_neg (by simp [hfo.1.2]), if_neg (by simp [hfo.2])] at hfh
           obtain ⟨-, -, k3⟩ := hfh
           have hw : BitVec.ofInt 64 (b.base.eval ι1 + fd.off) = A := by
             apply BitVec.eq_of_toNat_eq
@@ -281,9 +281,40 @@ theorem Fn.loadE_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S' : 
             omega
           rw [hw] at k3
           simpa [loadVal] using k3
+      · -- `lw`: a 4-byte field, or constant bytes
+        rename_i b' hk'
+        rw [hk] at hk'; cases hk'
+        cases hfd4 : ((Fn.constOff a b.base).bind fun k =>
+            (b.fields.find? (fun g => g.off == k && !g.byte && g.w4)).map (·.ty)) with
+        | some t' =>
+          rw [hfd4] at ht
+          simp only [HOrElse.hOrElse, OrElse.orElse, Option.orElse, Option.some.injEq] at ht; subst ht
+          cases hko : Fn.constOff a b.base with
+          | none => simp [hko] at hfd4
+          | some k =>
+            simp only [hko, Option.bind_some, Option.map_eq_some_iff] at hfd4
+            obtain ⟨fd, hfd, rfl⟩ := hfd4
+            have hfm := List.mem_of_find?_eq_some hfd
+            have hfo := List.find?_some hfd
+            simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hfo
+            have hco := constOff_sound hko ι1
+            have hw : A = BitVec.ofInt 64 (b.base.eval ι1 + fd.off) := by
+              apply BitVec.eq_of_toNat_eq
+              have := toNat_ofInt_of (a := b.base.eval ι1 + fd.off) (by omega) (by omega)
+              omega
+            have hl := Generic.Typed.fieldHolds_load (k := 8) (w := 64) (acc := { bytes := 4, align := 4, signed := true })
+              (by decide) rfl (hf fd hfm) hw
+              (by simp [Generic.Typed.fieldWidth, hfo.1.2, hfo.2]) (Or.inr hfo.1.2) (fun _ => ⟨rfl, by decide⟩)
+            exact hl
+        | none =>
+          rw [hfd4] at ht
+          simp only [HOrElse.hOrElse, OrElse.orElse, Option.orElse] at ht
+          obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.1 ht
+          have hread := constLoad_sound hI1 LdOp.lw.width (A) hv hAt (by omega)
+          exact constLoad_hasInt ι1 .lw s.mem (A) v (by decide) (by decide) hread
       · simpa [loadVal] using byteAt_sound hI1 ht hAt
       · cases ht
-      · rename_i op' _ _ hlbu hld _
+      · rename_i op' _ _ hlbu hld _ _
         obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.1 ht
         have hread := constLoad_sound hI1 op'.width (A) hv hAt (by omega)
         exact constLoad_hasInt ι1 op' s.mem (A) v hlbu hld hread

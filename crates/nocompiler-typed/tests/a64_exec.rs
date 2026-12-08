@@ -100,8 +100,15 @@ fn pinned(s: &Sig) -> BTreeMap<Var, i128> {
     out
 }
 
-/// (base, length, mode, fields, byte fields) of one capability's memory.
-type Layout = (u64, u64, Mode, BTreeMap<i128, Lin>, BTreeMap<i128, Lin>);
+/// (base, length, mode, fields, byte fields, 4-byte fields) of one capability's memory.
+type Layout = (
+    u64,
+    u64,
+    Mode,
+    BTreeMap<i128, Lin>,
+    BTreeMap<i128, Lin>,
+    BTreeMap<i128, Lin>,
+);
 
 /// A valuation and memory layout for `s` (exec.rs's `sample`); `None` if the signature is
 /// outside what this tester handles or no sample satisfies it.
@@ -152,6 +159,7 @@ fn sample(
                 mode,
                 fields,
                 u8s,
+                i32s,
                 ..
             } = &c.kind
             else {
@@ -176,7 +184,14 @@ fn sample(
             if !(0..=1 << 20).contains(&n) {
                 continue 'try_;
             }
-            layout.push((a, n as u64, *mode, fields.clone(), u8s.clone()));
+            layout.push((
+                a,
+                n as u64,
+                *mode,
+                fields.clone(),
+                u8s.clone(),
+                i32s.clone(),
+            ));
             next_area += 0x100_0000;
         }
         // pointers into a capability: a parameter used in no range may be re-drawn as some
@@ -194,7 +209,7 @@ fn sample(
         if !layout.is_empty() {
             for p in &s.params {
                 if !in_ranges.contains(p) && !fixed.contains_key(p) && rng.below(2) == 0 {
-                    let (a, n, _, _, _) = layout[rng.below(layout.len() as u64) as usize];
+                    let (a, n, _, _, _, _) = layout[rng.below(layout.len() as u64) as usize];
                     v.insert(*p, (a + rng.below(n + 1)) as i128);
                 }
             }
@@ -202,7 +217,7 @@ fn sample(
         if eval_f(&Formula::and(s.pre.clone()), &v) != Some(true) {
             continue;
         }
-        for (a, n, _, f, u) in &layout {
+        for (a, n, _, f, u, w4) in &layout {
             for k in f.keys() {
                 if *k + 8 > *n as i128 || (*a as i128 + k) % 8 != 0 {
                     continue 'try_;
@@ -210,6 +225,12 @@ fn sample(
             }
             if u.keys().any(|k| *k + 1 > *n as i128) {
                 continue 'try_;
+            }
+            for (k, e) in w4 {
+                let in_range = eval_lin(e, &v).is_some_and(|x| (-(1 << 31)..1 << 31).contains(&x));
+                if *k + 4 > *n as i128 || (*a as i128 + k) % 4 != 0 || !in_range {
+                    continue 'try_;
+                }
             }
         }
         return Some((v, layout));
@@ -889,7 +910,7 @@ fn run_case(d: &mut Driver, u: &Unit, name: &str, s: &Sig, rng: &mut Rng) -> Res
     }
     let mut regions = Vec::new();
     let fixed_bases: BTreeSet<u64> = fixed.values().map(|x| *x as u64).collect();
-    for (a, n, mode, _, _) in &layout {
+    for (a, n, mode, _, _, _) in &layout {
         regions.push(Region {
             lo: *a,
             hi: a + n,
@@ -904,16 +925,20 @@ fn run_case(d: &mut Driver, u: &Unit, name: &str, s: &Sig, rng: &mut Rng) -> Res
         }
     }
     // capabilities may overlap: writable ones mapped writable after the read-only ones
-    for (a, n, mode, _, _) in &layout {
+    for (a, n, mode, _, _, _) in &layout {
         if *mode == Mode::Rw && !fixed_bases.contains(a) {
             let bytes: Vec<u8> = (0..*n).map(|_| rng.next() as u8).collect();
             d.mem(*a, "rw", &bytes);
         }
     }
-    for (a, _, _, fields, bytes) in &layout {
+    for (a, _, _, fields, bytes, w4) in &layout {
+        for (k, e) in w4 {
+            let x = eval_lin(e, &v).ok_or("i32 field of an unsampled variable")?;
+            d.mem((*a as i128 + k) as u64, "r", &(x as i32).to_le_bytes());
+        }
         for (k, e) in fields {
             let x = eval_lin(e, &v).ok_or("field of an unsampled variable")?;
-            let p = if layout.iter().any(|(b, n, m, _, _)| {
+            let p = if layout.iter().any(|(b, n, m, _, _, _)| {
                 *m == Mode::Rw
                     && *b <= (*a as i128 + k) as u64
                     && (*a as i128 + k) as u64 + 8 <= b + n

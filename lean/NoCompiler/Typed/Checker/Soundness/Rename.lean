@@ -179,10 +179,19 @@ theorem Cap.restoreFields_valid {T : TokEnv} {ι : Val} {F F' : TokFp} {m : Word
       exact ⟨by omega, hvalue⟩
     · rename_i hby
       rw [if_neg hby]
-      obtain ⟨hsize, halign, hvalue⟩ := ho
-      rw [hb] at halign hvalue
-      rw [Int.add_assoc] at halign hvalue
-      exact ⟨by omega, halign, hvalue⟩
+      split at ho
+      · rename_i h4
+        rw [if_pos h4]
+        obtain ⟨hsize, halign, hlo, hhi, hvalue⟩ := ho
+        rw [hb] at halign hvalue
+        rw [Int.add_assoc] at halign hvalue
+        exact ⟨by omega, halign, hlo, hhi, hvalue⟩
+      · rename_i h4
+        rw [if_neg h4]
+        obtain ⟨hsize, halign, hvalue⟩ := ho
+        rw [hb] at halign hvalue
+        rw [Int.add_assoc] at halign hvalue
+        exact ⟨by omega, halign, hvalue⟩
   · exact old field (List.mem_filter.1 hm).1
 
 theorem Fn.borrowFieldOffset_facts {held returned : BytesCap} {c : Cap} {offset : Nat}

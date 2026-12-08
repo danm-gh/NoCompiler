@@ -714,6 +714,7 @@ impl<'a> FnCheck<'a> {
                     heap,
                     fields,
                     u8s,
+                    i32s,
                 } => {
                     let _ = write!(
                         s,
@@ -724,13 +725,16 @@ impl<'a> FnCheck<'a> {
                         if *mode == Mode::Rw { "rw" } else { "ro" },
                         if *heap { " heap" } else { "" }
                     );
-                    if !fields.is_empty() || !u8s.is_empty() {
+                    if !fields.is_empty() || !u8s.is_empty() || !i32s.is_empty() {
                         let _ = write!(s, " {{");
                         for (k, e) in fields {
                             let _ = write!(s, "{k}: int({}), ", e.display(n));
                         }
                         for (k, e) in u8s {
                             let _ = write!(s, "{k}: u8({}), ", e.display(n));
+                        }
+                        for (k, e) in i32s {
+                            let _ = write!(s, "{k}: i32({}), ", e.display(n));
                         }
                         let _ = write!(s, "}}");
                     }
@@ -1057,6 +1061,7 @@ impl<'a> FnCheck<'a> {
                     heap: false,
                     fields: sd.fields.clone(),
                     u8s: BTreeMap::new(),
+                    i32s: BTreeMap::new(),
                 },
             );
             self.static_ids.push(c.id);
@@ -1346,7 +1351,16 @@ impl<'a> FnCheck<'a> {
         st.caps
             .retain(|c| edges.iter().all(|e| e.1.caps.iter().any(|d| d.id == c.id)));
         for c in st.caps.iter_mut() {
-            if let CapKind::Bytes { fields, u8s, .. } = &mut c.kind {
+            if let CapKind::Bytes {
+                fields, u8s, i32s, ..
+            } = &mut c.kind
+            {
+                // 4-byte fields (read-only, set at entry): kept when equal on every edge
+                i32s.retain(|k, v| {
+                    edges.iter().all(|e| {
+                        e.1.caps.iter().any(|d| d.id == c.id && matches!(&d.kind, CapKind::Bytes { i32s: g, .. } if g.get(k) == Some(v)))
+                    })
+                });
                 fields.retain(|k, v| {
                     !self.drops.fields.contains(&(ix, c.id, *k))
                         && edges.iter().all(|e| {
@@ -1619,6 +1633,11 @@ impl<'a> FnCheck<'a> {
                 (&c.kind, &ec.kind)
             {
                 self.check_edge_fields(e, eu, u8s, th, rule, back_head, c.id, true)?;
+            }
+            if let (CapKind::Bytes { i32s, .. }, CapKind::Bytes { i32s: ei, .. }) =
+                (&c.kind, &ec.kind)
+            {
+                self.check_edge_fields(e, ei, i32s, th, rule, back_head, c.id, true)?;
             }
             if let (CapKind::Bytes { fields, .. }, CapKind::Bytes { fields: ef, .. }) =
                 (&c.kind, &ec.kind)
@@ -2583,6 +2602,7 @@ impl<'a> FnCheck<'a> {
                         heap: false,
                         fields: BTreeMap::new(),
                         u8s: BTreeMap::new(),
+                        i32s: BTreeMap::new(),
                     },
                 );
                 self.frame_ids.push(c.id);
@@ -2736,6 +2756,16 @@ impl<'a> FnCheck<'a> {
         let (i, a) = self.find_cap(st, &a, w, false)?;
         if op == LdOp::Lbu
             && let Some(e) = Self::byte_field(st, &a)
+        {
+            return self.set(st, rd, e);
+        }
+        // a 4-byte field (`i32(e)`) at a constant offset of the capability: `e`
+        if op == LdOp::Lw
+            && let CapKind::Bytes { base, i32s, .. } = &st.caps[i].kind
+            && let Some(e) = a
+                .sub(base)
+                .and_then(|d| d.as_const())
+                .and_then(|k| i32s.get(&k).cloned())
         {
             return self.set(st, rd, e);
         }
@@ -2904,6 +2934,7 @@ impl<'a> FnCheck<'a> {
             heap,
             fields,
             u8s: BTreeMap::new(),
+            i32s: BTreeMap::new(),
         };
         Ok(())
     }
@@ -3222,7 +3253,14 @@ impl<'a> FnCheck<'a> {
                     heap,
                     fields,
                     u8s,
+                    i32s,
                 } => {
+                    if !i32s.is_empty() {
+                        return self.err(
+                            Rule::CallCap,
+                            format!("{what}: 'i32' fields in a callee's clause are not supported"),
+                        );
+                    }
                     let Some(b) = base.subst_all(th) else {
                         return Err(ovf(self.line).into());
                     };
@@ -3261,6 +3299,7 @@ impl<'a> FnCheck<'a> {
                             heap: hh,
                             fields: hf,
                             u8s: hu8,
+                            ..
                         } = &c.kind
                         else {
                             continue;
@@ -3384,11 +3423,18 @@ impl<'a> FnCheck<'a> {
             len,
             fields,
             u8s,
+            i32s,
             ..
         } = &clause.kind
         else {
             return Ok(());
         };
+        if !i32s.is_empty() {
+            return self.err(
+                Rule::CallCap,
+                format!("{what}: 'i32' fields in a callee's clause are not supported"),
+            );
+        }
         let line_ = self.line;
         let ovf_ = move || ovf(line_);
         let n = len.subst_all(th).ok_or_else(ovf_)?;
@@ -3738,6 +3784,7 @@ impl<'a> FnCheck<'a> {
                             heap,
                             fields,
                             u8s,
+                            i32s,
                         },
                         CapKind::Bytes {
                             base: hb,
@@ -3750,6 +3797,7 @@ impl<'a> FnCheck<'a> {
                     ) => {
                         // A given capability is writable, so it has no byte fields.
                         u8s.is_empty()
+                            && i32s.is_empty()
                             && mode == hm
                             && heap == hh
                             && self.prove_eq(st, base, hb, "give: same base")

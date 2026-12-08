@@ -90,7 +90,8 @@ theorem Fn.callee_pre (hst : f.StructSpec) {S : STy} {s : State} {ι : Val} {Ft 
       obtain ⟨hlen8, hany⟩ := hfl'
       obtain ⟨fh, hfh, hadr⟩ := List.any_eq_true.1 hany
       simp only [Bool.and_eq_true, beq_iff_eq] at hadr
-      obtain ⟨⟨hby, hadr⟩, hty⟩ := hadr
+      obtain ⟨⟨⟨⟨hby, hh4⟩, hl4⟩, hadr⟩, hty⟩ := hadr
+      simp only [Bool.not_eq_true'] at hh4 hl4
       have hv := hI.valid _ hm
       have hg := STy.ent_sound (Fn.lendFrom_spec hlf).2.1 hh
       unfold Cap.valid at hv
@@ -105,6 +106,7 @@ theorem Fn.callee_pre (hst : f.StructSpec) {S : STy} {s : State} {ι : Val} {Ft 
       have haddr : xb.base.eval (IExpr.upd ι θ) + fl.off = hb.base.eval ι + fh.off := by omega
       unfold Cap.Field.holds at hfhh ⊢
       unfold Field.width at e2
+      simp only [hh4, hl4, Bool.false_eq_true, if_false] at hfhh e2 ⊢
       cases hfb : fl.byte
       · simp only [hfb, Bool.false_eq_true, if_false] at hby hty e2 ⊢
         simp only [hby, Bool.false_eq_true, if_false] at hfhh

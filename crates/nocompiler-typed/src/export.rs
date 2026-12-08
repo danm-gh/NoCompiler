@@ -125,6 +125,7 @@ fn ren_cap(c: &SigCap, m: &BTreeMap<crate::lin::Var, Lin>) -> SigCap {
             heap,
             fields,
             u8s,
+            i32s,
         } => CapKind::Bytes {
             base: ren_lin(base, m),
             len: ren_lin(len, m),
@@ -132,6 +133,7 @@ fn ren_cap(c: &SigCap, m: &BTreeMap<crate::lin::Var, Lin>) -> SigCap {
             heap: *heap,
             fields: fields.iter().map(|(k, e)| (*k, ren_lin(e, m))).collect(),
             u8s: u8s.iter().map(|(k, e)| (*k, ren_lin(e, m))).collect(),
+            i32s: i32s.iter().map(|(k, e)| (*k, ren_lin(e, m))).collect(),
         },
         k => k.clone(),
     };
@@ -265,6 +267,7 @@ pub fn exported_sig_used(
                 heap: false,
                 fields: sd.fields.clone(),
                 u8s: BTreeMap::new(),
+                i32s: BTreeMap::new(),
             },
             out_fields: None,
         });
@@ -1319,10 +1322,12 @@ fn j_kind(k: &CapKind) -> Value {
             heap,
             fields,
             u8s,
+            i32s,
         } => json!({"bytes": {
             "base": j_lin(base), "len": j_lin(len), "mode": if *mode == Mode::Rw { "rw" } else { "ro" }, "heap": heap,
             "fields": fields.iter().map(|(k, e)| json!({"off": k.to_string(), "ty": j_lin(e)})).collect::<Vec<_>>(),
             "u8": u8s.iter().map(|(k, e)| json!({"off": k.to_string(), "ty": j_lin(e)})).collect::<Vec<_>>(),
+            "i32": i32s.iter().map(|(k, e)| json!({"off": k.to_string(), "ty": j_lin(e)})).collect::<Vec<_>>(),
         }}),
     }
 }

@@ -587,7 +587,7 @@ theorem Holds.fld_capWrite {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} 
       refine ⟨b, bc, hb, hk, hgd, show 0 ≤ c by omega, ?_⟩
       have hoff : ((c.toNat : Nat) : Int) = c := Int.toNat_of_nonneg (by omega)
       have hw := Generic.Typed.fieldHolds_write (w := 32) (k := 4) (by decide)
-        (f := ⟨c.toNat, e, false⟩) (m := s.mem) (V := word) hb0 hsum
+        (f := ⟨c.toNat, e, false, false⟩) (m := s.mem) (V := word) hb0 hsum rfl
         (by simp [Generic.Typed.fieldWidth]; omega) (fun _ => by simp only [hoff]; omega)
         (fun _ => hv e rfl) (by simp)
       simp only [Generic.Typed.fieldWidth, Bool.false_eq_true, ↓reduceIte, hoff] at hw
@@ -600,7 +600,7 @@ theorem Holds.fld_capWrite {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} 
         refine ⟨b, bc, hb, hk, hgd, show 0 ≤ c by omega, ?_⟩
         have hoff : ((c.toNat : Nat) : Int) = c := Int.toNat_of_nonneg (by omega)
         have hw := Generic.Typed.fieldHolds_write (w := 32) (k := 4) (by decide)
-          (f := ⟨c.toNat, .lit (bv % 256), true⟩) (m := s.mem) (V := word) hb0 hsum
+          (f := ⟨c.toNat, .lit (bv % 256), true, false⟩) (m := s.mem) (V := word) hb0 hsum rfl
           (by simp [Generic.Typed.fieldWidth]; omega) (by simp) (by simp) (fun _ => by
             rw [Generic.Typed.lowByte_of_hasInt (by decide) (hv e rfl), constOf_eval hbv ι]; simp)
         simp only [Generic.Typed.fieldWidth, ↓reduceIte, hoff] at hw

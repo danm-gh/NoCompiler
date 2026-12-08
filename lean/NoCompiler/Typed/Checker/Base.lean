@@ -840,7 +840,8 @@ def capSub (S : STy) (θ : Subst) (c c' : HCap) : Bool :=
     b.mode == b'.mode && b.heap == b'.heap &&
     S.ent (.eq b.base (b'.base.subst θ)) && S.ent (.eq b.len (b'.len.subst θ)) &&
     b'.fields.all fun f' => b.fields.any fun g => g.off == f'.off && g.byte == f'.byte &&
-      (if f'.byte then S.ent (.eq g.ty (f'.ty.subst θ)) else S.entEqMod g.ty (f'.ty.subst θ))
+      g.w4 == f'.w4 &&
+      (if f'.byte || f'.w4 then S.ent (.eq g.ty (f'.ty.subst θ)) else S.entEqMod g.ty (f'.ty.subst θ))
   | .token t, .token t' => t == t'
   | _, _ => false
 

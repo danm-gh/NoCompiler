@@ -28,7 +28,10 @@ theorem Field.holds_width {ι : Val} {m : Word → Byte} {b : BytesCap} {fd : Fi
   unfold Field.width
   split at hf
   · rename_i hby; rw [if_pos hby]; exact_mod_cast hf.1
-  · rename_i hby; rw [if_neg hby]; exact_mod_cast hf.1
+  · rename_i hby; rw [if_neg hby]
+    split at hf
+    · rename_i h4; rw [if_pos h4]; exact_mod_cast hf.1
+    · rename_i h4; rw [if_neg h4]; exact_mod_cast hf.1
 
 /-- A field whose bytes are unchanged still holds (M6: the shared
     `Generic.Typed.fieldHolds_of_agree`). -/
@@ -57,7 +60,7 @@ theorem storeFields_sound {S : STy} {ι : Val} {b : BytesCap} {a : IExpr} {w : N
     simp only [Constr.holds, Constr.eval, Bool.or_eq_true, decide_eq_true_eq, IExpr.eval_add,
       IExpr.eval_lit] at hd
     have hwd := Field.holds_width (hf g hg)
-    have hw8 : g.width ≤ 8 := by unfold Field.width; split <;> omega
+    have hw8 : g.width ≤ 8 := by unfold Field.width; split <;> (try split) <;> omega
     refine field_congr' (hf g hg) (fun j hj => (writeLE_other _ _ _ _ _ ?_).symm)
     have hF := toNat_ofInt_of (a := b.base.eval ι + g.off) (by omega) (by omega)
     have hx := toNat_add_ofNat (A := BitVec.ofInt 64 (b.base.eval ι + g.off)) (i := j) (by omega)
@@ -77,7 +80,7 @@ theorem storeFields_sound {S : STy} {ι : Val} {b : BytesCap} {a : IExpr} {w : N
         have := toNat_ofInt_of (a := b.base.eval ι + k) (by omega) (by omega)
         omega
       have := Generic.Typed.fieldHolds_write (k := 8) (w := 64) (m := m) (V := val)
-        (f := { off := k, ty := t }) (b := b) (ι := ι) rfl h0 h2
+        (f := { off := k, ty := t }) (b := b) (ι := ι) rfl h0 h2 rfl
         (by simp only [Generic.Typed.fieldWidth, Bool.false_eq_true, ↓reduceIte]; omega) (fun _ => by simp only; omega)
         (fun _ => hv t rfl rfl) (fun h => by cases h)
       rw [hw] at this
