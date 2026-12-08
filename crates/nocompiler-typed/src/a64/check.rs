@@ -802,13 +802,6 @@ impl Ck<'_> {
                 let in_stack = self.stack_for(s, &ea, *bytes as i128);
                 self.aligned_stack_access(s, base, line)?;
                 if store {
-                    if !self.fieldless() {
-                        return self.err(
-                            Rule::Profile,
-                            line,
-                            "a store with a capability whose validity reads memory (fields, tokens) is not in the AArch64 profile yet",
-                        );
-                    }
                     if !in_stack && !self.cap_for_w(s, &ea, *bytes as i128) {
                         return self.err(
                             Rule::MemBounds,
@@ -842,6 +835,17 @@ impl Ck<'_> {
                     None => s.clone(),
                 };
                 if store {
+                    let v = self.read(s, *rt);
+                    if !self.store_keeps(s, &ea, *bytes as i128, v.as_ref()) {
+                        return self.err(
+                            Rule::Profile,
+                            line,
+                            format!(
+                                "the store of {bytes} bytes at {} may break a field of a capability (neither apart from it nor the whole field with its type), or a token's validity",
+                                self.show(&ea)
+                            ),
+                        );
+                    }
                     let mut s2 = s1;
                     if in_stack {
                         let v = self.read(&s_orig, *rt);
@@ -1621,6 +1625,57 @@ impl Ck<'_> {
     /// The slots after a store of `n` bytes of `v` at `e` (the Lean `slotsAfter`).
     fn slots_after(&self, s: &Ty, e: &Lin, n: i64, v: Option<Lin>) -> BTreeMap<i64, Lin> {
         slots_after_write(&s.slots.wide, self.off_of(e), n, 8, v)
+    }
+
+    /// A store of `n` bytes of `v` at `e` keeps every static capability valid: each field is
+    /// missed or overwritten with its type; no tokens (the Lean `storeKeeps`, M6's shared
+    /// `Generic.Typed.fieldsStoreOk`).
+    fn store_keeps(&mut self, s: &Ty, e: &Lin, n: i128, v: Option<&Lin>) -> bool {
+        let caps: Vec<_> = self.caps.iter().filter(|c| is_static(c)).cloned().collect();
+        caps.iter().all(|c| match &c.kind {
+            CapKind::Bytes {
+                base, fields, u8s, ..
+            } => fields
+                .iter()
+                .map(|(o, t)| (*o, t, 8))
+                .chain(u8s.iter().map(|(o, t)| (*o, t, 1)))
+                .all(|(off, ty, w)| self.field_kept(s, base, off, w, ty, e, n, v)),
+            CapKind::Token(_) => false,
+        })
+    }
+
+    /// One field of `fieldsStoreOk`: the store ends before it, starts after it, or is the
+    /// whole field with a value entailed equal to its type (a byte field's in `[0, 256)`).
+    #[allow(clippy::too_many_arguments)]
+    fn field_kept(
+        &mut self,
+        s: &Ty,
+        base: &Lin,
+        off: i128,
+        w: i128,
+        ty: &Lin,
+        e: &Lin,
+        n: i128,
+        v: Option<&Lin>,
+    ) -> bool {
+        let (Some(fa), Some(end)) = (base.add_const(off), e.add_const(n)) else {
+            return false;
+        };
+        let Some(fend) = fa.add_const(w) else {
+            return false;
+        };
+        let mut ent = |g: Option<Formula>| g.is_some_and(|g| self.ent(s, &g));
+        if ent(Formula::le(&end, &fa)) || ent(Formula::le(&fend, e)) {
+            return true;
+        }
+        n == w
+            && ent(Formula::eq(e, &fa))
+            && v.is_some_and(|v| {
+                ent(Formula::eq(v, ty))
+                    && (w != 1
+                        || (ent(Formula::le(&Lin::konst(0), ty))
+                            && ent(Formula::lt(ty, &Lin::konst(256)))))
+            })
     }
 
     /// The capabilities' validity reads no memory (bytes without fields, no tokens): stores

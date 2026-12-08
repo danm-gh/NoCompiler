@@ -125,11 +125,8 @@ theorem loadSlot_sound {f : Fn} {E : Env32} {S : Ty} {ι : Val}
     | some c =>
       simp [Fn.loadSlot, hw, hs] at hc
       have heq := (stackOffset_sound sf h ha hs).1
-      have hslot := h.slots4 (c, e) (lookup_mem hc)
-      obtain ⟨n, al, sign⟩ := acc
-      change n = 4 at hw
-      subst n
-      cases sign <;> simpa [heq, Shared.loadVal, read32, unview] using hslot.2.2.2
+      rw [heq]
+      exact Generic.Typed.SlotsHold.load (by decide) h.slots4 (lookup_mem hc) hw
   · simp [Fn.loadSlot, hw] at hc
 
 /-- A field-backed load reads the tracked field value. -/
@@ -163,23 +160,16 @@ theorem loadField_sound {f : Fn} {E : Env32} {S : Ty} {ι : Val}
     rw [BitVec.toNat_ofInt, hgo, ← hea ι]
     have h0 := Int.emod_nonneg (ea.eval ι) (show (2 ^ 32 : Int) ≠ 0 by decide)
     omega
-  unfold Shared.CapW.fieldHolds at hf
-  rw [hoff, ← haddr] at hf
+  have hf' : Shared.CapW.fieldHolds 4 ι m.mem bc0 ⟨g.off.toNat, g.val, g.byte⟩ := by
+    simpa [unview] using hf
   obtain ⟨n, al, sign⟩ := acc
   simp only at hacc hgb
-  rcases hacc with rfl | ⟨rfl, rfl⟩
-  · simp only [show (4 == 1) = false from rfl] at hgb
-    simp only [hgb, Bool.false_eq_true, ↓reduceIte] at hf
-    have h3 := hf.2.2
-    cases sign <;> simpa [Shared.loadVal, Shared.readW, unview, HasInt32, Shared.HasIntW] using h3
-  · simp only [show (1 == 1) = true from rfl] at hgb
-    simp only [hgb, ↓reduceIte] at hf
-    have h2 := hf.2
-    have hlt := (m.mem a).isLt
-    simp only [unview] at h2 ⊢
-    rw [hasInt32_iff]
-    simp only [Shared.loadVal, Bool.false_eq_true, ↓reduceIte, readLE, BitVec.toNat_ofNat]
-    omega
+  refine Generic.Typed.fieldHolds_load (w := 32) (k := 4) (by decide) (by decide) hf'
+    (by rw [hoff]; exact haddr) ?_ ?_
+  · rcases hacc with rfl | ⟨rfl, rfl⟩ <;> simp_all [Generic.Typed.fieldWidth]
+  · rcases hacc with rfl | ⟨rfl, rfl⟩
+    · right; simpa using hgb
+    · left; rfl
 
 theorem loadTransfer_sound {f : Fn} {E : Env32} {D : Dom32} {S S' : Ty} {ι : Val}
     {m : MState 32 Reg Aux} {pc : Addr32} {dest : Reg4} {reserve : Nat} {scratch : Option IExpr}

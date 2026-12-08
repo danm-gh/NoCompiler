@@ -1,3 +1,4 @@
+import NoCompiler.Generic.TypedStore
 import NoCompiler.Generic.TypedBindings
 import NoCompiler.Generic.TypedProgram
 import NoCompiler.Generic.TypedMemory
@@ -679,6 +680,15 @@ def fieldless : Bool :=
     | .bytes b => b.fields.isEmpty
     | .token _ => false
 
+/-- A store of `n` bytes of the value `v` at `e` keeps every static capability valid: its fields
+    (if any) are missed or overwritten with their types (`Generic.Typed.fieldsStoreOk`, M6's
+    shared store rule); no tokens. Every capability without fields passes, so this accepts
+    what `fieldless` does. -/
+def storeKeeps (S : Ty) (e : IExpr) (n : Nat) (v : Option IExpr) : Bool :=
+  f.caps.all fun c => match c.cap.kind with
+    | .bytes b => Generic.Typed.fieldsStoreOk (f.ent S) 8 b e n v
+    | .token _ => false
+
 /-- A store (`str`, `strb`, `strh`, `stur…`): through x0 to x30, inside a writable capability; the
     base's write-back as for loads. Not a store (`none`) or rejected (`some none`). -/
 def strSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (Option (List (Nat × Ty)))
@@ -686,7 +696,8 @@ def strSuccs (k : Nat) (S : Ty) : Arm64.Instr → Option (Option (List (Nat × T
     match ldrAddr S (f.freshAt S) addr with
     | some (base, e, wb, ds) =>
       let S1 := S.addFacts ds
-      if (f.capForW S1 e sz.bytes || f.stackFor S1 e sz.bytes) && f.fieldless && f.spOk S1 base &&
+      if (f.capForW S1 e sz.bytes || f.stackFor S1 e sz.bytes) &&
+          f.storeKeeps S1 e sz.bytes (readTy S1 rt) && f.spOk S1 base &&
           (wb.isNone || rt != base) &&
           Lower.checkAccess (.str sz rt addr) (f.pcOf k) true (Lower.accessSize sz) addr then
         let S2 := wbTy S1 base wb
