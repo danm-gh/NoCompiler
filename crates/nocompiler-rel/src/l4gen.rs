@@ -2069,9 +2069,16 @@ pub(crate) fn relative(target: &Path, from: &Path) -> String {
     r.display().to_string()
 }
 
+#[cfg(unix)]
 fn set_exec(p: &Path) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(p, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())
+}
+
+// No execute bit on Windows: whether a file runs is decided by its extension.
+#[cfg(not(unix))]
+fn set_exec(_: &Path) -> Result<(), String> {
+    Ok(())
 }
 
 pub(crate) fn sha256_hex(b: &[u8]) -> String {
