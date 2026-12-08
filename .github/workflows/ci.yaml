@@ -347,9 +347,13 @@ jobs:
           REL_MEM: 4G
       # The L4 proof audit's fail-closed negatives: a hand region proof with `sorry`, a custom
       # axiom, a native axiom in kernel-only mode, an elaboration-changing module or a proof about
-      # another instance must be rejected (about 1.5 min).
+      # another instance must be rejected (about 1.5 min). The nocompiler-rel binary the tests run
+      # calls the typed checker next to it (target/release/nocompiler-typed), which `cargo test`
+      # does not build.
       - name: L4 proof audit negatives
-        run: cargo test --locked --release -p nocompiler-rel --test proof_audit -- --nocapture
+        run: |
+          cargo build --locked --release -p nocompiler-typed --bin nocompiler-typed
+          cargo test --locked --release -p nocompiler-rel --test proof_audit -- --nocapture
         env:
           NOCOMPILER_LEAN_TESTS: "1"
           CARGO_PROFILE_RELEASE_LTO: "false"
