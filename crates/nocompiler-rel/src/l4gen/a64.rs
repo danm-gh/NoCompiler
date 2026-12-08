@@ -37,18 +37,19 @@ const A64_LEAN: IsaLean = IsaLean {
     region_ok_imports: "import NoCompiler.Rel.Replacement.Mixed.AArch64Scan",
     region_ok_opens: "open NoCompiler NoCompiler.Rel NoCompiler.Rel.ReplaceMixedA64Scan",
     elf_imports: "import NoCompiler.Rel.Replacement.Mixed.AArch64Scan",
-    elf_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceMixedElf\nopen NoCompiler.Rel.ReplaceMixedA64Elf NoCompiler.Rel.ReplaceMixedA64Scan\nopen NoCompiler.Rel.ReplaceMixed (inRegion inRegion_lt dom_mem_single freePre)",
+    elf_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel\nopen NoCompiler.Rel.ReplaceMixedElf (PTree getP toByte treeBytes treeBytes_get treeBytes_size patchElf patchBytes patch_size patch_get patchElf_entry patchElf_segmentAt patchOkB byte_patch codeLeBytes)\nopen NoCompiler.Rel.ReplaceMixedA64Elf NoCompiler.Rel.ReplaceMixedA64Scan\nopen NoCompiler.Rel.ReplaceMixed (inRegion_lt dom_mem_single freePre segmentAt_of_covers segCovers treeGet treePatchGet)",
     cfi_imports: "",
-    cfi_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceMixedElf\nopen NoCompiler.Rel.ReplaceMixedA64Elf NoCompiler.Rel.ReplaceMixedA64Scan\nopen NoCompiler.Rel.ReplaceMixed (walkT treeGet)",
+    cfi_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel\nopen NoCompiler.Rel.ReplaceMixedElf (PTree getP toByte)\nopen NoCompiler.Rel.ReplaceMixedA64Elf NoCompiler.Rel.ReplaceMixedA64Scan\nopen NoCompiler.Rel.ReplaceMixed (walkT treeGet)",
     hyps_imports: "",
-    hyps_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceMixedElf\nopen NoCompiler.Rel.ReplaceMixedA64Elf NoCompiler.Rel.ReplaceMixedA64Scan\nopen NoCompiler.Rel.ReplaceMixed (scan4 scan4_region freePre)",
+    hyps_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel\nopen NoCompiler.Rel.ReplaceMixedA64Elf NoCompiler.Rel.ReplaceMixedA64Scan\nopen NoCompiler.Rel.ReplaceMixed (scan4 scan4_region freePre)",
     addr_imports: "",
-    addr_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceMixedElf\nopen NoCompiler.Rel.ReplaceMixedA64Elf NoCompiler.Rel.ReplaceMixedA64Scan\nopen NoCompiler.Rel.ReplaceMixed (walkT dataLeaf dataFree_of_walk le32At)",
+    addr_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel\nopen NoCompiler.Rel.ReplaceMixedElf (PTree getP toByte)\nopen NoCompiler.Rel.ReplaceMixedA64Elf NoCompiler.Rel.ReplaceMixedA64Scan\nopen NoCompiler.Rel.ReplaceMixed (walkT dataLeaf dataFree_of_walk le32At)",
     main_imports: "",
-    main_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceMixedElf\nopen NoCompiler.Rel.ReplaceMixedA64Elf NoCompiler.Rel.ReplaceMixedA64Scan\nopen NoCompiler.Rel.ReplaceMixed (inRegion_lt freePre)",
+    main_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel\nopen NoCompiler.Rel.ReplaceMixedA64Elf NoCompiler.Rel.ReplaceMixedA64Scan\nopen NoCompiler.Rel.ReplaceMixed (inRegion_lt freePre)",
     multi_elf_imports: "import NoCompiler.Rel.Replacement.Mixed.AArch64Scan",
-    multi_elf_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceMixedElf\nopen NoCompiler.Rel.ReplaceMixedA64Elf NoCompiler.Rel.ReplaceMixedA64Scan\nopen NoCompiler.Rel.ReplaceMixed (inRegion inRegion_lt freePre)",
+    multi_elf_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel\nopen NoCompiler.Rel.ReplaceMixedElf (PTree getP toByte treeBytes treeBytes_get treeBytes_size patchElf patchBytes patch_size patch_get patchElf_entry patchElf_segmentAt patchOkB byte_patch codeLeBytes)\nopen NoCompiler.Rel.ReplaceMixedA64Elf NoCompiler.Rel.ReplaceMixedA64Scan\nopen NoCompiler.Rel.ReplaceMixed (inRegion_lt freePre treeGet)",
     no_sys_name: "noSvc",
+    agm_pred: "ReplaceMixedGeneric.AgM A64.Lower.isa Z l r",
     seg_of_eq_name: "Seg.ofEq",
 };
 
@@ -63,7 +64,9 @@ fn addr_ok_a64(t: &Text, e: u64, pc: u64) -> bool {
     let ops = insn.operands();
     match insn.mnemonic {
         "adr" => match ops {
-            [Operand::Reg(rd), Operand::Addr(Addr(target))] => rd.class == RegClass::Zr || *target != e,
+            [Operand::Reg(rd), Operand::Addr(Addr(target))] => {
+                rd.class == RegClass::Zr || *target != e
+            }
             _ => true,
         },
         "adrp" => match ops {
@@ -78,14 +81,7 @@ fn addr_ok_a64(t: &Text, e: u64, pc: u64) -> bool {
                     return false;
                 };
                 match (next.mnemonic, next.operands()) {
-                    (
-                        "add",
-                        [
-                            Operand::Reg(rd2),
-                            Operand::Reg(rn2),
-                            Operand::Imm(imm),
-                        ],
-                    ) => {
+                    ("add", [Operand::Reg(rd2), Operand::Reg(rn2), Operand::Imm(imm)]) => {
                         rd2.num == rd.num
                             && rd2.class == RegClass::Gpr
                             && rn2.num == rd.num
@@ -95,7 +91,8 @@ fn addr_ok_a64(t: &Text, e: u64, pc: u64) -> bool {
                     ("ldr", [Operand::Reg(rt), Operand::Mem(m)]) => {
                         rt.num == rd.num
                             && rt.class == RegClass::Gpr
-                            && m.base.is_some_and(|b| b.num == rd.num && b.class == RegClass::Gpr)
+                            && m.base
+                                .is_some_and(|b| b.num == rd.num && b.class == RegClass::Gpr)
                             && m.index.is_none()
                     }
                     _ => false,
@@ -138,12 +135,7 @@ impl L4Isa for A64Isa {
 
     fn abi_outs(&self, results: Option<&[u8]>) -> String {
         match results {
-            Some(o) => {
-                o.iter()
-                    .map(|r| format!("x{r},"))
-                    .collect::<String>()
-                    + ABI_KEPT
-            }
+            Some(o) => o.iter().map(|r| format!("x{r},")).collect::<String>() + ABI_KEPT,
             None => ALL_OUTS.into(),
         }
     }
@@ -291,8 +283,9 @@ impl L4Isa for A64Isa {
             }
             if in_region(pc) {
                 match insn.flow {
-                    Flow::Syscall => problems
-                        .push(format!("{}: svc inside the region (noSvc)", hex(pc))),
+                    Flow::Syscall => {
+                        problems.push(format!("{}: svc inside the region (noSvc)", hex(pc)))
+                    }
                     Flow::Return => {}
                     Flow::Next => {
                         if !in_region(pc + 4) {
@@ -303,7 +296,7 @@ impl L4Isa for A64Isa {
                         }
                     }
                     Flow::Branch(Addr(t)) => {
-                        if !in_region(t) || !(t - lo).is_multiple_of(4) {
+                        if !in_region(t) || (t - lo) % 4 != 0 {
                             problems.push(format!(
                                 "{}: branch target {} leaves region (regionOk)",
                                 hex(pc),
@@ -312,7 +305,7 @@ impl L4Isa for A64Isa {
                         }
                     }
                     Flow::CondBranch(Addr(t)) => {
-                        if !in_region(t) || !(t - lo).is_multiple_of(4) || !in_region(pc + 4) {
+                        if !in_region(t) || (t - lo) % 4 != 0 || !in_region(pc + 4) {
                             problems.push(format!(
                                 "{}: conditional branch leaves region (regionOk)",
                                 hex(pc)
@@ -367,7 +360,11 @@ impl L4Isa for A64Isa {
                         ));
                     }
                 }
-                Flow::IndirectBranch | Flow::IndirectCall | Flow::Return | Flow::Trap | Flow::Syscall => {}
+                Flow::IndirectBranch
+                | Flow::IndirectCall
+                | Flow::Return
+                | Flow::Trap
+                | Flow::Syscall => {}
             }
             if !addr_ok_a64(text, lo, pc) {
                 problems.push(format!(
@@ -508,7 +505,7 @@ theorem uni_ok : A64.Rel.uniOkWith fnL fnR cert = true := by {dec}\n\n\
 {sig_pre}\n\
 theorem sig_ok : A64.Rel.sigPreOk2 fnL.sig fnR.sig cert.pre = true ∧ A64.Rel.sigWeaker fnL.sig fnR.sig = true ∧\n    fnR.sig.memFree = true := by\n  refine ⟨sig_pre, ?_, ?_⟩ <;> {dec}\n\n\
 theorem pure_ok : (codeL.base == fnL.entry && codeL.words.size == fnL.size &&\n    codeR.base == fnR.entry && codeR.words.size == fnR.size &&\n    noFlagsAuxCode codeL && noFlagsAuxCode codeR) = true := by\n  {dec}\n\n\
-theorem region_ok : regionChecks codeL codeR fnL fnR cert = true := by\n  unfold regionChecks\n  simp only [Bool.and_eq_true] at left_ok right_ok pure_ok ⊢\n  exact ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨left_ok.1, left_ok.2⟩, right_ok.1⟩, right_ok.2⟩, rel_ok⟩, uni_ok⟩,\n    sig_ok.1⟩, sig_ok.2.1⟩, sig_ok.2.2⟩, pure_ok.1.1.1.1.1⟩, pure_ok.1.1.1.1.2⟩,\n    pure_ok.1.1.1.2⟩, pure_ok.1.1.2⟩, pure_ok.1.2⟩, pure_ok.2⟩"
+theorem region_ok : regionChecks codeL codeR fnL fnR cert = true := by\n  unfold regionChecks\n  have hl := left_ok\n  have hr := right_ok\n  have hp := pure_ok\n  simp only [Bool.and_eq_true] at hl hr hp ⊢\n  exact ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hl.1, hl.2⟩, hr.1⟩, hr.2⟩, rel_ok⟩, uni_ok⟩,\n    sig_ok.1⟩, sig_ok.2.1⟩, sig_ok.2.2⟩, hp.1.1.1.1.1⟩, hp.1.1.1.1.2⟩,\n    hp.1.1.1.2⟩, hp.1.1.2⟩, hp.1.2⟩, hp.2⟩"
         )
     }
 
@@ -547,7 +544,10 @@ theorem region_ok : regionChecks codeL codeR fnL fnR cert = true := by\n  unfold
         lo: u64,
         sites_l: &str,
     ) -> String {
-        let mut out = format!("/-- The call sites (`bl` targeting `{}`). -/\ndef callSites : List Word := {sites_l}\n\n", hex(lo));
+        let mut out = format!(
+            "/-- The call sites (`bl` targeting `{}`). -/\ndef callSites : List Word := {sites_l}\n\n",
+            hex(lo)
+        );
         for (i, (a, b)) in tcs.iter().enumerate() {
             let _ = writeln!(
                 out,
@@ -661,7 +661,13 @@ theorem sys (E : SysEnv) {{inL : Linux.Input}} {{chL : LinuxA64.Choice}}\n    \
         )
     }
 
-    fn multi_hfetch_proof(&self, p1: &str, _base: u64, rs: &[(u64, u64)], _prevs: &[String]) -> String {
+    fn multi_hfetch_proof(
+        &self,
+        p1: &str,
+        base: u64,
+        rs: &[(u64, u64)],
+        _prevs: &[String],
+    ) -> String {
         let mut rcases_d = String::new();
         for (i, _) in rs.iter().enumerate() {
             if i > 0 {
@@ -673,20 +679,15 @@ theorem sys (E : SysEnv) {{inL : Linux.Input}} {{chL : LinuxA64.Choice}}\n    \
         for (i, (lo, hi)) in rs.iter().enumerate() {
             let k = i + 1;
             let len = hi - lo;
-            let _ = writeln!(
-                hjs,
-                "    have hj{k} := hj {} {len} (by simp [D])",
-                hex(*lo)
-            );
+            let _ = writeln!(hjs, "    have hj{k} := hj {} {len} (by simp [D])", hex(*lo));
         }
         format!(
             "  rw [{p1}.Elf.fetchL, fetchR]\n  \
-refine fetchG_eq_outside_list (by decide) (fun lo len hm => by\n    \
-  simp only [D, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hm\n    \
-  rcases hm with {rcases_d} <;> decide) (fun j hj => by\n\
-{hjs}\
-    simp only [BitVec.toNat_ofNat] at *\n    \
-    apply getL_getR <;> omega) pc h",
+refine fetchG_eq_outside_list (base := {}) (D := D) (by decide) (fun lo len hm => by\n    \
+simp only [D, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hm\n    \
+rcases hm with {rcases_d} <;> decide) (fun j hj => by\n\
+{hjs}    apply getL_getR <;> bv_omega) pc h",
+            hex(base),
         )
     }
 
@@ -722,5 +723,119 @@ refine fetchG_eq_outside_list (by decide) (fun lo len hm => by\n    \
         format!(
             "entryHyp_of_scanP T {hcfi_term} {hscan_cfi} {hscan_reg} {hscan_calls} {pre_arg} {entry_mem} {init_out} {hcall} {hcallsp}"
         )
+    }
+
+    fn multi_entry_term(&self, entry_term: &str) -> String {
+        format!("fun l hr hl hpc => ({entry_term}) l hr hl.2 hpc")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::l4gen::isa::{EM_AARCH64, isa_for_machine};
+    use crate::l4gen::{find_symbol, l4_hypothesis_kind, parse_elf};
+    use nocompiler_proof::report::AssumptionKind;
+
+    fn root() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    fn text_from_words(base: u64, words: &[u32]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(words.len() * 4);
+        for w in words {
+            out.extend_from_slice(&w.to_le_bytes());
+        }
+        let _ = base;
+        out
+    }
+
+    #[test]
+    fn caller2_a64_elf_scans_clean() {
+        let elf_path = root().join("examples/l4gen/caller2_a64.elf");
+        if !elf_path.is_file() {
+            return;
+        }
+        let bytes = std::fs::read(&elf_path).unwrap();
+        let elf = parse_elf(bytes).unwrap();
+        assert_eq!(elf.machine, EM_AARCH64);
+        let isa = isa_for_machine(elf.machine).unwrap();
+        assert_eq!(isa.target_name(), "aarch64");
+        let ts = elf.segs.iter().find(|s| s.flags & 1 != 0).unwrap();
+        let text = Text {
+            bytes: &elf.bytes,
+            base: ts.vaddr,
+            off: ts.off,
+            size: ts.filesz,
+        };
+        for (sym, expected_calls) in [("inc3", 2usize), ("mul5", 1usize)] {
+            let (lo, sz) = find_symbol(&elf.bytes, sym).unwrap();
+            let (sites, problems) = isa.precheck_text(&text, lo, lo + sz);
+            assert!(problems.is_empty(), "{sym}: {problems:?}");
+            assert_eq!(sites.len(), expected_calls, "{sym}: {sites:?}");
+            let asm = isa
+                .disassemble_region(&text, &["#: fn inc3(x0) -> x0"], sym, lo, lo + sz)
+                .unwrap();
+            assert!(asm.contains("ret"), "{asm}");
+        }
+        let cand = std::fs::read_to_string(root().join("examples/l4gen/inc3_fast_a64.s")).unwrap();
+        assert_eq!(isa.sig_outs(&cand, "inc3"), Some(vec![0]));
+    }
+
+    #[test]
+    fn a64_precheck_rejects_fallthrough_svc_branch_and_adr() {
+        let base = 0x100000u64;
+        // [0x100000]: nop (falls through into region [0x100004, 0x100010))
+        // [0x100004]: svc #0 (syscall inside region)
+        // [0x100008]: b 0x100000 (branch leaving region)
+        // [0x10000c]: ret
+        // [0x100010]: adr x0, 0x100004 (materializes region entry)
+        let bytes = text_from_words(
+            base,
+            &[
+                0xd503_201f, // nop
+                0xd400_0001, // svc #0
+                0x17ff_fffe, // b -8 -> 0x100000
+                0xd65f_03c0, // ret
+                0x10ff_ffa0, // adr x0, -12 -> 0x100004
+            ],
+        );
+        let text = Text {
+            bytes: &bytes,
+            base,
+            off: 0,
+            size: bytes.len() as u64,
+        };
+        let (_, problems) = A64_ISA.precheck_text(&text, 0x100004, 0x100010);
+        assert!(
+            problems.iter().any(|p| p.contains("cfiCallOk")),
+            "{problems:?}"
+        );
+        assert!(problems.iter().any(|p| p.contains("noSvc")), "{problems:?}");
+        assert!(
+            problems.iter().any(|p| p.contains("regionOk")),
+            "{problems:?}"
+        );
+        assert!(
+            problems.iter().any(|p| p.contains("addrOk")),
+            "{problems:?}"
+        );
+    }
+
+    #[test]
+    fn hypothesis_kind_marks_tool_checked_scans() {
+        assert_eq!(l4_hypothesis_kind("hscan_cfi"), AssumptionKind::ToolChecked);
+        assert_eq!(
+            l4_hypothesis_kind("hscan_nosys2"),
+            AssumptionKind::ToolChecked
+        );
+        assert_eq!(
+            l4_hypothesis_kind("hdyn1"),
+            AssumptionKind::OriginalProgramObligation
+        );
+        assert_eq!(l4_hypothesis_kind("hloc"), AssumptionKind::Environment);
+        assert_eq!(l4_hypothesis_kind("h"), AssumptionKind::Deployment);
     }
 }

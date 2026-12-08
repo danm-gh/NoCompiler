@@ -134,7 +134,7 @@ abbrev Z (x : Word) : Prop := inRegion @LO@ @HI@ x.toNat = true
 theorem entry_eq : elfL.entry = elfR.entry := (patchElf_entry elfL fo candBytes).symm
 
 /-- The call sites targeting the region's entry (found by `l4gen`). -/
-def callSites : List Word := [@SITES@]
+def callSites : List Word := @SITES@
 
 theorem fnL_entry : fnL.entry = @LO@ := by @DECIDE@
 

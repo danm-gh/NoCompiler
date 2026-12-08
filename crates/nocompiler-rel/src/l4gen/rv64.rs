@@ -44,6 +44,7 @@ const RV64_LEAN: IsaLean = IsaLean {
     multi_elf_imports: "import NoCompiler.Rel.ReplaceMixedMultiElf\nimport NoCompiler.Rel.ReplaceMixedSys\nimport NoCompiler.Rel.ReplaceMixedMiss",
     multi_elf_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64\nopen NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceMixedElf NoCompiler.Rel.ReplaceMixedMulti",
     no_sys_name: "noEcall",
+    agm_pred: "AgM Z l r",
     seg_of_eq_name: "Seg.ofEq",
 };
 
@@ -426,17 +427,18 @@ impl L4Isa for Rv64Isa {
                 sites.insert(pc + 4);
             }
             if in_region(pc) {
-                if (pc - lo).is_multiple_of(4) {
+                if (pc - lo) % 4 == 0 {
                     match text.get(pc, 4).filter(|w| w & 3 == 3).and_then(decode) {
                         None => problems.push(format!(
                             "{}: undecodable or compressed word in region (regionOk)",
                             hex(pc)
                         )),
-                        Some(Instr::Ecall) => problems
-                            .push(format!("{}: ecall inside the region (noEcall)", hex(pc))),
+                        Some(Instr::Ecall) => {
+                            problems.push(format!("{}: ecall inside the region (noEcall)", hex(pc)))
+                        }
                         Some(Instr::Jal(_, o)) => {
                             let t = pc.wrapping_add(o.signed() as u64);
-                            if !in_region(t) || !(t - lo).is_multiple_of(4) {
+                            if !in_region(t) || (t - lo) % 4 != 0 {
                                 problems.push(format!(
                                     "{}: jal target {} leaves region or is misaligned (regionOk)",
                                     hex(pc),
@@ -446,7 +448,7 @@ impl L4Isa for Rv64Isa {
                         }
                         Some(Instr::Branch(_, _, _, o)) => {
                             let t = pc.wrapping_add(o.signed() as u64);
-                            if !in_region(t) || !(t - lo).is_multiple_of(4) || !in_region(pc + 4) {
+                            if !in_region(t) || (t - lo) % 4 != 0 || !in_region(pc + 4) {
                                 problems.push(format!(
                                     "{}: branch leaves region or is misaligned (regionOk)",
                                     hex(pc)
@@ -837,8 +839,8 @@ sysHyp_of_local hloc hmiss noEcall_ok hfetch",
         format!("∀ pc ∈ {sites}, callOk imgL.fetch (regionDL {fn_l} []) pc = true")
     }
 
-    fn cfi_from_scan(&self, reg_eq: &str, hscan_cfi: &str) -> String {
-        format!("(fun pc => cfiOk_strict _ (by rw [{reg_eq}]; decide) ({hscan_cfi} pc))")
+    fn cfi_from_scan(&self, zero_out: &str, hscan_cfi: &str) -> String {
+        format!("(fun pc => cfiOk_strict _ {zero_out} ({hscan_cfi} pc))")
     }
 
     fn entry_from_scan(

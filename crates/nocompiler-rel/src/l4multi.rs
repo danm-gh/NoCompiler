@@ -310,15 +310,17 @@ impl MultiSpec {
                 init_l = lean.init_l
             );
             let cfi_scan_k =
-                isa.cfi_from_scan(&format!("{q}.Elf.region_eq"), &format!("hscan_cfi{k}"));
-            let cfi_term_k =
-                format!("(cfiHyp_of_scan {cfi_scan_k} (atEntry_of_out {q}.Elf.entry_out) hdyn{k})");
+                isa.cfi_from_scan(&format!("{q}.Elf.zero_out"), &format!("hscan_cfi{k}"));
+            let init_l = lean.init_l;
+            let cfi_term_k = format!(
+                "(cfiHyp_of_scan {cfi_scan_k} (atEntry_of_out (s := {init_l}) {q}.Elf.entry_out) hdyn{k})"
+            );
             let pre_arg_k = if free_k {
                 format!("(preHyp_of_free {q}.Elf.free_ok)")
             } else {
                 format!("hpre{k}")
             };
-            let _ = writeln!(cfis, "    · exact {cfi_term_k}");
+            let _ = writeln!(cfis, "      · exact {cfi_term_k}");
             let entry_term_k = isa.entry_from_scan(
                 &cfi_term_k,
                 &format!("hscan_cfi{k}"),
@@ -327,11 +329,15 @@ impl MultiSpec {
                 &format!("hscan_calls{k}"),
                 &pre_arg_k,
                 &format!("{q}.Elf.entry_mem"),
-                &format!("(entInv_of_out {q}.Elf.entry_out)"),
+                &format!("(entInv_of_out (s := {init_l}) {q}.Elf.entry_out)"),
                 &format!("hcall{k}"),
                 &format!("hcallsp{k}"),
             );
-            let _ = writeln!(entries, "    · exact {entry_term_k}");
+            let _ = writeln!(
+                entries,
+                "      · exact {}",
+                isa.multi_entry_term(&entry_term_k)
+            );
         }
         let chain = (2..=n).fold("e1".to_owned(), |a, k| format!("({a}).trans e{k}"));
         let _ = write!(samebytes, "  exact {chain}");
@@ -380,6 +386,7 @@ impl MultiSpec {
             ("INITL", lean.init_l.to_owned()),
             ("INITR", lean.init_r.to_owned()),
             ("AGMINIT", lean.agm_init.to_owned()),
+            ("AGM_PRED", lean.agm_pred.to_owned()),
             ("NOSYSNAME", lean.no_sys_name.to_owned()),
             (
                 "MULTI_HFETCH",
@@ -616,5 +623,32 @@ mod tests {
             .generate()
             .unwrap_err();
         assert!(e.contains("fully qualified"), "{e}");
+    }
+
+    /// Overlapping AArch64 regions are rejected before any generation.
+    #[test]
+    fn overlapping_a64_regions_rejected() {
+        let r = root();
+        let elf = r.join("examples/l4gen/caller2_a64.elf");
+        if !elf.exists() {
+            return;
+        }
+        let e = MultiSpec {
+            elf: elf.display().to_string(),
+            regions: vec![
+                "0x100090:0x1000a0:examples/l4gen/inc3_fast_a64.s".into(),
+                "mul5:examples/l4gen/mul5_fast_a64.s".into(),
+            ],
+            name: "BadA64".into(),
+            lean: r.join("lean"),
+            keep: None,
+            build: false,
+            force: false,
+            overwrite: true,
+            kernel_scans: false,
+        }
+        .generate()
+        .unwrap_err();
+        assert!(e.contains("overlap"), "{e}");
     }
 }

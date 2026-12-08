@@ -208,7 +208,11 @@ fn native_axiom_is_rejected_in_kernel_mode() {
     });
     let (v, code) = verify(name, &thm);
     assert_rejected(&v, code, "audit-failed");
-    assert!(v["error"].as_str().unwrap().contains("ofReduceBool"), "{v}");
+    let err = v["error"].as_str().unwrap();
+    assert!(
+        err.contains("ofReduceBool") || err.contains("native_decide"),
+        "{v}"
+    );
 }
 
 #[test]

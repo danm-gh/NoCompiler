@@ -1018,7 +1018,7 @@ impl L4Args {
         );
         let cfi_scan_ty = isa.cfi_scan_ty("fnL", "callSites");
         let call_scan_ty = isa.call_scan_ty("fnL", "callSites");
-        let cfi_from_scan = isa.cfi_from_scan("region_eq", "hscan_cfi");
+        let cfi_from_scan = isa.cfi_from_scan("zero_out", "hscan_cfi");
         let entry_from_scan = isa.entry_from_scan(
             "hcfi",
             "hscan_cfi",
@@ -1287,8 +1287,7 @@ impl L4Args {
         )?;
         let scan_dir = self.lean.join("L4GenScan").join(&self.name);
         if self.kernel_scans {
-            fs::create_dir_all(&scan_dir)
-                .map_err(|e| format!("{}: {e}", scan_dir.display()))?;
+            fs::create_dir_all(&scan_dir).map_err(|e| format!("{}: {e}", scan_dir.display()))?;
             let write_scan = |m: &str, body: String| -> Result<(), String> {
                 fs::write(scan_dir.join(format!("{m}.lean")), body)
                     .map_err(|e| format!("{m}.lean: {e}"))
@@ -1523,7 +1522,11 @@ fn region_words(stage: &str, side: &str, lo: u64, len: u64) -> Result<Vec<u32>, 
 
 /// The list after `key` (`key` ends with `[`) in `cert`: its items (split at top-level commas),
 /// and `cert` with the items replaced by `{name}_k`.
-pub(super) fn split_list(cert: &str, key: &str, name: &str) -> Result<(String, Vec<String>), String> {
+pub(super) fn split_list(
+    cert: &str,
+    key: &str,
+    name: &str,
+) -> Result<(String, Vec<String>), String> {
     let i = cert
         .find(key)
         .ok_or(format!("no `{key}` in the certificate"))?

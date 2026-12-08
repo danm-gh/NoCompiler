@@ -43,9 +43,13 @@ pub(crate) struct IsaLean {
     pub(crate) multi_elf_imports: &'static str,
     pub(crate) multi_elf_opens: &'static str,
     pub(crate) no_sys_name: &'static str,
+    pub(crate) agm_pred: &'static str,
     #[allow(dead_code)]
     pub(crate) seg_of_eq_name: &'static str,
 }
+
+/// Dead-register map entries `(pc, dead_regs)`.
+pub(crate) type DeadMap = Vec<(u64, Vec<u8>)>;
 
 /// Per-ISA operations for single- and multi-region L4 generation.
 pub(crate) trait L4Isa: Sync {
@@ -97,7 +101,7 @@ pub(crate) trait L4Isa: Sync {
         k0: &BTreeSet<u8>,
         lo: u64,
         hi: u64,
-    ) -> Option<Vec<(u64, Vec<u8>)>>;
+    ) -> Option<DeadMap>;
     /// Extended dead-register map with jump contracts (diagnostic report).
     fn dead_map_x(
         &self,
@@ -107,7 +111,7 @@ pub(crate) trait L4Isa: Sync {
         k0: &BTreeSet<u8>,
         lo: u64,
         hi: u64,
-    ) -> Option<(Vec<(u64, Vec<u8>)>, Vec<u64>)>;
+    ) -> Option<(DeadMap, Vec<u64>)>;
     /// Dead stack-zone map when `--stack-zone > 0`.
     #[allow(clippy::too_many_arguments)]
     fn stack_map(
@@ -207,6 +211,10 @@ pub(crate) trait L4Isa: Sync {
         hcall: &str,
         hcallsp: &str,
     ) -> String;
+    /// Adapt `entry_from_scan` for `l4multi`'s `EntryHyps` (`inP fullDom l` vs `live l`).
+    fn multi_entry_term(&self, entry_term: &str) -> String {
+        entry_term.to_owned()
+    }
 }
 
 /// Select the [`L4Isa`] implementation for an ELF `e_machine` value.
