@@ -19,9 +19,9 @@ code=false lean=false
 if printf '%s\n' "$files" | grep -qvE '(\.md$|^docs/)' || printf '%s\n' "$files" | grep -qE '^docs/audit/'; then
   code=true
 fi
-# The Lake build's inputs (lean/lakefile.toml: the `Examples` srcDir and the `deployExamples`
+# The Lake build's inputs (lean/lakefile.toml: the `Examples` and `LeanExamples` srcDirs, the `deployExamples`
 # input_dir) and CI itself.
-if printf '%s\n' "$files" | grep -qE '^(lean/|examples/deploy/|benchmarks/memory-safety/musl-rv64/lean/|\.github/|scripts/ci/)'; then
+if printf '%s\n' "$files" | grep -qE '^(lean/|examples/deploy/|examples/lean/|benchmarks/memory-safety/musl-rv64/lean/|\.github/|scripts/ci/)'; then
   lean=true
 fi
 printf 'code=%s\nlean=%s\n' "$code" "$lean"

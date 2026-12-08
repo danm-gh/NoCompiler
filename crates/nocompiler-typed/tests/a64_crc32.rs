@@ -13,13 +13,20 @@
 //! * the test has teeth: the driver's `crcmut` mutants (the other polynomial; the next wider data
 //!   size) must disagree with QEMU.
 //!
-//! Needs clang, ld.lld, llvm-mc, qemu-aarch64-static and lake; prints SKIPPED without them.
+//! Needs clang, ld.lld, llvm-mc, qemu-aarch64(-static) and lake; prints SKIPPED without them (fails instead with
+//! NOCOMPILER_REQUIRE_ORACLES=1).
+
+mod oracle;
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
-const QEMU: &str = "/usr/bin/qemu-aarch64-static";
+/// QEMU user mode for AArch64 (see `oracle::qemu_aarch64`), looked up once.
+fn qemu() -> Option<&'static str> {
+    static Q: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    Q.get_or_init(oracle::qemu_aarch64).as_deref()
+}
 /// Where the word under test sits in `a64exec`'s image.
 const BASE: u64 = 0x40_0000;
 
@@ -55,7 +62,7 @@ fn setup() -> Option<PathBuf> {
             return None;
         }
     }
-    if !Path::new(QEMU).exists() || !lean.join(".lake/build").exists() {
+    if qemu().is_none() || !lean.join(".lake/build").exists() {
         return None;
     }
     assert!(
@@ -252,7 +259,7 @@ fn qemu_run(tmp: &Path, cpu: &str, words: &[u32], ins: &[Regs]) -> Vec<Regs> {
     assert!(ok(Command::new("ld.lld")
         .args(["-static", "-o", "crc", "crc.o"])
         .current_dir(tmp)));
-    let out = Command::new(QEMU)
+    let out = Command::new(qemu().expect("QEMU checked by setup"))
         .args(["-cpu", cpu, "./crc"])
         .current_dir(tmp)
         .output()
@@ -353,7 +360,7 @@ fn mismatches(d: &mut Driver, cmd: Option<&str>, c: &Cases) -> Vec<String> {
 #[test]
 fn a64_crc32_semantics_match_qemu() {
     let Some(bin) = setup() else {
-        println!("SKIPPED: needs clang, ld.lld, llvm-mc, qemu-aarch64-static and a built lean/");
+        oracle::skipped("needs clang, ld.lld, llvm-mc, qemu-aarch64-static and a built lean/");
         return;
     };
     let tmp = tempfile::tempdir().unwrap();
@@ -379,7 +386,7 @@ fn a64_crc32_semantics_match_qemu() {
 #[test]
 fn a64_crc32_mutants_are_caught() {
     let Some(bin) = setup() else {
-        println!("SKIPPED");
+        oracle::skipped("see the module comment");
         return;
     };
     let tmp = tempfile::tempdir().unwrap();

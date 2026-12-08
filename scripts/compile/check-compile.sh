@@ -216,6 +216,8 @@ if rustup +nightly-2026-09-17 target list --installed | grep -qE '^aarch64-unkno
     jq -e '[.functions[].status] == ["proved", "proved"]' "$tmp/a64-rust-prove/current/report.json"
 else
     echo "== AArch64: Rust skipped (install aarch64-unknown-none-softfloat for nightly-2026-09-17)"
+    # CI installs the targets and sets this: a skip there is a failure, not a green run
+    [ "${NOCOMPILER_REQUIRE_ORACLES:-}" != 1 ] || { echo "NOCOMPILER_REQUIRE_ORACLES=1: target missing" >&2; exit 1; }
 fi
 
 echo "== Thumb-2: C, C++, rejection, --prove, and Rust"
@@ -301,6 +303,8 @@ RS
     jq -e '[.functions[].status] == ["proved", "proved"]' "$tmp/thumb-rust-prove/current/report.json"
 else
     echo "== Thumb-2: Rust skipped (install thumbv7em-none-eabihf for nightly-2026-09-17)"
+    # CI installs the targets and sets this: a skip there is a failure, not a green run
+    [ "${NOCOMPILER_REQUIRE_ORACLES:-}" != 1 ] || { echo "NOCOMPILER_REQUIRE_ORACLES=1: target missing" >&2; exit 1; }
 fi
 expect 3 "$nc" compile "$tmp/src/missing.c" --function f -o "$tmp/missing"
 err_has 'no such file'

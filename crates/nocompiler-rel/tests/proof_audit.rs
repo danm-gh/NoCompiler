@@ -19,10 +19,24 @@ fn root() -> PathBuf {
 /// One Lean build at a time (memory; Lake's lock on the project).
 static LEAN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Whether to run: `NOCOMPILER_LEAN_TESTS=1` (CI sets it in rel-regressions). Without it each
+/// test prints SKIPPED; with it, a missing input fails the test instead of passing silently.
 fn enabled() -> bool {
-    std::env::var("NOCOMPILER_LEAN_TESTS").as_deref() == Ok("1")
-        && root().join("examples/l4gen/caller2.elf").is_file()
-        && root().join("lean/L4Gen/Caller2Hand/Inc3.lean").is_file()
+    if std::env::var("NOCOMPILER_LEAN_TESTS").as_deref() != Ok("1") {
+        eprintln!("SKIPPED: set NOCOMPILER_LEAN_TESTS=1 (heavy: one L4 Lean build per case)");
+        return false;
+    }
+    for f in [
+        "examples/l4gen/caller2.elf",
+        "lean/L4Gen/Caller2Hand/Inc3.lean",
+        "lean/.lake/build/lib/lean/NoCompiler.olean",
+    ] {
+        assert!(
+            root().join(f).is_file(),
+            "NOCOMPILER_LEAN_TESTS=1 but {f} is missing (build the Lean library first)"
+        );
+    }
+    true
 }
 
 /// The good hand proof, for instance `name` (module `L4Gen.<name>Hand.Inc3`), with `edit`

@@ -11,6 +11,8 @@
 //!
 //! Skips, loudly, when llvm-mc is not installed.
 
+mod common;
+
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -170,7 +172,7 @@ fn corpus() -> Vec<u32> {
 #[test]
 fn decoder_agrees_with_llvm_mc() {
     let Some(mc) = llvm_mc() else {
-        eprintln!("SKIPPED decoder_agrees_with_llvm_mc: llvm-mc not found (set LLVM_MC)");
+        common::skipped("decoder_agrees_with_llvm_mc: llvm-mc not found (set LLVM_MC)");
         return;
     };
     let words = corpus();

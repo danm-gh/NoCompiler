@@ -18,6 +18,8 @@
 //!
 //! Needs clang, ld.lld, llvm-mc and lake; prints SKIPPED without them.
 
+mod oracle;
+
 use nocompiler_arch::aarch64;
 use nocompiler_arch::insn::Operand;
 use nocompiler_core::Addr;
@@ -194,7 +196,7 @@ fn a64_decoders_agree_on_the_corpus() {
         || !have("lake")
         || !lean.join(".lake/build").exists()
     {
-        println!("SKIPPED: needs clang, ld.lld, llvm-mc, lake and a built lean/ project");
+        oracle::skipped("needs clang, ld.lld, llvm-mc, lake and a built lean/ project");
         return;
     }
     assert!(
@@ -395,7 +397,7 @@ fn a64_decoders_agree_on_field_variants() {
         || !have("lake")
         || !lean.join(".lake/build").exists()
     {
-        println!("SKIPPED: needs clang, ld.lld, llvm-mc, lake and a built lean/ project");
+        oracle::skipped("needs clang, ld.lld, llvm-mc, lake and a built lean/ project");
         return;
     }
     assert!(

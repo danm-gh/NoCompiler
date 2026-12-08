@@ -124,10 +124,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # one leg: GuideExamples is one module and LeanExamples a few small files, not
+          # worth a runner of their own
           - group: typed
-            targets: TypedTests
-          - group: examples
-            targets: GuideExamples
+            targets: TypedTests GuideExamples LeanExamples
     steps:
       - uses: actions/checkout@v4
       - name: Lean (elan and this group's cached build)
@@ -201,9 +201,8 @@ jobs:
       # docs/audit/statements.toml; fails when a statement and the file disagree or a
       # hypothesis is in a forbidden category (docs/audit/statements.md).
       - name: Statement audit
-        run: |
-          cargo test --locked --release -p nocompiler-audit
-          cargo run --locked --release -p nocompiler-audit -- statements
+        # (the crate's own unit tests are pure Rust and run in `test`)
+        run: cargo run --locked --release -p nocompiler-audit -- statements
 
   # tests/negative/cases.toml: semantic negatives must be rejected, positive controls accepted
   # (tests/negative/README.md). Needs only the NoCompiler library from the lean job, so it runs
@@ -233,8 +232,8 @@ jobs:
           path: ${{ runner.temp }}/lean-build
       - run: scripts/ci/lean-build-artifact.sh unpack "$RUNNER_TEMP/lean-build"
       - name: Negative tests
+        # (the runner's own unit tests are pure Rust and run in `test`)
         run: |
-          cargo test --locked --release -p nocompiler-negatives
           cargo build --locked --release -p nocompiler-cli -p nocompiler-rel -p nocompiler-typed -p nocompiler-negatives
           target/release/nocompiler-negatives
         env:
@@ -243,11 +242,20 @@ jobs:
           REL_MEM: 4G
 
   # The machine model's oracle tests (llvm-mc, qemu, Sail; they run Lean on generated
-  # programs), the typed-RISC-V checker, and the RV64/AArch64 safety proof oracles.
+  # programs), the AArch64 Lean/QEMU differential tests, and the RV64/AArch64 safety proof
+  # oracles. NOCOMPILER_REQUIRE_ORACLES / _LEAN / _SAFETY_ORACLES make a missing tool fail here
+  # instead of skipping. The other nocompiler-rv / nocompiler-typed tests are pure Rust and run
+  # in `test`. One profile for every step, so the test dependencies are built once.
   rv-oracles:
     needs: lean
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "true"
+      CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: "true"
+      # each test binary would otherwise go through a thin-LTO link: optimized code, quick links
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -255,7 +263,7 @@ jobs:
         with:
           # only main saves (see `on:`); pull requests restore main's cache
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Oracles (llvm-mc, clang, ld.lld, qemu-riscv64)
+      - name: Oracles (llvm-mc, clang, ld.lld, qemu-riscv64, qemu-aarch64)
         run: |
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -q
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends clang jq lld llvm qemu-user
@@ -287,16 +295,12 @@ jobs:
         env:
           NOCOMPILER_REQUIRE_SAFETY_ORACLES: "1"
           NOCOMPILER_REQUIRE_LEAN: "1"
-          CARGO_PROFILE_RELEASE_LTO: "false"
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
-      # the machine model's oracle tests (llvm-mc, qemu, Sail) and the typed-RISC-V checker
-      - run: cargo test --release -p nocompiler-rv -p nocompiler-typed --no-fail-fast -- --nocapture
+      - name: Machine-model and AArch64 oracle tests (llvm-mc, qemu, Sail, Lean)
+        run: |
+          cargo test --locked --release -p nocompiler-rv --test decode --test semantics --test sail --no-fail-fast -- --nocapture
+          cargo test --locked --release -p nocompiler-typed --test a64_decode --test a64_lean --test a64_exec --test a64_crc32 --test a64_dotprod --no-fail-fast -- --nocapture
         env:
-          CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "true"
-          CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: "true"
-          # each test binary would otherwise go through a thin-LTO link: optimized code, quick links
-          CARGO_PROFILE_RELEASE_LTO: "false"
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
+          NOCOMPILER_REQUIRE_ORACLES: "1"
 
   # The relational checker: proof runtime, RV64 replacement proofs from the public CLI, and
   # AArch64 Rust certificate inference.
@@ -324,18 +328,34 @@ jobs:
           name: lean-build
           path: ${{ runner.temp }}/lean-build
       - run: scripts/ci/lean-build-artifact.sh unpack "$RUNNER_TEMP/lean-build"
+      # One build of the CLI for both scripts (verify.sh would build it again otherwise). The
+      # crate's unit tests are pure Rust and run in `test`.
+      - name: Build the CLI
+        run: cargo build --locked --release -p nocompiler-cli
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
       - name: AArch64 Rust certificate inference regressions
-        run: |
-          cargo build --locked --release -p nocompiler-cli
-          crates/nocompiler-rel/tests/a64-rust-infer.sh
+        run: crates/nocompiler-rel/tests/a64-rust-infer.sh
         env:
           REL_MEM: 4G
           REL_TIMEOUT: 60
-      - name: Proof runtime and RV64 replacement regressions
-        run: |
-          cargo test --locked --release -p nocompiler-rel --lib
-          crates/nocompiler-rel/tests/verify.sh
+      - name: RV64 replacement regressions
+        run: crates/nocompiler-rel/tests/verify.sh
         env:
+          NOCOMPILER_VERIFY_BIN: target/release/nocompiler
+          REL_MEM: 4G
+      # The L4 proof audit's fail-closed negatives: a hand region proof with `sorry`, a custom
+      # axiom, a native axiom in kernel-only mode, an elaboration-changing module or a proof about
+      # another instance must be rejected (about 1.5 min). The nocompiler-rel binary the tests run
+      # calls the typed checker next to it (target/release/nocompiler-typed), which `cargo test`
+      # does not build.
+      - name: L4 proof audit negatives
+        run: |
+          cargo build --locked --release -p nocompiler-typed --bin nocompiler-typed
+          cargo test --locked --release -p nocompiler-rel --test proof_audit -- --nocapture
+        env:
+          NOCOMPILER_LEAN_TESTS: "1"
           CARGO_PROFILE_RELEASE_LTO: "false"
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
           REL_MEM: 4G
@@ -383,15 +403,6 @@ jobs:
           name: lean-build
           path: ${{ runner.temp }}/lean-build
       - run: scripts/ci/lean-build-artifact.sh unpack "$RUNNER_TEMP/lean-build"
-      - name: Check Lean and build the Thumb model
-        working-directory: lean
-        run: |
-          lake env lean --version
-          ../scripts/ci/lake.sh build NoCompiler.Armv7em.Machine
-      # elan is installed with --default-toolchain none: `lake` outside lean/ (the test runs in the
-      # crate directory) has no toolchain until a default is set.
-      - name: Default Lean toolchain for lake outside lean/
-        run: elan default "$(cat lean/lean-toolchain)"
       - name: Compare Thumb semantics with QEMU
         env:
           NOCOMPILER_REQUIRE_THUMB_ORACLES: "1"
@@ -482,16 +493,17 @@ jobs:
       #                          and the recorded output of every executed
       #                          AArch64 fixture
       #   golang-go              the Go fixture, which found five decoder bugs
+      #   z3                     nocompiler-rel's SMT bridge unit test (smt::answers)
       - name: Install the oracles
         run: |
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y clang llvm binutils qemu-user-static golang-go \
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y clang llvm binutils qemu-user-static golang-go z3 \
             gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
       - name: Build the fixture corpus
         run: ./scripts/toolkit/build-fixtures.sh
       - name: Say which oracles are present
         run: |
-          for t in clang llvm-objdump objdump readelf c++filt qemu-x86_64 go rustc; do
+          for t in clang llvm-objdump objdump readelf c++filt qemu-x86_64 go rustc z3; do
             printf '%-16s %s\n' "$t" "$(command -v $t || echo MISSING)"
           done
       # `--no-fail-fast`: without it cargo stops at the first failing test
@@ -508,33 +520,8 @@ jobs:
           CARGO_PROFILE_RELEASE_LTO: "false"
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
 
+  # G5 and G8 in one job: they need the same oracles, fixture corpus and release build.
   # G5: the same bytes must produce the same output at any thread count.
-  determinism:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      # The AArch64 std, for the Rust fixture: `build-fixtures.sh` builds it
-      # for a fixed target so the counts the tests hold do not follow the host.
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-unknown-linux-gnu
-      - uses: Swatinem/rust-cache@v2
-        with:
-          # only main saves (see `on:`); pull requests restore main's cache
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      # The cross gcc because this runner is x86-64 and a `.a64` fixture
-      # has to be AArch64; qemu because several of them are executed.
-      - run: |
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y clang \
-            gcc-aarch64-linux-gnu g++-aarch64-linux-gnu qemu-user-static
-      - run: ./scripts/toolkit/build-fixtures.sh
-      - run: cargo build --release
-      - run: ./scripts/toolkit/check-determinism.sh
-
   # G8: what the analysis FOUND, against the floors in benchmarks/reverse-engineering/toolkit/bench-budget.json.
   #
   # Not a benchmark, and deliberately not run as one. Recall against the symbol
@@ -547,11 +534,11 @@ jobs:
   #
   # One run per binary for the same reason: the fastest of three exists to beat
   # down timing noise, and there is no timing to beat down.
-  recall:
+  toolkit-gates:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       # The AArch64 std, for the Rust fixture: `build-fixtures.sh` builds it
@@ -570,11 +557,16 @@ jobs:
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y clang binutils \
             gcc-aarch64-linux-gnu g++-aarch64-linux-gnu qemu-user-static
       - run: ./scripts/toolkit/build-fixtures.sh
-      # Release, like determinism above: the recall numbers have to come from
-      # the code path a user runs.
+      # Release: the numbers have to come from the code path a user runs.
       - run: cargo build --release
-      - run: RUNS=1 SKIP=rizin OUT="$GITHUB_WORKSPACE/target/recall.json" ./benchmarks/reverse-engineering/toolkit/compare-tools.sh
-      - run: ./benchmarks/reverse-engineering/toolkit/check-bench-budget.py "$GITHUB_WORKSPACE/target/recall.json" --portable-only --no-timing
+      - name: Determinism (G5)
+        run: ./scripts/toolkit/check-determinism.sh
+      - name: Recall (G8)
+        run: |
+          # only the portable fixtures: the system binaries are not gated here (--portable-only)
+          mapfile -t bins < <(jq -r '.binaries | to_entries[] | select(.value.portable) | "fixtures/build/" + .key' benchmarks/reverse-engineering/toolkit/bench-budget.json)
+          RUNS=1 SKIP=rizin OUT="$GITHUB_WORKSPACE/target/recall.json" ./benchmarks/reverse-engineering/toolkit/compare-tools.sh "${bins[@]}"
+          ./benchmarks/reverse-engineering/toolkit/check-bench-budget.py "$GITHUB_WORKSPACE/target/recall.json" --portable-only --no-timing
 
   # `install.sh` is what people pipe into a shell, and nothing else in this
   # workflow would notice it rotting: it is not built, not linked and not
@@ -588,6 +580,21 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # The archive check builds the release binary (minutes, cold): only when the installer,
+      # the release layout or what goes into the archive changed. Pushes and runs by hand
+      # always check it.
+      - id: archive
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT" != pull_request ] || git diff --name-only "$BASE"...HEAD | grep -qE '^(install\.sh|docs/install\.sh|scripts/toolkit/(build-release|check-installer)\.sh|Cargo\.(toml|lock)|crates/nocompiler-cli/)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
       # `curl -fsSL https://nocompiler.dev/install.sh | sh` fetches
       # `docs/install.sh`, since `docs/` is the published site. It is a real
       # copy, not a symlink, so it can drift from the root file in silence:
@@ -611,7 +618,15 @@ jobs:
       # directory inside it, and the installer reaches into that directory by
       # name -- so a change to either that forgot the other is a download that
       # unpacks into a path nobody looks at.
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.archive.outputs.run == 'true'
+      - uses: Swatinem/rust-cache@v2
+        if: steps.archive.outputs.run == 'true'
+        with:
+          # only main saves (see `on:`); pull requests restore main's cache
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: The installer agrees with the release layout
+        if: steps.archive.outputs.run == 'true'
         run: ./scripts/toolkit/check-installer.sh
 
 
@@ -664,7 +679,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends clang jq lld llvm python3 ripgrep z3
-          rustup toolchain install nightly-2026-09-17 --component rustc-dev,llvm-tools --target riscv64imac-unknown-none-elf
+          rustup toolchain install nightly-2026-09-17 --component rustc-dev,llvm-tools --target riscv64imac-unknown-none-elf,aarch64-unknown-none-softfloat,thumbv7em-none-eabihf
       - name: Lean (elan; the build comes from the lean job)
         uses: ./.github/actions/lean
         with:
@@ -677,7 +692,6 @@ jobs:
       - name: Build the Rust frontend and checkers
         run: |
           cargo build --locked --release -p nocompiler-typed -p nocompiler-cli
-          (cd lean && lake build NoCompiler)
           for tool in cargo clang jq lake ld.lld llvm-symbolizer python3 rg rustc z3; do
             if ! command -v "$tool"; then
               echo "::error::Missing verification regression dependency: $tool"
@@ -686,6 +700,8 @@ jobs:
           done
       - name: Run the smoke regressions
         run: scripts/ci/typed-regressions.sh -j 2 -o "$RUNNER_TEMP/regressions" $(grep -v '^#' scripts/ci/typed-smoke.txt)
+        env:
+          NOCOMPILER_REQUIRE_ORACLES: "1"
       - name: Upload the regression logs
         if: failure()
         uses: actions/upload-artifact@v4
@@ -716,7 +732,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends clang jq lld llvm python3 ripgrep z3
-          rustup toolchain install nightly-2026-09-17 --component rustc-dev,llvm-tools --target riscv64imac-unknown-none-elf
+          rustup toolchain install nightly-2026-09-17 --component rustc-dev,llvm-tools --target riscv64imac-unknown-none-elf,aarch64-unknown-none-softfloat,thumbv7em-none-eabihf
       - name: Lean (elan; the build comes from the lean job)
         uses: ./.github/actions/lean
         with:
@@ -729,7 +745,6 @@ jobs:
       - name: Build the Rust frontend and checkers
         run: |
           cargo build --locked --release -p nocompiler-typed -p nocompiler-cli
-          (cd lean && lake build NoCompiler)
           for tool in cargo clang jq lake ld.lld llvm-symbolizer python3 rg rustc z3; do
             if ! command -v "$tool"; then
               echo "::error::Missing verification regression dependency: $tool"
@@ -738,6 +753,8 @@ jobs:
           done
       - name: Run the verification regressions
         run: scripts/ci/typed-regressions.sh -j 2 -s ${{ matrix.shard }}/3 -o "$RUNNER_TEMP/regressions"
+        env:
+          NOCOMPILER_REQUIRE_ORACLES: "1"
       - name: Upload the regression logs
         if: failure()
         uses: actions/upload-artifact@v4
@@ -763,7 +780,7 @@ jobs:
   # purpose (`changes`, typed-plan), fails when any job failed or was cancelled.
   ci-ok:
     if: always()
-    needs: [changes, core, thumb-oracles, check, macos, test, determinism, recall, installer, rust-typed]
+    needs: [changes, core, thumb-oracles, check, macos, test, toolkit-gates, installer, rust-typed]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

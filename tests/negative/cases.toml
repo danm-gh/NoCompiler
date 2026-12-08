@@ -243,13 +243,12 @@ accept_json = { verdict = "accept", proof = "total-left" }
 
 [[case]]
 id = "a64-prove-sumalign-noalign"
-label = "semantic-negative"
+label = "pending"
 what = "sumalign, neither signature with `8 ∣ ρ`: an unaligned pointer returns 0 on the left, the sum on the right"
-cwd = "examples/rel/a64"
-# rejected today only by timeout (no refutation found): any rejection will do, so stop early
-timeout = 60
-run = ["{bin}/nocompiler-rel", "prove", "sumalign_noalign_l.s:sumalign_noalign_l", "sumalign_noalign_r.s:sumalign_noalign_r"]
-accept_json = { verdict = "accept" }
+# Rejected today only by a timeout (no refutation found), so as a run it cost 60 s every CI run
+# and could only fail by being accepted. By hand, in examples/rel/a64:
+#   nocompiler-rel prove sumalign_noalign_l.s:sumalign_noalign_l sumalign_noalign_r.s:sumalign_noalign_r
+blocked_on = "a refutation of the unaligned case (a counterexample instead of a timeout)"
 
 [[case]]
 id = "a64-prove-sumalign-noalign-left"

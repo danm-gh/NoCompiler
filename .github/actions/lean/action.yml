@@ -55,6 +55,9 @@ runs:
           sh "$RUNNER_TEMP/elan-init.sh" -y --default-toolchain none
         fi
         echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+        # The default toolchain, so `lake` also works outside lean/ (the oracle tests run it from
+        # their crate directory); without it elan has no toolchain there and those tests skip.
+        "$HOME/.elan/bin/elan" default "$(cat lean/lean-toolchain)"
     - id: build
       if: ${{ inputs.restore-build == 'true' }}
       uses: actions/cache/restore@v4

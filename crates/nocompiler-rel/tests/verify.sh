@@ -28,15 +28,8 @@ identity:
     .size identity, .-identity
 ASM
 sed '/^    nop$/d' "$tmp/original.s" > "$tmp/shorter.s"
-sed 's/#: fn identity/#: partial fn identity/' "$tmp/original.s" > "$tmp/partial.s"
 sed '/#:.*where /d' "$tmp/original.s" > "$tmp/weaker.s"
 sed 's/0 ≤ n/1 ≤ n/' "$tmp/original.s" > "$tmp/stronger.s"
-sed 's/nop/li a0, 1/' "$tmp/original.s" > "$tmp/changed-a0.s"
-sed 's/mv a1, a0/li a1, 1/' "$tmp/original.s" > "$tmp/changed-a1.s"
-sed 's/out a1: int$/out a1: int(n)/' "$tmp/original.s" > "$tmp/changed-contract.s"
-sed '/nop/a\    nop' "$tmp/original.s" > "$tmp/larger.s"
-sed 's/\.size identity, .-identity/.size identity, 8/' "$tmp/original.s" > "$tmp/wrong-size.s"
-sed 's/    ret/    j identity/' "$tmp/original.s" > "$tmp/loop.s"
 
 run() {
     local name=$1 expect_code=$2 expect_status=$3
@@ -70,17 +63,10 @@ jq -e '.observations == {"registers":[10,11],"stack_bytes":0}' <<< "$verdict" >/
 run shorter 0 proved "$o" "$tmp/shorter.s"
 run weaker 0 proved "$o" "$tmp/weaker.s"
 run sum-endptr 0 proved examples/rel/sum.s examples/rel/sum_endptr.s
+# The rejections (changed registers or contract, size, partial, non-terminating, wrong sum,
+# AArch64) are negatives cases (tests/negative/cases.toml); this one also checks pre_weaker.
 run stronger 1 not-established "$o" "$tmp/stronger.s"
 jq -e '.pre_weaker == false' <<< "$verdict" >/dev/null
-run changed-a0 1 not-established "$o" "$tmp/changed-a0.s"
-run changed-a1 1 not-established "$o" "$tmp/changed-a1.s"
-run changed-contract 1 not-established "$o" "$tmp/changed-contract.s"
-run larger 1 not-established "$o" "$tmp/larger.s"
-run wrong-size 1 not-established "$o" "$tmp/wrong-size.s"
-run partial 1 not-established "$o" "$tmp/partial.s"
-run nonterminating 1 not-established "$o" "$tmp/loop.s"
-run wrong-sum 1 not-established examples/rel/sum.s examples/rel/sum_wrong.s
-run aarch64 4 unsupported examples/rel/a64/sum.s examples/rel/a64/sum_idx.s
 
 # Run Lean with a missing or misdirected audit, a sorry dependency,
 # or an ELF mutation after its words have already been captured.
