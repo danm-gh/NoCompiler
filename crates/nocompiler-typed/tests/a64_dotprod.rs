@@ -57,8 +57,14 @@ impl Rng {
     }
 }
 
-/// `lean/.lake/build/bin/a64exec`, built; `None` without the tools.
+/// `lean/.lake/build/bin/a64exec`, built; `None` without the tools. Built once per test
+/// binary: the tests run in parallel, and two `lake build`s of one workspace at once fail.
 fn setup() -> Option<PathBuf> {
+    static BIN: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    BIN.get_or_init(build_a64exec).clone()
+}
+
+fn build_a64exec() -> Option<PathBuf> {
     let lean = root().join("lean");
     for t in ["clang", "ld.lld", "llvm-mc", "lake"] {
         if !have(t) {
@@ -68,13 +74,16 @@ fn setup() -> Option<PathBuf> {
     if qemu().is_none() || !lean.join(".lake/build").exists() {
         return None;
     }
+    let built = Command::new("lake")
+        .args(["build", "a64exec"])
+        .current_dir(&lean)
+        .output()
+        .expect("lake runs");
     assert!(
-        Command::new("lake")
-            .args(["build", "a64exec"])
-            .current_dir(&lean)
-            .output()
-            .is_ok_and(|o| o.status.success()),
-        "lake build a64exec failed"
+        built.status.success(),
+        "lake build a64exec failed:\n{}\n{}",
+        String::from_utf8_lossy(&built.stdout),
+        String::from_utf8_lossy(&built.stderr)
     );
     Some(lean.join(".lake/build/bin/a64exec"))
 }
