@@ -41,7 +41,7 @@ const RV64_LEAN: IsaLean = IsaLean {
     addr_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64\nopen NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceMixedElf",
     main_imports: "\nimport NoCompiler.Rel.ReplaceMixedSys\nimport NoCompiler.Rel.ReplaceMixedMiss",
     main_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64\nopen NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceMixedElf",
-    multi_elf_imports: "import NoCompiler.Rel.ReplaceMixedMultiElf\nimport NoCompiler.Rel.ReplaceMixedSys\nimport NoCompiler.Rel.ReplaceMixedMiss",
+    multi_elf_imports: "import NoCompiler.Rel.ReplaceMixedMultiElf\nimport NoCompiler.Rel.Replacement.Mixed.Instance\nimport NoCompiler.Rel.ReplaceMixedSys\nimport NoCompiler.Rel.ReplaceMixedMiss",
     multi_elf_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64\nopen NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceMixedElf NoCompiler.Rel.ReplaceMixedMulti",
     no_sys_name: "noEcall",
     agm_pred: "AgM Z l r",
@@ -822,8 +822,13 @@ sysHyp_of_local hloc hmiss noEcall_ok hfetch",
             .collect::<Vec<_>>()
             .join(", ");
         let ps = prevs.join(", ");
+        let fetch_l = if p1.is_empty() {
+            "fetchL".to_owned()
+        } else {
+            format!("{p1}.Elf.fetchL")
+        };
         format!(
-            "  rw [{p1}.Elf.fetchL, fetchR]\n  refine fetchG_eq_outside_list (ps := [{ps}]) (by decide) (by decide) (by decide)\n    (win := [{win}]) (by decide) (fun j hj => ?_) ?_ pc h\n  · simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at hj\n    apply getL_getR <;> omega\n  · simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq,\n      implies_true, and_true]\n    all_goals decide +kernel"
+            "  rw [{fetch_l}, fetchR]\n  refine fetchG_eq_outside_list (ps := [{ps}]) (by decide) (by decide) (by decide)\n    (win := [{win}]) (by decide) (fun j hj => ?_) ?_ pc h\n  · simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at hj\n    apply getL_getR <;> omega\n  · simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq,\n      implies_true, and_true]\n    all_goals decide +kernel"
         )
     }
 
@@ -1089,5 +1094,73 @@ sysHyp_of_local hloc hmiss noEcall_ok hfetch",
 
     fn oop_ns(&self) -> &'static str {
         "NoCompiler.Rel.ReplaceMixedOutOfPlaceRV64"
+    }
+
+    fn oop_cfi_scan_ty(&self, dom: &str, _fn_l: &str, _sites: &str) -> String {
+        format!("∀ pc, cfiOk imgL.fetch ({dom}) 0 pc = true")
+    }
+
+    fn oop_call_scan_ty(&self, dom: &str, _fn_l: &str, sites: &str) -> String {
+        format!("∀ pc ∈ {sites}, callOk imgL.fetch ({dom}) pc = true")
+    }
+
+    fn oop_pre_param(&self, fn_l: &str, _dom: &str, binder: &str) -> String {
+        format!("\n    ({binder} : PreHyp E imgL fullDom (initM elfL inL chL fp) {fn_l} T)")
+    }
+
+    fn oop_pre_arg(&self, free: bool, free_ok: &str, binder: &str) -> String {
+        if free {
+            format!("(preHyp_of_free {free_ok})")
+        } else {
+            binder.to_owned()
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn oop_inv_term(
+        &self,
+        disj: &str,
+        ent_mem: &str,
+        hcfi: &str,
+        hscan_cfi: &str,
+        zero_out: &str,
+        hscan_reg: &str,
+        hscan_calls: &str,
+        entry_out: &str,
+        hcall: &str,
+        hcallsp: &str,
+        reach: &str,
+    ) -> String {
+        format!(
+            "NoCompiler.Rel.ReplaceMixedOutOfPlaceRV64.entInvOOP_reached {disj} {ent_mem} {hcfi} {hscan_cfi} {zero_out} {hscan_reg} {hscan_calls} {entry_out} {hcall} {hcallsp} {reach}"
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn oop_entry_term(
+        &self,
+        disj: &str,
+        ent_mem: &str,
+        hcfi: &str,
+        hscan_cfi: &str,
+        zero_out: &str,
+        hscan_reg: &str,
+        hscan_calls: &str,
+        pre_arg: &str,
+        entry_out: &str,
+        hcall: &str,
+        hcallsp: &str,
+    ) -> String {
+        format!(
+            "NoCompiler.Rel.ReplaceMixedOutOfPlaceRV64.entryHypOOP_of_scanP T {disj} {ent_mem} {hcfi} {hscan_cfi} {zero_out} {hscan_reg} {hscan_calls} {pre_arg} {entry_out} {hcall} {hcallsp}"
+        )
+    }
+
+    fn live_pred(&self) -> &'static str {
+        "live"
+    }
+
+    fn pc_of(&self) -> &'static str {
+        "l.integer.pc"
     }
 }

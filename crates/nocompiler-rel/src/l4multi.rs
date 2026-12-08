@@ -46,14 +46,35 @@ pub struct MultiSpec {
     pub overwrite: bool,
     /// Opt-in: also generate per-binary Lean scan modules under `L4GenScan/<NAME>*`.
     pub kernel_scans: bool,
+    /// Optional per-function out-of-place placement addresses (`FUNC=HEX` or single `HEX`).
+    pub place: Vec<String>,
+    /// Hot-patch mode forwarded to each region's generation.
+    pub hot_patch: bool,
 }
 
 struct Region {
+    name: String,
     lo: u64,
     hi: u64,
     cand: String,
     /// A hand-written region equivalence (`…@Module.theorem`), used in place of the checks.
     proof: Option<String>,
+    /// Optional explicit out-of-place placement address.
+    place: Option<String>,
+}
+
+struct OopPlace {
+    start: u64,
+    code_end: u64,
+    jump_len: u64,
+}
+
+struct PatchWin {
+    fo: u64,
+    len: u64,
+    va: u64,
+    bytes_expr: String,
+    len_thm: String,
 }
 
 impl MultiSpec {
@@ -78,10 +99,12 @@ impl MultiSpec {
         let parts: Vec<&str> = spec.splitn(3, ':').collect();
         match parts[..] {
             [a, b, cand] if parse_hex(a).is_ok() && parse_hex(b).is_ok() => Ok(Region {
+                name: format!("{a}:{b}"),
                 lo: parse_hex(a)?,
                 hi: parse_hex(b)?,
                 cand: cand.to_owned(),
                 proof: None,
+                place: None,
             }),
             _ => {
                 let (sym, cand) = spec
@@ -90,10 +113,12 @@ impl MultiSpec {
                 let (v, n) = find_symbol(bytes, sym)?;
                 eprintln!("multi-region: {sym} = [{}, {})", hex(v), hex(v + n));
                 Ok(Region {
+                    name: sym.to_owned(),
                     lo: v,
                     hi: v + n,
                     cand: cand.to_owned(),
                     proof: None,
+                    place: None,
                 })
             }
         }
@@ -120,6 +145,20 @@ impl MultiSpec {
             .iter()
             .map(|s| self.region(&elf.bytes, s))
             .collect::<Result<Vec<_>, _>>()?;
+        for pspec in &self.place {
+            if let Some((fname, addr)) = pspec.split_once('=') {
+                let Some(r) = rs.iter_mut().find(|r| r.name == fname) else {
+                    return Err(format!("--place {pspec}: unknown function `{fname}`"));
+                };
+                r.place = Some(addr.to_owned());
+            } else if rs.len() == 1 {
+                rs[0].place = Some(pspec.clone());
+            } else {
+                return Err(format!(
+                    "--place {pspec}: use FUNC=HEX when replacing multiple functions"
+                ));
+            }
+        }
         rs.sort_by_key(|r| r.lo);
         for w in rs.windows(2) {
             if w[1].lo < w[0].hi {
@@ -159,7 +198,10 @@ impl MultiSpec {
         fs::create_dir_all(&keep).map_err(|e| format!("{}: {e}", keep.display()))?;
 
         // One single-region instance per region (`l4gen::L4Args::generate`, in process).
+        // Reserve every original slot (and every already-chosen placement) so regions never collide.
+        let mut reserved: Vec<(u64, u64)> = rs.iter().map(|r| (r.lo, r.hi)).collect();
         let mut sites = Vec::new();
+        let mut oop_places: Vec<Option<OopPlace>> = Vec::new();
         for (i, r) in rs.iter().enumerate() {
             let k = i + 1;
             let sub = format!("{}R{k}", self.name);
@@ -178,18 +220,41 @@ impl MultiSpec {
                 force: self.force,
                 overwrite: self.overwrite,
                 kernel_scans: self.kernel_scans,
+                place: r.place.clone(),
+                hot_patch: self.hot_patch,
+                reserved: reserved.clone(),
                 ..Default::default()
             };
             let report = one
                 .generate()
                 .map_err(|e| format!("region {k} ({}): {e}", hex(r.lo)))?;
             let free = report["free_pre"].as_bool().unwrap_or(true);
+            let pl = if let Some(obj) = report["placement"].as_object() {
+                let start = parse_hex(obj["start"].as_str().ok_or("bad placement.start")?)?;
+                let code_end =
+                    parse_hex(obj["code_end"].as_str().ok_or("bad placement.code_end")?)?;
+                let end = parse_hex(obj["end"].as_str().ok_or("bad placement.end")?)?;
+                let jump_len = obj["jump_bytes"]
+                    .as_u64()
+                    .ok_or("bad placement.jump_bytes")?;
+                reserved.push((start, end));
+                Some(OopPlace {
+                    start,
+                    code_end,
+                    jump_len,
+                })
+            } else {
+                None
+            };
+            oop_places.push(pl);
             sites.push((
                 report["call_sites"].clone(),
                 report["prechecks"].clone(),
                 free,
+                report["placement"].clone(),
             ));
         }
+        let any_oop = oop_places.iter().any(Option::is_some);
 
         // The multi-region modules.
         let p = format!("L4Gen.{}", self.name);
@@ -199,50 +264,129 @@ impl MultiSpec {
         let fsize = elf.bytes.len() as u64;
         let d = (0..64).find(|d| 8u64 << d >= fsize).unwrap_or(63);
         let (base, t0, tsz) = (ts.vaddr, ts.off, ts.filesz);
-        let fo = |r: &Region| ts.off + r.lo - ts.vaddr;
+        let fo_of = |va: u64| ts.off + va - ts.vaddr;
         let len = |r: &Region| r.hi - r.lo;
         let ks = || (1..=n).zip(rs.iter());
         let join = |f: &dyn Fn(usize, &Region) -> String, sep: &str| {
             ks().map(|(k, r)| f(k, r)).collect::<Vec<_>>().join(sep)
         };
-        let in_any = |x: u64| rs.iter().any(|r| r.lo <= x && x < r.hi);
+
+        // Patch windows (1 per in-place region, 2 per out-of-place region) and domain intervals.
+        let mut wins: Vec<PatchWin> = Vec::new();
+        let mut doms: Vec<(u64, u64)> = Vec::new();
+        let mut dom_owners: Vec<(usize, bool)> = Vec::new(); // (region k, is_placement)
+        for (k, r) in ks() {
+            let q = pk(k);
+            if let Some(ref pl) = oop_places[k - 1] {
+                wins.push(PatchWin {
+                    fo: fo_of(r.lo),
+                    len: pl.jump_len,
+                    va: r.lo,
+                    bytes_expr: format!("{q}.Elf.jumpBytes"),
+                    len_thm: format!("{q}.Elf.jumpBytes_length"),
+                });
+                wins.push(PatchWin {
+                    fo: fo_of(pl.start),
+                    len: pl.code_end - pl.start,
+                    va: pl.start,
+                    bytes_expr: format!("{q}.Elf.candBytes"),
+                    len_thm: format!("{q}.Elf.candBytes_length"),
+                });
+                doms.push((r.lo, r.hi));
+                dom_owners.push((k, false));
+                doms.push((pl.start, pl.code_end));
+                dom_owners.push((k, true));
+            } else {
+                wins.push(PatchWin {
+                    fo: fo_of(r.lo),
+                    len: len(r),
+                    va: r.lo,
+                    bytes_expr: format!("{q}.Elf.candBytes"),
+                    len_thm: format!("{q}.Elf.candBytes_length"),
+                });
+                doms.push((r.lo, r.hi));
+                dom_owners.push((k, false));
+            }
+        }
+        let nwins = wins.len();
+        let in_any_dom = |x: u64| doms.iter().any(|&(a, b)| a <= x && x < b);
+        let mut prevs: Vec<String> = Vec::new();
+        for &(lo_d, _) in &doms {
+            if let Some(prev) = isa.straddle_prev(lo_d)
+                && !in_any_dom(prev)
+            {
+                prevs.push(hex(prev));
+            }
+        }
 
         let mut elfs = String::new();
         let mut sizes = String::new();
-        let mut binds = String::new();
-        let mut segdefs = String::new();
         let mut patchoks = String::new();
-        let mut prevs: Vec<String> = Vec::new();
         let mut samebytes = String::new();
-        let mut noecalls = String::new();
-        let mut rhyps = String::new();
-        let mut cfis = String::new();
-        let mut entries = String::new();
-        for (k, r) in ks() {
-            let q = pk(k);
-            let (f, l) = (hex(fo(r)), len(r));
+        for (idx, w) in wins.iter().enumerate() {
+            let m = idx + 1;
+            let (f, l) = (hex(w.fo), w.len);
             let _ = writeln!(
                 elfs,
-                "noncomputable def elf{k} : Elf := patchElf elf{} {f} {q}.Elf.candBytes",
-                k - 1
+                "noncomputable def elf{m} : Elf := patchElf elf{} {f} {}",
+                m - 1,
+                w.bytes_expr
             );
             let _ = writeln!(
                 sizes,
-                "theorem hs{k} : {f} + {q}.Elf.candBytes.length ≤ elf{j}.bytes.size := by\n  \
-                 rw [{q}.Elf.candBytes_length, size{j}]; decide\n\
-                 theorem size{k} : elf{k}.bytes.size = {fsize} := (patch_size hs{k}).trans size{j}\n\
-                 theorem get{k} (i : Nat) : elf{k}.bytes.data[i]? =\n    \
-                 if {f} ≤ i ∧ i < {f} + {l} then {q}.Elf.candBytes[i - {f}]? else elf{j}.bytes.data[i]? := by\n  \
+                "theorem hs{m} : {f} + {be}.length ≤ elf{j}.bytes.size := by\n  \
+                 rw [{lt}, size{j}]; decide\n\
+                 theorem size{m} : elf{m}.bytes.size = {fsize} := (patch_size hs{m}).trans size{j}\n\
+                 theorem get{m} (i : Nat) : elf{m}.bytes.data[i]? =\n    \
+                 if {f} ≤ i ∧ i < {f} + {l} then {be}[i - {f}]? else elf{j}.bytes.data[i]? := by\n  \
                  show (patchBytes elf{j}.bytes _ _).data[i]? = _\n  \
-                 rw [patch_get hs{k}, {q}.Elf.candBytes_length]\n",
-                j = k - 1
+                 rw [patch_get hs{m}, {lt}]\n",
+                j = m - 1,
+                be = w.bytes_expr,
+                lt = w.len_thm
             );
+            let _ = writeln!(
+                patchoks,
+                "theorem patch_ok{m} : patchOkB elf{} {f} {}.length {} = true := by\n  \
+                 rw [{}]; decide +kernel",
+                m - 1,
+                w.bytes_expr,
+                hex(w.va),
+                w.len_thm
+            );
+            let _ = writeln!(
+                samebytes,
+                "  have e{m} : elf{}.byte x = elf{m}.byte x :=\n    \
+                 byte_patch patch_ok{m} hs{m} x (by rw [{}]; omega)",
+                m - 1,
+                w.len_thm
+            );
+        }
+        let chain = (2..=nwins).fold("e1".to_owned(), |a, m| format!("({a}).trans e{m}"));
+        let _ = write!(samebytes, "  exact {chain}");
+
+        let oop_ns = isa.oop_ns();
+        let mut binds = String::new();
+        let mut segdefs = String::new();
+        let mut rhyps = String::new();
+        let mut cfis = String::new();
+        let mut entries = String::new();
+        let mut oop_invs = String::new();
+        for (k, r) in ks() {
+            let q = pk(k);
+            let is_oop_k = oop_places[k - 1].is_some();
             let _ = writeln!(
                 binds,
                 "theorem bindR{k} : bindB imgR {q}.R.codeR = true := by\n  rw [bindB_eq, fetchR]; decide +kernel"
             );
-            let _ = match &r.proof {
-                None => writeln!(
+            if is_oop_k {
+                let _ = writeln!(
+                    binds,
+                    "theorem bindJump{k} : {oop_ns}.bindJumpB imgR {q}.R.fnL.entry {q}.R.fnR.entry = true := by\n  rw [{oop_ns}.bindJumpB_eq, fetchR]; decide +kernel"
+                );
+            }
+            let _ = match (&r.proof, is_oop_k) {
+                (None, false) => writeln!(
                     segdefs,
                     "/-- Region {k}'s segment certificate (`typedSeg` from its kernel-checked region checks). -/\n\
                      noncomputable def seg{k} (E : SysEnv) (T : Typed.TokEnv) : Seg E imgL imgR Z :=\n  \
@@ -250,7 +394,15 @@ impl MultiSpec {
                      {q}.Elf.zone_ok {q}.Elf.noFp_ok {q}.Elf.bindL bindR{k}\n    \
                      {q}.Elf.dom_ok {q}.Elf.entry_ok\n"
                 ),
-                Some(t) => writeln!(
+                (None, true) => writeln!(
+                    segdefs,
+                    "/-- Region {k}'s out-of-place segment certificate (`typedSegOutOfPlace`). -/\n\
+                     noncomputable def seg{k} (E : SysEnv) (T : Typed.TokEnv) : Seg E imgL imgR Z :=\n  \
+                     {oop_ns}.typedSegOutOfPlace T {q}.RegionOk.region_ok {q}.R.tab_ok {q}.Elf.outs_ok\n    \
+                     {q}.Elf.zone_ok {q}.Elf.noFp_ok {q}.Elf.bindL bindR{k} bindJump{k}\n    \
+                     {q}.Elf.entry_mem\n"
+                ),
+                (Some(t), _) => writeln!(
                     segdefs,
                     "/-- Region {k}'s segment certificate from the hand-written region equivalence\n    \
                      `{t}` (`Seg.ofEq`). -/\n\
@@ -258,110 +410,153 @@ impl MultiSpec {
                      Seg.ofEq ({t} T) {q}.Elf.bindL bindR{k}\n"
                 ),
             };
-            let _ = writeln!(
-                patchoks,
-                "theorem patch_ok{k} : patchOkB elf{} {f} {q}.Elf.candBytes.length {} = true := by\n  \
-                 rw [{q}.Elf.candBytes_length]; decide +kernel",
-                k - 1,
-                hex(r.lo)
-            );
-            // The fetch that straddles the region's start, unless it lies in a region.
-            if let Some(prev) = isa.straddle_prev(r.lo)
-                && !in_any(prev)
-            {
-                prevs.push(hex(prev));
-            }
-            let _ = writeln!(
-                samebytes,
-                "  have e{k} : elf{}.byte x = elf{k}.byte x :=\n    \
-                 byte_patch patch_ok{k} hs{k} x (by rw [{q}.Elf.candBytes_length]; omega)",
-                k - 1
-            );
-            let _ = writeln!(
-                noecalls,
-                "    · exact hscan_nosys{k} pc (({q}.Elf.region_mem pc).mpr h)"
-            );
             let fn_l = format!("{q}.R.fnL");
+            let fn_r = format!("{q}.R.fnR");
             let cs = format!("{q}.Elf.callSites");
-            let cfi_ty = isa.cfi_scan_ty(&fn_l, &cs);
-            let call_ty = isa.call_scan_ty(&fn_l, &cs);
             let free_k = sites[k - 1].2;
-            let pre_hyp = if free_k {
-                String::new()
-            } else {
-                format!(
-                    "\n    (hpre{k} : PreHyp E imgL fullDom ({init_l}) {fn_l} T)",
-                    init_l = lean.init_l
-                )
-            };
-            let _ = writeln!(
-                rhyps,
-                "    (hscan_cfi{k} : {cfi_ty})\n    \
-                 (hscan_reg{k} : ∀ pc, (regionDL {fn_l} []).mem pc → (pc - {fn_l}.entry).toNat % 4 = 0 →\n      \
-                 regionOk imgL.fetch (regionDL {fn_l} []) {fn_l}.entry pc = true)\n    \
-                 (hscan_calls{k} : {call_ty})\n    \
-                 (hscan_nosys{k} : ∀ pc, (regionDL {fn_l} []).mem pc → {no_sys} imgL.fetch pc = true)\n    \
-                 (hdyn{k} : DynHyp E imgL fullDom ({init_l})\n      \
-                 (regionDL {fn_l} []) {fn_l}.entry)\n    \
-                 (hcall{k} : CallHyp E imgL fullDom ({init_l})\n      \
-                 (regionDL {fn_l} []) {fn_l}.entry {cs})\n    \
-                 (hcallsp{k} : CallSpHyp E imgL fullDom ({init_l}) {cs}){pre_hyp}",
-                no_sys = lean.no_sys_name,
-                init_l = lean.init_l
-            );
-            let cfi_scan_k =
-                isa.cfi_from_scan(&format!("{q}.Elf.zero_out"), &format!("hscan_cfi{k}"));
             let init_l = lean.init_l;
-            let cfi_term_k = format!(
-                "(cfiHyp_of_scan {cfi_scan_k} (atEntry_of_out (s := {init_l}) {q}.Elf.entry_out) hdyn{k})"
-            );
-            let pre_arg_k = if free_k {
-                format!("(preHyp_of_free {q}.Elf.free_ok)")
+            if is_oop_k {
+                let dom_k = format!("regionDL {fn_l} [] ++ regionDR {fn_r} []");
+                let cfi_ty = isa.oop_cfi_scan_ty(&dom_k, &fn_l, &cs);
+                let call_ty = isa.oop_call_scan_ty(&dom_k, &fn_l, &cs);
+                let pre_hyp = if free_k {
+                    String::new()
+                } else {
+                    isa.oop_pre_param(&fn_l, &dom_k, &format!("hpre{k}"))
+                };
+                let _ = writeln!(
+                    rhyps,
+                    "    (hscan_cfi{k} : {cfi_ty})\n    \
+                     (hscan_reg{k} : ∀ pc, (regionDL {fn_l} []).mem pc → (pc - {fn_l}.entry).toNat % 4 = 0 →\n      \
+                     {oop_ns}.regionOkClosed imgL.fetch (regionDL {fn_l} []) {fn_l}.entry pc = true)\n    \
+                     (hscan_calls{k} : {call_ty})\n    \
+                     (hscan_nosys{k} : ∀ pc, (regionDL {fn_l} []).mem pc → {no_sys} imgL.fetch pc = true)\n    \
+                     (hdyn{k} : DynHyp E imgL fullDom ({init_l})\n      \
+                     ({dom_k}) {fn_l}.entry)\n    \
+                     (hcall{k} : CallHyp E imgL fullDom ({init_l})\n      \
+                     ({dom_k}) {fn_l}.entry {cs})\n    \
+                     (hcallsp{k} : CallSpHyp E imgL fullDom ({init_l}) {cs}){pre_hyp}",
+                    no_sys = lean.no_sys_name,
+                );
+                let cfi_scan_k =
+                    isa.cfi_from_scan(&format!("{q}.Elf.zero_out_D"), &format!("hscan_cfi{k}"));
+                let cfi_term_k = format!(
+                    "(cfiHyp_of_scan {cfi_scan_k} (atEntry_of_out (s := {init_l}) {q}.Elf.entry_out_D) hdyn{k})"
+                );
+                let pre_arg_k = isa.oop_pre_arg(
+                    free_k,
+                    &format!("{q}.Elf.free_ok"),
+                    &format!("hpre{k}"),
+                );
+                let _ = writeln!(cfis, "      · exact {cfi_term_k}");
+                let entry_term_k = isa.oop_entry_term(
+                    &format!("{q}.Elf.disj_LR"),
+                    &format!("{q}.Elf.entry_mem"),
+                    &cfi_term_k,
+                    &format!("hscan_cfi{k}"),
+                    &format!("{q}.Elf.zero_out_D"),
+                    &format!("hscan_reg{k}"),
+                    &format!("hscan_calls{k}"),
+                    &pre_arg_k,
+                    &format!("{q}.Elf.entry_out_D"),
+                    &format!("hcall{k}"),
+                    &format!("hcallsp{k}"),
+                );
+                let _ = writeln!(entries, "      · exact {entry_term_k}");
+                let inv_term_k = isa.oop_inv_term(
+                    &format!("{q}.Elf.disj_LR"),
+                    &format!("{q}.Elf.entry_mem"),
+                    &cfi_term_k,
+                    &format!("hscan_cfi{k}"),
+                    &format!("{q}.Elf.zero_out_D"),
+                    &format!("hscan_reg{k}"),
+                    &format!("hscan_calls{k}"),
+                    &format!("{q}.Elf.entry_out_D"),
+                    &format!("hcall{k}"),
+                    &format!("hcallsp{k}"),
+                    "reach",
+                );
+                let _ = writeln!(
+                    oop_invs,
+                    "  have hinv{k} := fun {{l}} (reach : ReachedM E imgL fullDom ({init_l}) l) =>\n    {inv_term_k}"
+                );
             } else {
-                format!("hpre{k}")
-            };
-            let _ = writeln!(cfis, "      · exact {cfi_term_k}");
-            let entry_term_k = isa.entry_from_scan(
-                &cfi_term_k,
-                &format!("hscan_cfi{k}"),
-                &format!("{q}.Elf.zero_out"),
-                &format!("hscan_reg{k}"),
-                &format!("hscan_calls{k}"),
-                &pre_arg_k,
-                &format!("{q}.Elf.entry_mem"),
-                &format!("(entInv_of_out (s := {init_l}) {q}.Elf.entry_out)"),
-                &format!("hcall{k}"),
-                &format!("hcallsp{k}"),
-            );
-            let _ = writeln!(
-                entries,
-                "      · exact {}",
-                isa.multi_entry_term(&entry_term_k)
-            );
+                let cfi_ty = isa.cfi_scan_ty(&fn_l, &cs);
+                let call_ty = isa.call_scan_ty(&fn_l, &cs);
+                let pre_hyp = if free_k {
+                    String::new()
+                } else {
+                    format!("\n    (hpre{k} : PreHyp E imgL fullDom ({init_l}) {fn_l} T)")
+                };
+                let _ = writeln!(
+                    rhyps,
+                    "    (hscan_cfi{k} : {cfi_ty})\n    \
+                     (hscan_reg{k} : ∀ pc, (regionDL {fn_l} []).mem pc → (pc - {fn_l}.entry).toNat % 4 = 0 →\n      \
+                     regionOk imgL.fetch (regionDL {fn_l} []) {fn_l}.entry pc = true)\n    \
+                     (hscan_calls{k} : {call_ty})\n    \
+                     (hscan_nosys{k} : ∀ pc, (regionDL {fn_l} []).mem pc → {no_sys} imgL.fetch pc = true)\n    \
+                     (hdyn{k} : DynHyp E imgL fullDom ({init_l})\n      \
+                     (regionDL {fn_l} []) {fn_l}.entry)\n    \
+                     (hcall{k} : CallHyp E imgL fullDom ({init_l})\n      \
+                     (regionDL {fn_l} []) {fn_l}.entry {cs})\n    \
+                     (hcallsp{k} : CallSpHyp E imgL fullDom ({init_l}) {cs}){pre_hyp}",
+                    no_sys = lean.no_sys_name,
+                );
+                let cfi_scan_k =
+                    isa.cfi_from_scan(&format!("{q}.Elf.zero_out"), &format!("hscan_cfi{k}"));
+                let cfi_term_k = format!(
+                    "(cfiHyp_of_scan {cfi_scan_k} (atEntry_of_out (s := {init_l}) {q}.Elf.entry_out) hdyn{k})"
+                );
+                let pre_arg_k = if free_k {
+                    format!("(preHyp_of_free {q}.Elf.free_ok)")
+                } else {
+                    format!("hpre{k}")
+                };
+                let _ = writeln!(cfis, "      · exact {cfi_term_k}");
+                let entry_term_k = isa.entry_from_scan(
+                    &cfi_term_k,
+                    &format!("hscan_cfi{k}"),
+                    &format!("{q}.Elf.zero_out"),
+                    &format!("hscan_reg{k}"),
+                    &format!("hscan_calls{k}"),
+                    &pre_arg_k,
+                    &format!("{q}.Elf.entry_mem"),
+                    &format!("(entInv_of_out (s := {init_l}) {q}.Elf.entry_out)"),
+                    &format!("hcall{k}"),
+                    &format!("hcallsp{k}"),
+                );
+                let _ = writeln!(
+                    entries,
+                    "      · exact {}",
+                    isa.multi_entry_term(&entry_term_k)
+                );
+            }
         }
-        let chain = (2..=n).fold("e1".to_owned(), |a, k| format!("({a}).trans e{k}"));
-        let _ = write!(samebytes, "  exact {chain}");
-        let getr = rs
+        let getr = wins
             .iter()
             .enumerate()
             .rev()
-            .map(|(i, r)| {
-                let (f, l) = (hex(fo(r)), len(r));
+            .map(|(idx, w)| {
+                let (f, l) = (hex(w.fo), w.len);
                 let t = hex(t0);
                 format!(
-                    "{}if {f} ≤ {t} + j ∧ {t} + j < {f} + {l} then {}.Elf.candBytes[{t} + j - {f}]?",
-                    if i + 1 == n { "    (" } else { "     else " },
-                    pk(i + 1)
+                    "{}if {f} ≤ {t} + j ∧ {t} + j < {f} + {l} then {}[{t} + j - {f}]?",
+                    if idx + 1 == nwins { "    (" } else { "     else " },
+                    w.bytes_expr
                 )
             })
             .collect::<Vec<_>>()
             .join("\n");
         let rfls = vec!["rfl"; n].join(" | ");
-        let himax = rs.iter().map(|r| r.hi).max().unwrap_or(0);
+        let himax = wins.iter().map(|w| w.va + w.len).max().unwrap_or(0);
         let list = join(
             &|k, r| {
+                let pl_note = match &oop_places[k - 1] {
+                    Some(pl) => format!(", placed at `[{}, {})`", hex(pl.start), hex(pl.code_end)),
+                    None => String::new(),
+                };
                 format!(
-                    "- region {k}: `[{}, {})`, candidate `{}` (`{}`)",
+                    "- region {k}: `[{}, {})`{pl_note}, candidate `{}` (`{}`)",
                     hex(r.lo),
                     hex(r.hi),
                     r.cand,
@@ -370,12 +565,108 @@ impl MultiSpec {
             },
             "\n",
         );
-        let rs_bounds: Vec<(u64, u64)> = rs.iter().map(|r| (r.lo, r.hi)).collect();
+        let (sys_proof, sys_term) = if any_oop {
+            let hs = vec!["h"; doms.len()].join(" | ");
+            let mut branches = String::new();
+            for &(k, is_place) in &dom_owners {
+                let q = pk(k);
+                if is_place {
+                    let _ = writeln!(
+                        branches,
+                        "    · exact absurd (by rw [{q}.Elf.regionR_eq]; simpa [Shared.Dom.mem] using h) (hinv{k} reach hl).1"
+                    );
+                } else {
+                    let _ = writeln!(
+                        branches,
+                        "    · exact hscan_nosys{k} _ (({q}.Elf.region_mem _).mpr h)"
+                    );
+                }
+            }
+            let sp = format!(
+                "{oop_invs}  have noSys_ok : ∀ l, ReachedM E imgL fullDom ({init_l}) l → {live} l → D.mem ({pc_of}) →\n      {no_sys} imgL.fetch ({pc_of}) = true := by\n    intro l reach hl h\n    rw [mem_D] at h\n    rcases h with {hs}\n{branches}",
+                init_l = lean.init_l,
+                live = isa.live_pred(),
+                pc_of = isa.pc_of(),
+                no_sys = lean.no_sys_name,
+                branches = branches.trim_end(),
+            );
+            (
+                sp,
+                format!("{oop_ns}.sysHyp_of_local_reached hloc hsysmiss noSys_ok hfetchD"),
+            )
+        } else {
+            let hs = vec!["h"; doms.len()].join(" | ");
+            let mut branches = String::new();
+            for (k, _) in ks() {
+                let q = pk(k);
+                let _ = writeln!(
+                    branches,
+                    "    · exact hscan_nosys{k} pc (({q}.Elf.region_mem pc).mpr h)"
+                );
+            }
+            let sp = format!(
+                "  have noSys_ok : ∀ pc, D.mem pc → {no_sys} imgL.fetch pc = true := by\n    intro pc h\n    rw [mem_D] at h\n    rcases h with {hs}\n{branches}",
+                no_sys = lean.no_sys_name,
+                branches = branches.trim_end(),
+            );
+            (sp, "sysHyp_of_local hloc hsysmiss noSys_ok hfetchD".into())
+        };
+        let multi_elf_imports = if any_oop {
+            format!(
+                "{}\nimport NoCompiler.Rel.Replacement.Mixed.OutOfPlace",
+                lean.multi_elf_imports
+            )
+        } else {
+            lean.multi_elf_imports.to_owned()
+        };
+        let mut segunf = Vec::new();
+        if rs.iter().enumerate().any(|(i, r)| r.proof.is_none() && oop_places[i].is_none()) {
+            segunf.push("typedSeg".to_owned());
+        }
+        if any_oop {
+            segunf.push(format!("{oop_ns}.typedSegOutOfPlace"));
+            segunf.push("NoCompiler.Rel.ReplaceMixedOutOfPlace.Seg.ofOutOfPlace".to_owned());
+        }
+        if rs.iter().any(|r| r.proof.is_some()) {
+            segunf.push("Seg.ofEq".to_owned());
+        }
+        let regeqs = ks()
+            .flat_map(|(k, _)| {
+                let q = pk(k);
+                if oop_places[k - 1].is_some() {
+                    vec![format!("{q}.Elf.regionL_eq"), format!("{q}.Elf.regionR_eq")]
+                } else {
+                    vec![format!("{q}.Elf.region_eq")]
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut regmems: Vec<String> = ks()
+            .flat_map(|(k, _)| {
+                let q = pk(k);
+                if oop_places[k - 1].is_some() {
+                    vec![format!("{q}.Elf.regionL_eq"), format!("{q}.Elf.regionR_eq")]
+                } else {
+                    vec![format!("{q}.Elf.region_mem")]
+                }
+            })
+            .collect();
+        if any_oop {
+            regmems.extend([
+                "NoCompiler.Rel.ReplaceMixedOutOfPlace.dom_mem_append".into(),
+                "Shared.Dom.mem".into(),
+                "List.any_cons".into(),
+                "List.any_nil".into(),
+                "Bool.or_false".into(),
+                "decide_eq_true_eq".into(),
+            ]);
+        }
         let vars: Vec<(&str, String)> = vec![
             ("P", p.clone()),
             ("P1", p1.clone()),
             ("N", n.to_string()),
-            ("MULTI_ELF_IMPORTS", lean.multi_elf_imports.to_owned()),
+            ("NWINS", nwins.to_string()),
+            ("MULTI_ELF_IMPORTS", multi_elf_imports),
             ("MULTI_ELF_OPENS", lean.multi_elf_opens.to_owned()),
             ("IMGTYPE", lean.image_type.to_owned()),
             ("PAGERULES", lean.page_rules.to_owned()),
@@ -390,7 +681,7 @@ impl MultiSpec {
             ("NOSYSNAME", lean.no_sys_name.to_owned()),
             (
                 "MULTI_HFETCH",
-                isa.multi_hfetch_proof(&p1, base, &rs_bounds, &prevs),
+                isa.multi_hfetch_proof(&p1, base, &doms, &prevs),
             ),
             ("ELFNAME", self.elf.clone()),
             ("REGIONLIST", list),
@@ -413,87 +704,81 @@ impl MultiSpec {
             ("GETR", getr),
             (
                 "GETS",
-                (1..=n)
+                (1..=nwins)
                     .rev()
-                    .map(|k| format!("get{k}"))
+                    .map(|m| format!("get{m}"))
                     .collect::<Vec<_>>()
                     .join(", "),
             ),
             ("BINDS", binds),
             (
                 "ZDEF",
-                join(
-                    &|_, r| format!("inRegion {} {} x.toNat = true", hex(r.lo), hex(r.hi)),
-                    " ∨\n    ",
-                ),
+                wins.iter()
+                    .map(|w| format!("inRegion {} {} x.toNat = true", hex(w.va), hex(w.va + w.len)))
+                    .collect::<Vec<_>>()
+                    .join(" ∨\n    "),
             ),
             ("SEGDEFS", segdefs),
-            ("SEGUNF", {
-                let mut u = Vec::new();
-                if rs.iter().any(|r| r.proof.is_none()) {
-                    u.push("typedSeg");
-                }
-                if rs.iter().any(|r| r.proof.is_some()) {
-                    u.push("Seg.ofEq");
-                }
-                u.join(", ")
-            }),
+            ("SEGUNF", segunf.join(", ")),
             (
                 "GS",
                 format!("[{}]", join(&|k, _| format!("seg{k} E T"), ", ")),
             ),
             ("SEGNAMES", join(&|k, _| format!("seg{k}"), ", ")),
-            (
-                "REGEQS",
-                join(&|k, _| format!("{}.Elf.region_eq", pk(k)), ", "),
-            ),
-            (
-                "REGMEMS",
-                join(&|k, _| format!("{}.Elf.region_mem", pk(k)), ", "),
-            ),
+            ("REGEQS", regeqs),
+            ("REGMEMS", regmems.join(", ")),
             (
                 "DDEF",
                 format!(
                     "[{}]",
-                    join(&|_, r| format!("({}, {})", hex(r.lo), len(r)), ", ")
+                    doms.iter()
+                        .map(|&(a, b)| format!("({}, {})", hex(a), b - a))
+                        .collect::<Vec<_>>()
+                        .join(", ")
                 ),
             ),
             (
                 "MEMD",
-                join(
-                    &|_, r| format!("(pc - {}).toNat < {}", hex(r.lo), len(r)),
-                    " ∨\n    ",
-                ),
+                doms.iter()
+                    .map(|&(a, b)| format!("(pc - {}).toNat < {}", hex(a), b - a))
+                    .collect::<Vec<_>>()
+                    .join(" ∨\n    "),
             ),
             ("RFLS", rfls),
             (
                 "GETLRHYPS",
-                join(
-                    &|k, r| {
-                        let (f, l, t) = (hex(fo(r)), len(r), hex(t0));
-                        format!("\n    (h{k} : ¬ ({f} ≤ {t} + j ∧ {t} + j < {f} + {l}))")
-                    },
-                    "",
-                ),
+                wins.iter()
+                    .enumerate()
+                    .map(|(idx, w)| {
+                        let (f, l, t) = (hex(w.fo), w.len, hex(t0));
+                        format!(
+                            "\n    (h{} : ¬ ({f} ≤ {t} + j ∧ {t} + j < {f} + {l}))",
+                            idx + 1
+                        )
+                    })
+                    .collect::<String>(),
             ),
             (
                 "IFNEGS",
-                (1..=n)
+                (1..=nwins)
                     .rev()
-                    .map(|k| format!("if_neg h{k}"))
+                    .map(|m| format!("if_neg h{m}"))
                     .collect::<Vec<_>>()
                     .join(", "),
             ),
             ("PS", prevs.join(", ")),
             (
                 "WIN",
-                join(&|_, r| format!("({}, {})", hex(r.lo - base), len(r)), ", "),
+                doms.iter()
+                    .map(|&(a, b)| format!("({}, {})", hex(a - base), b - a))
+                    .collect::<Vec<_>>()
+                    .join(", "),
             ),
             ("PATCHOKS", patchoks),
             ("SAMEBYTES", samebytes),
             ("HIMAX", hex(himax)),
-            ("HS", vec!["h"; n].join(" | ")),
-            ("NOECALLS", noecalls.trim_end().to_owned()),
+            ("SYSPROOF", sys_proof),
+            ("SYSTERM", sys_term),
             ("RHYPS", rhyps.trim_end().to_owned()),
             ("CFIS", cfis.trim_end().to_owned()),
             ("ENTRIES", entries.trim_end().to_owned()),
@@ -525,6 +810,7 @@ impl MultiSpec {
                 "candidate": r.cand,
                 "call_sites": sites[k - 1].0,
                 "prechecks": sites[k - 1].1,
+                "placement": sites[k - 1].3,
             })).collect::<Vec<_>>(),
             "theorem": format!("{p}.Main.l4_contracts"),
             "built": false,
@@ -592,6 +878,8 @@ mod tests {
             force: false,
             overwrite: true,
             kernel_scans: false,
+            place: vec![],
+            hot_patch: false,
         }
     }
 
@@ -646,6 +934,8 @@ mod tests {
             force: false,
             overwrite: true,
             kernel_scans: false,
+            place: vec![],
+            hot_patch: false,
         }
         .generate()
         .unwrap_err();

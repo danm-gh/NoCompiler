@@ -32,17 +32,13 @@ theorem l4_contracts (E : SysEnv) {inL inR : Linux.Input} {chL chR : @CHOICETYPE
     Core.TotalRefine (stepM E imgL) (stepM E imgR) (inP fullDom) (inP fullDom)
       (fun l r => ReachedM E imgL fullDom (@INITL@) l ∧ @AGM_PRED@)
       (@INITL@) (@INITR@) := by
-  have noSys_ok : ∀ pc, D.mem pc → @NOSYSNAME@ imgL.fetch pc = true := by
-    intro pc h
-    rw [mem_D] at h
-    rcases h with @HS@
-@NOECALLS@
+@SYSPROOF@
   have hmain : ImageLoaded imgL (@INITL@) ∧ ImageLoaded imgR (@INITR@) ∧
       Core.TotalRefine (stepM E imgL) (stepM E imgR) (inP fullDom) (inP fullDom)
         (InvMM E imgL imgR fullDom (@INITL@) Z (gs E T))
         (@INITL@) (@INITR@) := by
     refine l4 E h aux@FPARG@ T hsafe hterm ?_ ?_ (missHypM_of_sp zone_below hsp hrest)
-      (sysHyp_of_local hloc hsysmiss noSys_ok hfetchD)
+      (@SYSTERM@)
     · intro g hg
       simp only [gs, List.mem_cons, List.not_mem_nil, or_false] at hg
       rcases hg with @RFLS@

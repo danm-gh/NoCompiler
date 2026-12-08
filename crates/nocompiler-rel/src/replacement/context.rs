@@ -155,6 +155,15 @@ pub struct VerifyArgs {
     /// Opt-in: also generate per-binary Lean scan modules under `L4GenScan.<NAME>*`.
     #[arg(long)]
     pub(crate) kernel_scans: bool,
+    /// Out-of-place placement address inside `.text` (`HEX`, or `FUNC=HEX` repeatable for multi-region).
+    #[arg(long, value_name = "HEX | FUNC=HEX")]
+    pub(crate) place: Vec<String>,
+    /// Hot-patch mode: keep original body in place, jump to free space, emit fallback trampoline.
+    #[arg(long)]
+    pub(crate) hot_patch: bool,
+    /// Region stack zone bytes below entry `sp` (forwarded to `l4gen`).
+    #[arg(long, default_value_t = 0)]
+    pub(crate) stack_zone: u64,
     /// What the theorem must cover at least (default: what the inputs give).
     #[arg(long, value_enum)]
     pub(crate) scope: Option<Scope>,
@@ -279,6 +288,9 @@ impl VerifyArgs {
             force: false,
             overwrite: self.overwrite,
             kernel_scans: self.kernel_scans,
+            place: self.place.first().cloned(),
+            hot_patch: self.hot_patch,
+            stack_zone: self.stack_zone,
             region_proof: None,
             ..Default::default()
         };
@@ -372,6 +384,8 @@ impl VerifyArgs {
             force: false,
             overwrite: self.overwrite,
             kernel_scans: self.kernel_scans,
+            place: self.place.clone(),
+            hot_patch: self.hot_patch,
         };
         match spec.generate() {
             Ok(v) => {

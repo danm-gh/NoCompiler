@@ -47,7 +47,7 @@ const A64_LEAN: IsaLean = IsaLean {
     main_imports: "",
     main_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel\nopen NoCompiler.Rel.ReplaceMixedA64Elf NoCompiler.Rel.ReplaceMixedA64Scan\nopen NoCompiler.Rel.ReplaceMixed (inRegion_lt freePre)",
     multi_elf_imports: "import NoCompiler.Rel.Replacement.Mixed.AArch64Scan",
-    multi_elf_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel\nopen NoCompiler.Rel.ReplaceMixedElf (PTree getP toByte treeBytes treeBytes_get treeBytes_size patchElf patchBytes patch_size patch_get patchElf_entry patchElf_segmentAt patchOkB byte_patch codeLeBytes)\nopen NoCompiler.Rel.ReplaceMixedA64Elf NoCompiler.Rel.ReplaceMixedA64Scan\nopen NoCompiler.Rel.ReplaceMixed (inRegion_lt freePre treeGet)",
+    multi_elf_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel\nopen NoCompiler.Rel.ReplaceMixedElf (PTree getP toByte treeBytes treeBytes_get treeBytes_size patchElf patchBytes patch_size patch_get patchElf_entry patchElf_segmentAt patchOkB byte_patch codeLeBytes)\nopen NoCompiler.Rel.ReplaceMixedA64Elf NoCompiler.Rel.ReplaceMixedA64Scan\nopen NoCompiler.Rel.ReplaceMixed (inRegion_lt dom_mem_single freePre segmentAt_of_covers segCovers treeGet)",
     no_sys_name: "noSvc",
     agm_pred: "ReplaceMixedGeneric.AgM A64.Lower.isa Z l r",
     seg_of_eq_name: "Seg.ofEq",
@@ -681,8 +681,13 @@ theorem sys (E : SysEnv) {{inL : Linux.Input}} {{chL : LinuxA64.Choice}}\n    \
             let len = hi - lo;
             let _ = writeln!(hjs, "    have hj{k} := hj {} {len} (by simp [D])", hex(*lo));
         }
+        let fetch_l = if p1.is_empty() {
+            "fetchL".to_owned()
+        } else {
+            format!("{p1}.Elf.fetchL")
+        };
         format!(
-            "  rw [{p1}.Elf.fetchL, fetchR]\n  \
+            "  rw [{fetch_l}, fetchR]\n  \
 refine fetchG_eq_outside_list (base := {}) (D := D) (by decide) (fun lo len hm => by\n    \
 simp only [D, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hm\n    \
 rcases hm with {rcases_d} <;> decide) (fun j hj => by\n\
@@ -878,6 +883,76 @@ rcases hm with {rcases_d} <;> decide) (fun j hj => by\n\
 
     fn oop_ns(&self) -> &'static str {
         "NoCompiler.Rel.ReplaceMixedOutOfPlaceA64"
+    }
+
+    fn oop_cfi_scan_ty(&self, dom: &str, fn_l: &str, sites: &str) -> String {
+        format!("∀ pc, cfiCallOk imgL.fetch ({dom}) {fn_l}.entry {sites} pc = true")
+    }
+
+    fn oop_call_scan_ty(&self, dom: &str, fn_l: &str, sites: &str) -> String {
+        format!("∀ pc ∈ {sites}, callOk imgL.fetch ({dom}) {fn_l}.entry pc = true")
+    }
+
+    fn oop_pre_param(&self, fn_l: &str, dom: &str, binder: &str) -> String {
+        format!(
+            "\n    ({binder} : NoCompiler.Rel.ReplaceMixedOutOfPlaceA64.PreHypOOP E imgL fullDom (initM elfL inL chL) {fn_l} ({dom}) T)"
+        )
+    }
+
+    fn oop_pre_arg(&self, free: bool, free_ok: &str, binder: &str) -> String {
+        if free {
+            format!("(NoCompiler.Rel.ReplaceMixedOutOfPlaceA64.preHypOOP_of_free {free_ok})")
+        } else {
+            binder.to_owned()
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn oop_inv_term(
+        &self,
+        disj: &str,
+        ent_mem: &str,
+        hcfi: &str,
+        hscan_cfi: &str,
+        _zero_out: &str,
+        hscan_reg: &str,
+        hscan_calls: &str,
+        entry_out: &str,
+        hcall: &str,
+        hcallsp: &str,
+        reach: &str,
+    ) -> String {
+        format!(
+            "NoCompiler.Rel.ReplaceMixedOutOfPlaceA64.entInvOOP_reached {disj} {ent_mem} {hcfi} {hscan_cfi} {hscan_reg} {hscan_calls} {entry_out} {hcall} {hcallsp} {reach}"
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn oop_entry_term(
+        &self,
+        disj: &str,
+        ent_mem: &str,
+        hcfi: &str,
+        hscan_cfi: &str,
+        _zero_out: &str,
+        hscan_reg: &str,
+        hscan_calls: &str,
+        pre_arg: &str,
+        entry_out: &str,
+        hcall: &str,
+        hcallsp: &str,
+    ) -> String {
+        format!(
+            "NoCompiler.Rel.ReplaceMixedOutOfPlaceA64.entryHypOOP_of_scanP T {disj} {ent_mem} {hcfi} {hscan_cfi} {hscan_reg} {hscan_calls} {pre_arg} {entry_out} {hcall} {hcallsp}"
+        )
+    }
+
+    fn live_pred(&self) -> &'static str {
+        "ReplaceMixedA64.live"
+    }
+
+    fn pc_of(&self) -> &'static str {
+        "l.pc"
     }
 }
 

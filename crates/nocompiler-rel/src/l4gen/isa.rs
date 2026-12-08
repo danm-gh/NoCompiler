@@ -237,6 +237,50 @@ pub(crate) trait L4Isa: Sync {
     fn precheck_placement(&self, text: &Text, place_lo: u64, place_hi: u64) -> Vec<String>;
     /// Lean namespace holding `bindJumpB` / `typedSegOutOfPlace` for this ISA.
     fn oop_ns(&self) -> &'static str;
+    /// Lean type of the tool-checked CFI scan hypothesis over an out-of-place domain `dom`.
+    fn oop_cfi_scan_ty(&self, dom: &str, fn_l: &str, sites: &str) -> String;
+    /// Lean type of the tool-checked call-sites scan hypothesis over an out-of-place domain `dom`.
+    fn oop_call_scan_ty(&self, dom: &str, fn_l: &str, sites: &str) -> String;
+    /// Lean binder for non-free precondition over an out-of-place domain `dom`.
+    fn oop_pre_param(&self, fn_l: &str, dom: &str, binder: &str) -> String;
+    /// Lean proof term for `PreHyp` / `PreHypOOP`.
+    fn oop_pre_arg(&self, free: bool, free_ok: &str, binder: &str) -> String;
+    /// Lean term proving `EntInvOOP` at `reach`.
+    #[allow(clippy::too_many_arguments)]
+    fn oop_inv_term(
+        &self,
+        disj: &str,
+        ent_mem: &str,
+        hcfi: &str,
+        hscan_cfi: &str,
+        zero_out: &str,
+        hscan_reg: &str,
+        hscan_calls: &str,
+        entry_out: &str,
+        hcall: &str,
+        hcallsp: &str,
+        reach: &str,
+    ) -> String;
+    /// Lean term discharging `EntryHyps` for `typedSegOutOfPlace`.
+    #[allow(clippy::too_many_arguments)]
+    fn oop_entry_term(
+        &self,
+        disj: &str,
+        ent_mem: &str,
+        hcfi: &str,
+        hscan_cfi: &str,
+        zero_out: &str,
+        hscan_reg: &str,
+        hscan_calls: &str,
+        pre_arg: &str,
+        entry_out: &str,
+        hcall: &str,
+        hcallsp: &str,
+    ) -> String;
+    /// Lean predicate for live state (`live` on RV64, `ReplaceMixedA64.live` on AArch64).
+    fn live_pred(&self) -> &'static str;
+    /// Lean projection for PC of state variable `l` (`l.integer.pc` vs `l.pc`).
+    fn pc_of(&self) -> &'static str;
 }
 
 /// Select the [`L4Isa`] implementation for an ELF `e_machine` value.

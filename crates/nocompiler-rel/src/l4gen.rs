@@ -114,6 +114,17 @@ pub struct L4Args {
     /// tool and listed as tool-checked hypotheses on `L4Gen.<NAME>.Main.l4_contracts`.
     #[arg(long)]
     pub(crate) kernel_scans: bool,
+    /// Out-of-place placement address inside `.text` (hex). When omitted and the candidate is
+    /// larger than the slot, free dead space inside `.text` is selected automatically.
+    #[arg(long, value_name = "HEX")]
+    pub(crate) place: Option<String>,
+    /// Hot-patch mode: keep the original body in place, overwrite only the first `k` bytes with a
+    /// jump to free space, and emit a fallback trampoline replaying the displaced `k` bytes.
+    #[arg(long)]
+    pub(crate) hot_patch: bool,
+    /// Extra `.text` ranges `[lo, hi)` reserved by the caller (e.g., `l4multi` other regions).
+    #[arg(skip)]
+    pub(crate) reserved: Vec<(u64, u64)>,
 }
 
 /// The kind of a hypothesis the generated L4 theorem keeps, by its binder name in the templates
@@ -672,7 +683,12 @@ impl L4Args {
             }
         );
 
-        // The region proof.
+        // The region proof (with automatic out-of-place fallback if candidate does not fit in slot).
+        let explicit_place = self.place.as_deref().map(parse_hex).transpose()?;
+        let mut dead = dead;
+        if (explicit_place.is_some() || self.hot_patch) && !hand_route && self.stack_zone == 0 {
+            dead = None;
+        }
         let keep = match &self.keep {
             Some(k) => k.clone(),
             None => std::env::temp_dir().join(format!("nocompiler-l4-{}", self.name)),
@@ -686,101 +702,105 @@ impl L4Args {
         fs::write(&orig_s, &orig).map_err(|e| e.to_string())?;
         let ld = std::env::var("LD_LLD").unwrap_or_else(|_| "ld.lld".into());
         let wrapper = keep.join("ld-at.sh");
-        fs::write(
-            &wrapper,
-            format!("#!/bin/sh\nexec {ld} -Ttext={} \"$@\"\n", hex(lo)),
-        )
-        .map_err(|e| e.to_string())?;
-        set_exec(&wrapper)?;
         let pdir = keep.join("prove");
-        eprintln!("l4: proving the region pair ({} bytes at {})", len, hex(lo));
-        let mut prove = crate::prove::self_command("prove")?;
-        prove
-            .arg(format!("{}:{fname}", orig_s.display()))
-            .arg(format!("{cand_path}:{fname}"))
-            .args([
-                "--target",
-                isa.target_name(),
-                "--outs",
-                if dead.is_some() {
-                    &abi_outs
-                } else {
-                    isa.all_outs()
-                },
-                "--zone",
-                &self.stack_zone.to_string(),
-                "--infer",
-                self.infer(),
-                "--kernel",
-                "--require-typed",
-                "--no-dag",
-                "--keep",
-            ])
-            .arg(&pdir)
-            .env("NOCOMPILER_LEAN_DIR", &lean_dir)
-            .env("LD_LLD", &wrapper);
-        if let Some(cert) = &self.cert {
-            prove.arg("--cert").arg(cert);
-        }
-        // A hand-written region proof (or an export for one) needs the region's definitions, not
-        // the checkers' verdicts: export the functions even when the typed checker rejects them
-        // (the statement `Elf.region_equiv` carries the signatures' pre and the observation).
-        if hand_route {
-            prove.env("REL_EXPORT_REJECTED", "1");
-        }
-        let out = prove.output().map_err(|e| e.to_string())?;
-        fs::write(keep.join("prove.stdout"), &out.stdout).map_err(|e| e.to_string())?;
-        fs::write(keep.join("prove.stderr"), &out.stderr).map_err(|e| e.to_string())?;
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let report: serde_json::Value = serde_json::from_str(stdout.trim()).map_err(|_| {
-            format!(
-                "prove failed:\n{stdout}{}",
-                String::from_utf8_lossy(&out.stderr)
-            )
-        })?;
         let hand = self.region_proof.clone();
-        let accepted = report["status"] == "checker-accepted" && report["typed"] == true;
-        if !accepted && !(hand_route && report["typed"] == true) {
-            let why: Vec<String> = report["error"]
-                .as_str()
-                .into_iter()
-                .chain(
-                    report["why"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(serde_json::Value::as_str),
+        let run_prove = |right_va: u64, use_dead: bool| -> Result<(serde_json::Value, String, Option<String>), String> {
+            write_ld_wrapper(&wrapper, &ld, lo, right_va)?;
+            if right_va == lo {
+                eprintln!("l4: proving the region pair ({} bytes at {})", len, hex(lo));
+            } else {
+                eprintln!(
+                    "l4: proving the out-of-place region pair (orig {} bytes at {}, cand at {})",
+                    len,
+                    hex(lo),
+                    hex(right_va)
+                );
+            }
+            let mut prove = crate::prove::self_command("prove")?;
+            prove
+                .arg(format!("{}:{fname}", orig_s.display()))
+                .arg(format!("{cand_path}:{fname}"))
+                .args([
+                    "--target",
+                    isa.target_name(),
+                    "--outs",
+                    if use_dead {
+                        &abi_outs
+                    } else {
+                        isa.all_outs()
+                    },
+                    "--zone",
+                    &self.stack_zone.to_string(),
+                    "--infer",
+                    self.infer(),
+                    "--kernel",
+                    "--require-typed",
+                    "--no-dag",
+                    "--keep",
+                ])
+                .arg(&pdir)
+                .env("NOCOMPILER_LEAN_DIR", &lean_dir)
+                .env("LD_LLD", &wrapper);
+            if let Some(cert) = &self.cert {
+                prove.arg("--cert").arg(cert);
+            }
+            if hand_route {
+                prove.env("REL_EXPORT_REJECTED", "1");
+            }
+            let out = prove.output().map_err(|e| e.to_string())?;
+            fs::write(keep.join("prove.stdout"), &out.stdout).map_err(|e| e.to_string())?;
+            fs::write(keep.join("prove.stderr"), &out.stderr).map_err(|e| e.to_string())?;
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let report: serde_json::Value = serde_json::from_str(stdout.trim()).map_err(|_| {
+                format!(
+                    "prove failed:\n{stdout}{}",
+                    String::from_utf8_lossy(&out.stderr)
                 )
-                .map(|why| format!("  why: {why}"))
-                .collect();
-            if hand.is_some() && report["typed"] != true {
-                // a hand-written region proof is stated over both functions' typed definitions
+            })?;
+            let accepted = report["status"] == "checker-accepted" && report["typed"] == true;
+            if !accepted && !(hand_route && report["typed"] == true) {
+                let why: Vec<String> = report["error"]
+                    .as_str()
+                    .into_iter()
+                    .chain(
+                        report["why"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(serde_json::Value::as_str),
+                    )
+                    .map(|why| format!("  why: {why}"))
+                    .collect();
+                if hand.is_some() && report["typed"] != true {
+                    return Err(format!(
+                        "--region-proof needs both functions' typed definitions, and one side has none \
+                         (no signature, or the typed checker stopped before checking the body: see \
+                         {}/prove.stderr, lines `typed left:` and `typed right:`)",
+                        keep.display()
+                    ));
+                }
                 return Err(format!(
-                    "--region-proof needs both functions' typed definitions, and one side has none \
-                     (no signature, or the typed checker stopped before checking the body: see \
-                     {}/prove.stderr, lines `typed left:` and `typed right:`)",
-                    keep.display()
+                    "the region pair is not accepted: status {}, typed {} (the original disassembled is {}; \
+                     prove artifacts in {}){}{}",
+                    report["status"],
+                    report["typed"],
+                    orig_s.display(),
+                    pdir.display(),
+                    if why.is_empty() { "" } else { "\n" },
+                    why.join("\n")
                 ));
             }
-            return Err(format!(
-                "the region pair is not accepted: status {}, typed {} (the original disassembled is {}; \
-                 prove artifacts in {}){}{}",
-                report["status"],
-                report["typed"],
-                orig_s.display(),
-                pdir.display(),
-                if why.is_empty() { "" } else { "\n" },
-                why.join("\n")
-            ));
-        }
-        let stage1 = fs::read_to_string(pdir.join("Stage1.lean")).map_err(|e| e.to_string())?;
-        // The certificate, unless a hand-written region proof replaces it.
-        let cert = if !hand_route {
-            Some(fs::read_to_string(pdir.join("cert.lean")).map_err(|e| e.to_string())?)
-        } else {
-            None
+            let stage1 = fs::read_to_string(pdir.join("Stage1.lean")).map_err(|e| e.to_string())?;
+            let cert = if !hand_route {
+                Some(fs::read_to_string(pdir.join("cert.lean")).map_err(|e| e.to_string())?)
+            } else {
+                None
+            };
+            Ok((report, stage1, cert))
         };
 
+        let pass1_right_va = explicit_place.unwrap_or(lo);
+        let (mut report, mut stage1, mut cert) = run_prove(pass1_right_va, dead.is_some())?;
         let left = region_words(&stage1, "L", lo, len)?;
         if left.iter().copied().ne((lo..hi)
             .step_by(4)
@@ -788,7 +808,89 @@ impl L4Args {
         {
             return Err("the original assembly's linked words differ from the ELF region".into());
         }
-        let words = region_words(&stage1, "R", lo, len)?;
+        let mut words = code_words(&stage1, "R", pass1_right_va)?;
+        let mut cand_len = words.len() as u64 * 4;
+
+        struct OopInfo {
+            placement: place::Placement,
+            code_len: u64,
+            entry_patch: Vec<u8>,
+            trampoline: Option<place::HotPatchTrampoline>,
+        }
+        let oop: Option<OopInfo> = if cand_len != len || explicit_place.is_some() || self.hot_patch {
+            if !hand_route && self.stack_zone > 0 {
+                return Err(
+                    "--stack-zone with out-of-place placement currently requires --region-proof"
+                        .into(),
+                );
+            }
+            let tramp_extra = if self.hot_patch {
+                let (k, _) = isa.displaced_prefix(&text, lo, hi, 4)?;
+                k + 4
+            } else {
+                0
+            };
+            let need = cand_len + tramp_extra;
+            let mut reserved_all = self.reserved.clone();
+            reserved_all.push((lo, hi));
+            let mut placement = place::find_free_space(
+                &elf,
+                &text,
+                isa,
+                lo,
+                hi,
+                need,
+                &reserved_all,
+                explicit_place,
+            )?;
+            eprintln!(
+                "l4: out-of-place placement: [{}, {}) ({} bytes, source={})",
+                hex(placement.start),
+                hex(placement.end),
+                need,
+                placement.source_symbol.as_deref().unwrap_or("padding/explicit")
+            );
+            if pass1_right_va != placement.start || (dead.is_some() && !hand_route) {
+                dead = None;
+                let (r2, s2, c2) = run_prove(placement.start, false)?;
+                report = r2;
+                stage1 = s2;
+                cert = c2;
+                words = code_words(&stage1, "R", placement.start)?;
+                cand_len = words.len() as u64 * 4;
+                if cand_len + tramp_extra > placement.end - placement.start {
+                    return Err(format!(
+                        "relinked candidate ({} bytes) exceeded placement [{}, {})",
+                        cand_len + tramp_extra,
+                        hex(placement.start),
+                        hex(placement.end)
+                    ));
+                }
+            }
+            placement.end = placement.start + cand_len + tramp_extra;
+            let (entry_patch, trampoline) = if self.hot_patch {
+                let tramp = place::build_hot_patch_trampoline(
+                    &text,
+                    isa,
+                    lo,
+                    hi,
+                    placement.start,
+                    placement.start + cand_len,
+                )?;
+                (tramp.entry_patch.clone(), Some(tramp))
+            } else {
+                (isa.encode_jump(lo, placement.start)?, None)
+            };
+            Some(OopInfo {
+                placement,
+                code_len: cand_len,
+                entry_patch,
+                trampoline,
+            })
+        } else {
+            None
+        };
+
         // The candidate's region entered with the registers the dead map lists at its entry.
         let dead_map_x = dead_xmap.as_ref().map(|(map, xs)| {
             let kin: BTreeSet<u8> = map
@@ -809,9 +911,24 @@ impl L4Args {
             return Err("linked candidate words differ from the checked assembly".into());
         }
         let mut cand_elf = elf.bytes.clone();
-        for (k, w) in words.iter().enumerate() {
-            let at = fo as usize + 4 * k;
-            cand_elf[at..at + 4].copy_from_slice(&w.to_le_bytes());
+        if let Some(ref o) = oop {
+            let fo_jump = (ts.off + lo - ts.vaddr) as usize;
+            cand_elf[fo_jump..fo_jump + o.entry_patch.len()].copy_from_slice(&o.entry_patch);
+            let fo_place = (ts.off + o.placement.start - ts.vaddr) as usize;
+            for (k, w) in words.iter().enumerate() {
+                let at = fo_place + 4 * k;
+                cand_elf[at..at + 4].copy_from_slice(&w.to_le_bytes());
+            }
+            if let Some(ref tramp) = o.trampoline {
+                let fo_tramp = fo_place + o.code_len as usize;
+                cand_elf[fo_tramp..fo_tramp + tramp.trampoline_bytes.len()]
+                    .copy_from_slice(&tramp.trampoline_bytes);
+            }
+        } else {
+            for (k, w) in words.iter().enumerate() {
+                let at = fo as usize + 4 * k;
+                cand_elf[at..at + 4].copy_from_slice(&w.to_le_bytes());
+            }
         }
         fs::write(keep.join("cand.elf"), &cand_elf).map_err(|e| e.to_string())?;
 
@@ -923,6 +1040,20 @@ impl L4Args {
                 }
             }
         }
+        if let Some(ref o) = oop {
+            for &site in &sites {
+                let ret_pc = site + 4;
+                if o.placement.start <= ret_pc && ret_pc < o.placement.end {
+                    problems.push(format!(
+                        "call site {}: return address {} lies inside out-of-place placement [{}, {})",
+                        hex(site),
+                        hex(ret_pc),
+                        hex(o.placement.start),
+                        hex(o.placement.end)
+                    ));
+                }
+            }
+        }
         if !problems.is_empty() {
             for p in &problems {
                 eprintln!("l4: precheck: {p}");
@@ -962,6 +1093,13 @@ impl L4Args {
         // contracts.
         let (sig_l, sig_r) = sig_lines(&stage1)?;
         let (free, nofp) = (free_pre(&sig_l), no_fp(&sig_r));
+        if oop.is_some() && !nofp && !hand_route {
+            return Err(
+                "out-of-place automatic proof requires a memory/stack-free candidate signature (noFpR); \
+                 use --region-proof for candidates with stack frames or borrows"
+                    .into(),
+            );
+        }
         let contract = |b: bool, s: &str| if b { String::new() } else { s.to_owned() };
         let pre_param_str = format!(
             "\n    (hpre : PreHyp E imgL fullDom ({}) fnL T)",
@@ -1037,10 +1175,126 @@ impl L4Args {
         } else {
             format!(" {}", lean.fp_binder.trim_end())
         };
+        let oop_dom = "regionDL fnL [] ++ regionDR fnR []";
+        let oop_pre_param = contract(free, &isa.oop_pre_param("fnL", oop_dom, "hpre"));
+        let oop_pre_arg = isa.oop_pre_arg(free, "free_ok", "hpre");
+        let (
+            jump_bytes_lean,
+            jump_len_str,
+            jump_hi_str,
+            fo_jump_str,
+            fo_place_str,
+            place_start_str,
+            place_end_str,
+            place_len_str,
+            himax_str,
+            oop_hfetch,
+        ) = if let Some(ref o) = oop {
+            let p_start = o.placement.start;
+            let p_code_end = p_start + o.code_len;
+            let j_len = o.entry_patch.len() as u64;
+            let j_hi = lo + j_len;
+            let fo_jump = ts.off + lo - ts.vaddr;
+            let fo_place = ts.off + p_start - ts.vaddr;
+            let himax = j_hi.max(p_code_end);
+            let in_any = |x: u64| (lo <= x && x < hi) || (p_start <= x && x < p_code_end);
+            let mut prevs = Vec::new();
+            for start in [lo, p_start] {
+                if let Some(prev) = isa.straddle_prev(start)
+                    && !in_any(prev)
+                {
+                    prevs.push(hex(prev));
+                }
+            }
+            let jb = o
+                .entry_patch
+                .iter()
+                .map(|b| format!("0x{b:02x}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let hf = isa.multi_hfetch_proof("", base, &[(lo, hi), (p_start, p_code_end)], &prevs);
+            (
+                jb,
+                j_len.to_string(),
+                hex(j_hi),
+                hex(fo_jump),
+                hex(fo_place),
+                hex(p_start),
+                hex(p_code_end),
+                o.code_len.to_string(),
+                hex(himax),
+                hf,
+            )
+        } else {
+            (
+                String::new(),
+                "0".into(),
+                hex(lo),
+                hex(fo),
+                hex(fo),
+                hex(lo),
+                hex(hi),
+                len.to_string(),
+                hex(hi),
+                String::new(),
+            )
+        };
+        let oop_cfi_scan_ty = isa.oop_cfi_scan_ty(oop_dom, "fnL", "callSites");
+        let oop_call_scan_ty = isa.oop_call_scan_ty(oop_dom, "fnL", "callSites");
+        let oop_cfi_from_scan = isa.cfi_from_scan("zero_out_D", "hscan_cfi");
+        let oop_inv_term = isa.oop_inv_term(
+            "disj_LR",
+            "entry_mem",
+            "hcfi",
+            "hscan_cfi",
+            "zero_out_D",
+            "hscan_reg",
+            "hscan_calls",
+            "entry_out_D",
+            "hcall",
+            "hcallsp",
+            "reach",
+        );
+        let oop_entry_term = isa.oop_entry_term(
+            "disj_LR",
+            "entry_mem",
+            "hcfi",
+            "hscan_cfi",
+            "zero_out_D",
+            "hscan_reg",
+            "hscan_calls",
+            &oop_pre_arg,
+            "entry_out_D",
+            "hcall",
+            "hcallsp",
+        );
         let g = Gen {
             vars: vec![
                 ("P", p.clone()),
                 ("PSCAN", pscan.clone()),
+                ("MULTI_ELF_IMPORTS", lean.multi_elf_imports.to_owned()),
+                ("MULTI_ELF_OPENS", lean.multi_elf_opens.to_owned()),
+                ("AGMINIT", lean.agm_init.to_owned()),
+                ("AGM_PRED", lean.agm_pred.to_owned()),
+                ("OOPNS", isa.oop_ns().to_owned()),
+                ("JUMPBYTES", jump_bytes_lean),
+                ("JUMPLEN", jump_len_str),
+                ("JUMPHI", jump_hi_str),
+                ("FOJUMP", fo_jump_str),
+                ("FOPLACE", fo_place_str),
+                ("PLACESTART", place_start_str),
+                ("PLACEEND", place_end_str),
+                ("PLACELEN", place_len_str),
+                ("HIMAX", himax_str),
+                ("OOP_HFETCH", oop_hfetch),
+                ("OOP_CFISCAN_TY", oop_cfi_scan_ty),
+                ("OOP_CALLSCAN_TY", oop_call_scan_ty),
+                ("OOP_CFIFROMSCAN", oop_cfi_from_scan),
+                ("OOP_PREPARAM", oop_pre_param),
+                ("OOP_INV_TERM", oop_inv_term),
+                ("OOP_ENTRY_TERM", oop_entry_term),
+                ("LIVE_PRED", isa.live_pred().to_owned()),
+                ("PC_OF", isa.pc_of().to_owned()),
                 ("EMACHINE", lean.emachine.to_string()),
                 ("ISALABEL", lean.isa_label.to_owned()),
                 ("PAGERULES", lean.page_rules.to_owned()),
@@ -1260,34 +1514,39 @@ impl L4Args {
             )?,
             None => write("RegionOk", g.fill(include_str!("l4gen/RegionOk.lean.in")))?,
         }
-        let l4thm = if stack.is_some() {
-            include_str!("l4gen/ElfL4Stack.lean.in")
-        } else if dead.is_some() {
-            include_str!("l4gen/ElfL4Dead.lean.in")
+        if oop.is_some() {
+            write("Elf", g.fill(include_str!("l4gen/ElfOop.lean.in")))?;
+            write("Main", g.fill(include_str!("l4gen/MainOop.lean.in")))?;
         } else {
-            include_str!("l4gen/ElfL4.lean.in")
-        };
-        let mut elf_in = include_str!("l4gen/Elf.lean.in").replace("@L4THM@", l4thm);
-        if stack.is_some() {
-            elf_in = elf_in.replacen(
-                "@ELF_IMPORTS@\n",
-                "@ELF_IMPORTS@\nimport NoCompiler.Replacement.Mixed.DeadStackScan\n",
-                1,
-            );
-        }
-        write("Elf", g.fill(&elf_in))?;
-        write(
-            "Main",
-            g.fill(if stack.is_some() {
-                include_str!("l4gen/MainStack.lean.in")
+            let l4thm = if stack.is_some() {
+                include_str!("l4gen/ElfL4Stack.lean.in")
             } else if dead.is_some() {
-                include_str!("l4gen/MainDead.lean.in")
+                include_str!("l4gen/ElfL4Dead.lean.in")
             } else {
-                include_str!("l4gen/Main.lean.in")
-            }),
-        )?;
+                include_str!("l4gen/ElfL4.lean.in")
+            };
+            let mut elf_in = include_str!("l4gen/Elf.lean.in").replace("@L4THM@", l4thm);
+            if stack.is_some() {
+                elf_in = elf_in.replacen(
+                    "@ELF_IMPORTS@\n",
+                    "@ELF_IMPORTS@\nimport NoCompiler.Replacement.Mixed.DeadStackScan\n",
+                    1,
+                );
+            }
+            write("Elf", g.fill(&elf_in))?;
+            write(
+                "Main",
+                g.fill(if stack.is_some() {
+                    include_str!("l4gen/MainStack.lean.in")
+                } else if dead.is_some() {
+                    include_str!("l4gen/MainDead.lean.in")
+                } else {
+                    include_str!("l4gen/Main.lean.in")
+                }),
+            )?;
+        }
         let scan_dir = self.lean.join("L4GenScan").join(&self.name);
-        if self.kernel_scans {
+        if self.kernel_scans && oop.is_none() {
             fs::create_dir_all(&scan_dir).map_err(|e| format!("{}: {e}", scan_dir.display()))?;
             let write_scan = |m: &str, body: String| -> Result<(), String> {
                 fs::write(scan_dir.join(format!("{m}.lean")), body)
@@ -1373,6 +1632,23 @@ impl L4Args {
                 ),
             )?;
         }
+        let placement_json = oop.as_ref().map(|o| {
+            let mut m = serde_json::json!({
+                "mode": if o.trampoline.is_some() { "hot-patch" } else { "out-of-place" },
+                "start": hex(o.placement.start),
+                "end": hex(o.placement.end),
+                "code_end": hex(o.placement.start + o.code_len),
+                "code_bytes": o.code_len,
+                "jump_bytes": o.entry_patch.len(),
+                "source_symbol": o.placement.source_symbol,
+            });
+            if let Some(ref tramp) = o.trampoline {
+                m["displaced_bytes"] = serde_json::json!(tramp.displaced_len);
+                m["trampoline_pc"] = serde_json::json!(hex(o.placement.start + o.code_len));
+                m["trampoline_bytes"] = serde_json::json!(tramp.trampoline_bytes.len());
+            }
+            m
+        });
         let mut report = serde_json::json!({
             "modules": format!("{p}.Main"),
             "dir": dir.display().to_string(),
@@ -1381,8 +1657,9 @@ impl L4Args {
             "call_sites": sites.iter().map(|s| hex(*s)).collect::<Vec<_>>(),
             "prechecks": problems,
             "free_pre": free,
-            "scan_mode": if self.kernel_scans { "kernel" } else { "tool-checked" },
-            "scan_dir": self.kernel_scans.then(|| scan_dir.display().to_string()),
+            "placement": placement_json,
+            "scan_mode": if self.kernel_scans && oop.is_none() { "kernel" } else { "tool-checked" },
+            "scan_dir": (self.kernel_scans && oop.is_none()).then(|| scan_dir.display().to_string()),
             "dead_jump_contract": dead_x,
             "dead_map_x": dead_map_x,
             "dead_stack": stack.as_ref().map(|s| serde_json::json!({
@@ -1494,16 +1771,30 @@ fn linked_candidate_words(
     isa.check_linked_region(&image, lo, hi)
 }
 
-/// Recover exactly the linked code region from the relational checker's Lean export.
-fn region_words(stage: &str, side: &str, lo: u64, len: u64) -> Result<Vec<u32>, String> {
+/// Write an `LD_LLD` wrapper that links `left.elf` at `left_va` and `right.elf` at `right_va`.
+fn write_ld_wrapper(wrapper: &Path, ld: &str, left_va: u64, right_va: u64) -> Result<(), String> {
+    let body = if left_va == right_va {
+        format!("#!/bin/sh\nexec {ld} -Ttext={} \"$@\"\n", hex(left_va))
+    } else {
+        format!(
+            "#!/bin/sh\ncase \"$*\" in\n  *right.elf*) exec {ld} -Ttext={} \"$@\" ;;\n  *)           exec {ld} -Ttext={} \"$@\" ;;\nesac\n",
+            hex(right_va),
+            hex(left_va)
+        )
+    };
+    fs::write(wrapper, body).map_err(|e| e.to_string())?;
+    set_exec(wrapper)
+}
+
+/// Recover linked code words from the relational checker's Lean export without asserting size.
+fn code_words(stage: &str, side: &str, lo: u64) -> Result<Vec<u32>, String> {
     let prefix = format!("def code{side} : Code := ⟨{}#64, #[", hex(lo));
     let body = stage
         .lines()
         .find_map(|line| line.strip_prefix(&prefix))
         .and_then(|line| line.strip_suffix("]⟩"))
         .ok_or_else(|| format!("Stage1.lean: code{side} does not start at {}", hex(lo)))?;
-    let words = body
-        .split(',')
+    body.split(',')
         .map(|word| {
             word.trim()
                 .strip_prefix("0x")
@@ -1511,7 +1802,12 @@ fn region_words(stage: &str, side: &str, lo: u64, len: u64) -> Result<Vec<u32>, 
                 .and_then(|w| u32::from_str_radix(w, 16).ok())
                 .ok_or_else(|| format!("Stage1.lean: malformed code{side} word {word}"))
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<Result<Vec<_>, _>>()
+}
+
+/// Recover exactly the linked code region from the relational checker's Lean export.
+fn region_words(stage: &str, side: &str, lo: u64, len: u64) -> Result<Vec<u32>, String> {
+    let words = code_words(stage, side, lo)?;
     if words.len() as u64 * 4 != len {
         return Err(format!(
             "code{side} has {} bytes; expected {len}",
