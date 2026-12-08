@@ -1,7 +1,7 @@
 import NoCompiler.Rel.Replacement.Composition.Safe
 
 /-!
-The joint L3 statement of a replacement from the shared pieces (P1-A item 8; docs/implementation/replacement-notes.md
+The joint L3 statement of a replacement from the shared pieces (P1-A item 8; docs/specification/replacement.md
 §5, §6), generic over `IsaLowering`.
 
 - `replaces_of_relSim`: a relational simulation of the permission-checked machines

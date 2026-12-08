@@ -1,4 +1,4 @@
-//! `nocompiler verify` on linked ELF files (level 2, docs/deployment/elf-image.md).
+//! `nocompiler verify` on linked ELF files (level 2, docs/deployment.md).
 //!
 //! A side is `FILE.elf:FUNCTION` (a symbol) or `FILE.elf:0xSTART:0xEND` (a region of `.text`,
 //! end exclusive; the form for stripped files). The relational proof is the one `prove` emits on
@@ -211,7 +211,7 @@ pub(crate) fn read_thumb_side(
     let hi = lo + (size / 2) as usize;
     let thumb_dsp = has_thumb_dsp(&halfwords, lo, hi);
     // Calls (`bl`) and tail calls (`b.w`) to function symbols, transitively: their code runs as
-    // part of the function (docs/implementation/type-guided.md §3.4, level 0).
+    // part of the function (docs/implementation/relational-checker.md, level 0).
     let mut callees: Vec<(u64, u64, String)> = Vec::new();
     let mut todo = vec![(entry, size)];
     while let Some((a, n)) = todo.pop() {

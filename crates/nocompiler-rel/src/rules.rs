@@ -264,8 +264,8 @@ pub fn parse(src: &str, dir: &std::path::Path) -> Result<Vec<Lemma>, String> {
     Ok(out)
 }
 
-/// A goal of the path checker proved by hand (docs/implementation/relational-checker.md, "Goals proved by
-/// hand"): literals no environment satisfies, as a Lean term of type `List (Tm × Bool)`.
+/// A goal of the path checker proved by hand (docs/implementation/relational-checker.md, "Hand-supplied lemmas and
+/// goals"): literals no environment satisfies, as a Lean term of type `List (Tm × Bool)`.
 ///
 /// ```text
 /// (goal rq_sat

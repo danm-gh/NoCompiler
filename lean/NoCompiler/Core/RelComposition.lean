@@ -2,7 +2,7 @@ import NoCompiler.Core.Composition
 import NoCompiler.Core.Refine
 
 /-!
-Relational composition (docs/implementation/replacement-notes.md §5.3, §7): `CommonReach` for two *different*
+Relational composition (docs/specification/replacement.md): `CommonReach` for two *different*
 states related by an invariant.
 
 `RelSim`: from every related running pair, the left run proceeds by a *segment* (a run inside a

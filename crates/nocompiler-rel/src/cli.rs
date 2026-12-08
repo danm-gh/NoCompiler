@@ -374,7 +374,7 @@ pub struct ProveArgs {
     #[arg(long)]
     keep: Option<String>,
     /// RV64 normalization rules and their proof provenance; its `(goal …)` items are goals of
-    /// the path checker proved by hand (docs/implementation/relational-checker.md, "Goals proved by hand").
+    /// the path checker proved by hand (docs/implementation/relational-checker.md, "Hand-supplied lemmas and goals").
     #[arg(long, alias = "hand")]
     lemmas: Option<String>,
     /// Report each path-checker goal still undecided after N seconds as a goal to prove by hand

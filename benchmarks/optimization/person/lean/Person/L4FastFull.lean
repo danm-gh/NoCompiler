@@ -7,7 +7,7 @@ import NoCompiler.Rel.ReplaceMixedMiss
 
 `person_l4_fast` (`Person.L4Fast`) with H-cfi, H-entry, H-miss, H-exit and H-sys reduced to what
 the checks over person-orig's image (`Person.Cfi`, `Person.Hyps`, `Person.L4FastChecks`) leave
-(docs/implementation/replacement-notes.md §10, §13–16):
+(docs/specification/replacement.md):
 - H-cfi: the strict image scan (`Person.Cfi.scan_strict`, `cfiHyp_of_scan`) leaves H-dyn;
 - H-entry: requant's words, its 18 call sites, the strict scan (`Person.Hyps`,
   `entryHyp_of_scanP`) leave H-call, H-callsp and H-pre (the fast candidate's signature has

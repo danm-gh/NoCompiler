@@ -13,7 +13,7 @@ compare verdicts; a theorem needs the kernel (`decide`), as lean/TypedTests/Sum.
 With --link the object is linked first (ld.lld, entry `_start` when the file has one; every
 symbol the file leaves undefined, i.e. a callee declared here by its signature only, gets a
 one-word `ret` stub so it has an address, and the callee's signature is assumed there), the record is exported against the linked image (`--image`,
-docs/implementation/checker.md "Linked image": linked addresses, static data, call pairs), every function is
+docs/implementation/checker.md: linked addresses, static data, call pairs), every function is
 checked on the linked `.text` at its address, and `Prog.check` runs on `prog`
 (callee-first): `PROG <file> accept|reject`.
 

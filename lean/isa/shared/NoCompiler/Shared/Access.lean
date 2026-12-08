@@ -1,7 +1,7 @@
 import NoCompiler.Shared.Mem
 
 /-!
-Layer 1 of `docs/implementation/layered-soundness.md`: memory accesses, for an address width `w`.
+Layer 1 of `docs/implementation/soundness.md`: memory accesses, for an address width `w`.
 
 An access of `n` bytes at `A` that the checkers accept lies, as integers, inside a range
 `[base, base + len)` of the address space (a capability's bytes or the stack frame), with

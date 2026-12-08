@@ -2,7 +2,7 @@ import NoCompiler.Shared.MOp
 
 /-!
 One congruence theorem for every ISA, over the shared micro-operations (`Shared.MOp.run`;
-docs/implementation/replacement-notes.md §5, review item 6): two machine states that agree on some registers,
+docs/specification/replacement.md, review item 6): two machine states that agree on some registers,
 some flags, the pc, the ISA-local state and memory outside a set `Z`, run through the same lowered
 instruction, end agreeing on a computed set, with the same accesses — provided the run reads no
 byte of `Z`.

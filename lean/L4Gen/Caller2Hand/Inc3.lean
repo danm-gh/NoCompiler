@@ -2,7 +2,7 @@ import L4Gen.Caller2R1.Cfi
 import NoCompiler.Rel.RegionHand
 
 /-!
-**A hand-proved region equivalence** for the multi-region example (docs/implementation/multi-region.md,
+**A hand-proved region equivalence** for the multi-region example (docs/specification/replacement.md,
 "Hand-proved regions"): `inc3` of `examples/l4gen/caller2.elf` (`addi a0,a0,1; addi a0,a0,2; ret`)
 against `examples/l4gen/inc3_fast.s` (`addi a0,a0,3; nop; ret`), proved without the checkers:
 both straight-line runs (`RegionHand.straight`) end in the same state. The multi-region generator

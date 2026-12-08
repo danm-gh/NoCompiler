@@ -153,7 +153,7 @@ theorem same_bytes (x : Word) (hx : ¬ Z x) : elfL.byte x = elfR.byte x := by
     same auxiliary vector, the same floating-point registers and system calls answered by a fixed
     environment `E`, both code images are loaded and every run of the original is matched by the
     candidate's, the results equal but for memory in the replaced bytes. Hypotheses on the
-    original's run (docs/implementation/replacement-notes.md §10, §14): H-safe, H-term, H-cfi, H-entry, H-miss and
+    original's run (docs/specification/replacement.md): H-safe, H-term, H-cfi, H-entry, H-miss and
     H-sys; `Main.l4_contracts` discharges the checkable ones. -/
 theorem l4 (E : SysEnv) {inL inR : Linux.Input} {chL chR : LinuxRV64.Choice}
     (h : Linux.Coupled inL inR chL chR) (aux : chL.auxiliary = chR.auxiliary)

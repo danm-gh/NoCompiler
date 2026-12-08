@@ -2,7 +2,7 @@ import NoCompiler.Rel.Replacement.Context.RV64
 
 /-!
 RV64 **congruence modulo a memory zone** `Z` (whole-program replacement with differing bytes,
-docs/implementation/replacement-notes.md §5): two states equal but for memory in `Z` (`AgZ`) take matching steps
+docs/specification/replacement.md): two states equal but for memory in `Z` (`AgZ`) take matching steps
 when the step's permission reads no byte of `Z` (`step_congrZ`, from the lowering's
 `Lowered.exec_congr` with every register agreeing: `post_all`), and matching runs along a typed
 `Exec` (`run_congrZ`). Used for in-place replacement, where the two images differ in the replaced

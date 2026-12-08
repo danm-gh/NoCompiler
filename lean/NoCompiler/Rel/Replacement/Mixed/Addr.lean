@@ -1,7 +1,7 @@
 import NoCompiler.Rel.Replacement.Mixed.Cfi
 
 /-!
-# The address-taken scan (supporting H-call, docs/implementation/replacement-notes.md §16)
+# The address-taken scan (supporting H-call, docs/specification/replacement.md)
 
 H-call (`CallHyp`) is an input contract: a dynamic jump into the replaced function comes from one
 of its listed call sites. This file gives a cheap check, decided in the kernel over the file

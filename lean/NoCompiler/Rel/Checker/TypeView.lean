@@ -3,7 +3,7 @@ import NoCompiler.Rel.Checker.SigPre
 /-!
 # What a typed checker's point type says, independent of the instruction set
 
-docs/implementation/type-guided.md §2. The relational checker uses facts from the typed checkers' types at
+docs/implementation/relational-checker.md The relational checker uses facts from the typed checkers' types at
 program points (unary facts at cuts, assume points). Each typed checker has its own point type
 (RV64 `STy`, AArch64 `A64.Ty`, Thumb-2 `Armv7em.Ty`); what the relational checker reads from them
 is the same: registers that hold `int(e)`, the Presburger facts over the type's variables, which

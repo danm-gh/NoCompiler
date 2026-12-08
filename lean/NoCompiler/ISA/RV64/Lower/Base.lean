@@ -3,7 +3,7 @@ import NoCompiler.Shared.MOp
 
 /-!
 RV64 lowering to the shared micro-operations (`Shared/MOp`, layer 1 of
-`docs/implementation/layered-soundness.md`): the micro-operation state of an RV64 state and the RV64
+`docs/implementation/soundness.md`): the micro-operation state of an RV64 state and the RV64
 opaque operations.
 
 * Registers: `some r` is the architectural value of `r` (`State.reg`, so `x0` reads 0);

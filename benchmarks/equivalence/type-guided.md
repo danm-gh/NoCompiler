@@ -1,6 +1,6 @@
 # Type-guided relational checking: measurements
 
-Design: docs/implementation/type-guided.md (branch rel/type-guided). Each improvement reports the same pairs
+Design: docs/implementation/relational-checker.md (branch rel/type-guided). Each improvement reports the same pairs
 before and after: proof outcome, explored paths, unary facts, wall time, peak memory.
 
 ## Milestone 2: typed cut facts on Rel.Gen (AArch64)

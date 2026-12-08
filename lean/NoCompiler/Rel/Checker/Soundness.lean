@@ -313,8 +313,8 @@ theorem checkV_soundU {cL cR : Code} {DL DR : Dom} {eL eR : Word} {X : Cert}
     PartialEquiv cL DL eL cR DR eR (fun s => X.Pre s ∧ X.Uni cL DL cR DR eR s) X.obs :=
   checkWith_sound (decArithWith_sound (refutesV_sound ht)) h
 
-/-- `checkV` with goals proved by hand (`HandOk`, docs/implementation/relational-checker.md "Goals proved by
-    hand") besides the table: a condition the search cannot decide, or decides too slowly, is
+/-- `checkV` with goals proved by hand (`HandOk`, docs/implementation/relational-checker.md "Hand-supplied lemmas and
+    goals") besides the table: a condition the search cannot decide, or decides too slowly, is
     settled by a Lean proof that its path and negation are contradictory. -/
 def checkVH (cL : Code) (DL : Dom) (eL : Word) (cR : Code) (DR : Dom) (eR : Word) (X : Cert)
     (hs : HandRefs) : Bool :=

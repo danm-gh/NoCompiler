@@ -2,7 +2,7 @@ import NoCompiler.Shared.BV
 import NoCompiler.Shared.Access
 
 /-!
-Layer 1 of `docs/implementation/layered-soundness.md`: what a capability means, for an address width `w`
+Layer 1 of `docs/implementation/soundness.md`: what a capability means, for an address width `w`
 and a word of `k` bytes.
 
 The signature language (`Typed.Cap`, `Typed.Sig`) does not depend on the machine; its meaning

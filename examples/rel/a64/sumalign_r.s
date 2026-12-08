@@ -1,4 +1,4 @@
-# sumalign_l without the alignment test (docs/implementation/type-guided.md).
+# sumalign_l without the alignment test (docs/implementation/relational-checker.md).
 #! expect sumalign_r: accept
 #: fn sumalign_r [ρ, n]
 #:   in     x0: int(ρ), x1: int(n)

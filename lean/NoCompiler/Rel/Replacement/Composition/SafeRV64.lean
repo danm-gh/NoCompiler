@@ -3,7 +3,7 @@ import NoCompiler.Rel.Replacement.Context.RV64
 import NoCompiler.Typed.Checker.Soundness.Prog
 
 /-!
-Safety beside equivalence for an RV64 whole-program replacement (P1-E 1, docs/implementation/replacement-notes.md
+Safety beside equivalence for an RV64 whole-program replacement (P1-E 1, docs/specification/replacement.md
 §6): the candidate's memory safety and fault freedom on the same machine, permission and
 contract as the refinement of `Rel/ReplaceCtxRV64.wholeRefine`.
 

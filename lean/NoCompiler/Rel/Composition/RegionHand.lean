@@ -2,7 +2,7 @@ import NoCompiler.Rel.Replacement.Mixed.Multi
 
 /-!
 Helpers for **hand-written region equivalences** (`ReplaceMixedMulti.RegionEq`) of straight-line
-regions (docs/implementation/multi-region.md, "Hand-proved regions"). `straight c D n s` runs at most `n`
+regions (docs/specification/replacement.md, "Hand-proved regions"). `straight c D n s` runs at most `n`
 instructions of `c` from `s` while the state is in `D`, refusing loads, stores and `ecall`; when it
 returns `some t`, `t` is the end of the region's run from `s` (`straight_run`, `straight_det`), the
 run exists under any permission (`straight_exec`), and a state equal to `s` but for memory in `Z`

@@ -5,7 +5,7 @@
 // Reads exactly buf[0..len) (8 bytes per crc32x, then 1 byte per crc32b); same stack frame
 // as the clang -O2 original. Equal to the original only if get_crc_table() returns the
 // standard reflected CRC-32 table (polynomial 0xEDB88320): see README.md.
-// Typed-assembly annotations (docs/typed/syntax.md) for the AArch64 checker:
+// Typed-assembly annotations (docs/reference/syntax.md) for the AArch64 checker:
 // `nocompiler safe check asm/crc32_x.s --target aarch64` proves the memory safety part (reads
 // buf[0..len) only, keeps the frame). get_crc_table is a contract (`extern`): it touches none of
 // crc32's capabilities and uses at most 4 KiB of stack (malloc included); an assumption.

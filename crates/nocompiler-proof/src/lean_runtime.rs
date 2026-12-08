@@ -236,7 +236,7 @@ fn run_with_tools_extra(
 
 /// Lean's default thread count under a memory cap. Lean elaborates independent declarations in
 /// parallel on every core; a generated proof with many `decide +kernel` obligations then runs them
-/// all at once and passes an 8 GiB cap (docs/results/armv7em-cmsis.md §4, F2).
+/// all at once and passes an 8 GiB cap (docs/results.md).
 const CAPPED_THREADS: u32 = 2;
 
 /// The `-j` thread count passed to Lean: `LEAN_NUM_THREADS` when set to a positive number, else

@@ -1,7 +1,7 @@
 import NoCompiler.Rel.Symbolic.Arith
 import Std.Tactic.BVDecide
 
-/-! # Goals proved by hand: tactics
+/-! # Hand-supplied lemmas and goals: tactics
 
 A goal of the path checker (`HandGoal`, `Rel/Arith.lean`) is a list of literals over terms. These
 helpers unfold it to facts about machine words: `goal_unfold` introduces the environment and the

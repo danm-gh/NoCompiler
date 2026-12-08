@@ -1,7 +1,7 @@
 import NoCompiler.Shared.Mem
 
 /-!
-Layer 1 of `docs/implementation/layered-soundness.md` §2: the shared micro-operation language and the
+Layer 1 of `docs/implementation/soundness.md`: the shared micro-operation language and the
 per-ISA lowering obligation.
 
 An ISA lowers each instruction to a list of `MOp w R X`, run on `MState w R A` by the exact,

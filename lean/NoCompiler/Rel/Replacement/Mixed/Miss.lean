@@ -1,7 +1,7 @@
 import NoCompiler.Rel.Replacement.Mixed
 
 /-!
-H-miss of the table-free mixed replacement (docs/implementation/replacement-notes.md §15) split by the load's base
+H-miss of the table-free mixed replacement (docs/specification/replacement.md) split by the load's base
 register.
 
 - **H-sp** (`SpHypM`): at a reached running state outside the region, `sp` lies at least 2048

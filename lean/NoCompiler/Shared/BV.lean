@@ -1,7 +1,7 @@
 import NoCompiler.Typed.Lang
 
 /-!
-Layer 1 of `docs/implementation/layered-soundness.md`: integer values of machine words, for a width `n`.
+Layer 1 of `docs/implementation/soundness.md`: integer values of machine words, for a width `n`.
 
 `HasIntW n ι x e` (`x : int(e)` at width `n`): the word is `e` modulo `2^n`. RV64 and AArch64
 type 64-bit registers with `Typed.HasInt` (`n = 64`), ARMv7E-M 32-bit ones with

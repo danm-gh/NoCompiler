@@ -88,7 +88,7 @@ example : NoCompiler.Deployment.mixedFetchCheck retSlice ⟨0x1000, #[0x67, 0, 2
     [(0x1000,4)] = false := by decide +kernel
 
 /-! ### Decode extension: compressed word loads/stores, LR/SC/AMO, unmodeled steps
-(docs/implementation/isa/rv64.md). Encodings from `llvm-mc -triple=riscv64 -mattr=+c,+a,+f,+d`. -/
+(docs/implementation/isa.md). Encodings from `llvm-mc -triple=riscv64 -mattr=+c,+a,+f,+d`. -/
 
 example : decodeFetched (.compressed, 0x5f98) =
     some (.integer (.load .lw 14 15 56)) := by decide +kernel          -- c.lw a4, 56(a5)

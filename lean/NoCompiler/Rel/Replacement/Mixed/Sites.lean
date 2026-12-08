@@ -1,7 +1,7 @@
 import NoCompiler.Rel.Replacement.Mixed.Entry
 
 /-!
-Generalising the H-cfi and H-entry scans of the mixed replacement (docs/implementation/replacement-notes.md §19)
+Generalising the H-cfi and H-entry scans of the mixed replacement (docs/specification/replacement.md)
 beyond person:
 - **exceptions `X`**: pcs never executed (they lie inside an instruction of the original, where a
   halfword decodes to a jump into the region). The scan checks every other pc, and that no static

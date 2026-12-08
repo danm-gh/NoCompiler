@@ -1,4 +1,4 @@
-# Calls run as part of the function (docs/implementation/type-guided.md §3.4, level 0): call_l calls sum,
+# Calls run as part of the function (docs/implementation/relational-checker.md, level 0): call_l calls sum,
 # whose loop the checker cuts inside the callee; call_r has the loop inline with the +1 folded
 # into the start value; call_bad adds 1 twice.
 #   nocompiler-rel prove examples/rel/calls_loop.s:call_l examples/rel/calls_loop.s:call_r --zone 16 --range a1:0:64

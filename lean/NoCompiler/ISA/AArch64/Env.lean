@@ -3,7 +3,7 @@ import NoCompiler.ISA.RV64.Step
 import NoCompiler.Typed.Lang
 
 /-
-The environment of `svc #0` on AArch64: what a system call does (docs/specification/environment.md).
+The environment of `svc #0` on AArch64: what a system call does (docs/specification/memory-safety.md).
 
 The ISA hands `svc #0` to the kernel, so upstream's semantics leaves it to a handler
 (`Arm64.execInstWithSvc svc`). nocompiler's machine takes the handler as a contract

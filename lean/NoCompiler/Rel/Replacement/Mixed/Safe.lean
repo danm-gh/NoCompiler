@@ -3,7 +3,7 @@ import NoCompiler.Rel.Replacement.Composition.SafeRV64
 
 /-!
 H-safe and H-term **derived from nocompiler's typed check** on the mixed machine
-(docs/implementation/replacement-notes.md §14, option (b)).
+(docs/specification/replacement.md, option (b)).
 
 A closed typed program accepted by `Typed.Prog.check`, its code bound in the mixed image
 (`bindB`: every word fetched as an ordinary instruction decoding as in the fixed-width model, none

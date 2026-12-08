@@ -1,5 +1,5 @@
 # Two loads from a borrowed buffer (multi-region test of a memory-reading candidate:
-# docs/implementation/multi-region.md); the right side swaps the loads.
+# docs/specification/replacement.md); the right side swaps the loads.
 #: fn rd2 [ρ]
 #:   in     a0: int(ρ)
 #:   borrow ρ ↦ bytes[16] ro

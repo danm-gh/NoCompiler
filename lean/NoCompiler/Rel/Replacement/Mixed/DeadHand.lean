@@ -6,7 +6,7 @@ import NoCompiler.Rel.Replacement.Mixed.Dead
 `regionEqV_typed` gives a region's `RegionEqV` from `regionChecks`, whose path check is `checkV`
 (the table only). A region whose path checker meets conditions it cannot decide is checked by
 `checkVH` (the table and goals proved by hand, `HandOk`; docs/implementation/relational-checker.md,
-"Goals proved by hand"). The lemmas here are `regionChecks`'s chain for a leaf left function with
+"Hand-supplied lemmas and goals"). The lemmas here are `regionChecks`'s chain for a leaf left function with
 `checkVH` in place of `checkV`, each check a hypothesis of its own (so that `checkVH`, which may
 need `nocompiler.split`, is its own theorem):
 

@@ -2,7 +2,7 @@ import Arm64.Trusted.ISA.Eval
 import NoCompiler.Shared.MOp
 
 /-!
-Layer 1 of `docs/implementation/layered-soundness.md`: `AddWithCarry` and the NZCV flags, for a width `w`.
+Layer 1 of `docs/implementation/soundness.md`: `AddWithCarry` and the NZCV flags, for a width `w`.
 
 `awc w x y cin` is the architectural `AddWithCarry` (ARM ASL), written once over `BitVec (w+1)`.
 AArch64's `AddWithCarry64`/`AddWithCarry32` are it at `w = 64`/`32` by definition, and

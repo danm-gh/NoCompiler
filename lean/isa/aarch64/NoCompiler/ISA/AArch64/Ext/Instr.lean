@@ -1,7 +1,7 @@
 import NoCompiler.ISA.AArch64.Ext.Dot
 
 /-
-nocompiler's AArch64 extension layer (docs/implementation/isa/aarch64.md): the instructions it adds to
+nocompiler's AArch64 extension layer (docs/implementation/isa.md): the instructions it adds to
 upstream's vendored ISA, one constructor per family, each family in its own file with its
 syntax, decoder and execution. Today: dot product (`Ext/Dot.lean`). A later family (SVE, …)
 adds a constructor here, a line in `decode` and a line in `exec`, and nothing else in this layer.
