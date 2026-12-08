@@ -1,12 +1,12 @@
-import RelTests.PersonL4
+import Person.Orig
 
 /-!
 `elfL` (person-orig, written from readelf) is what the parser reads from the file, kernel-checked
 through the header-only parser (`ElfHeaders.parsedFor`, #154): only the ELF header and the
 program-header table are read, through the embedded file tree; the size is a number.
 -/
-namespace RelTests.PersonParsed
-open NoCompiler NoCompiler.Deployment NoCompiler.Rel.ReplaceMixedElf RelTests.PersonL4
+namespace Person.Parsed
+open NoCompiler NoCompiler.Deployment NoCompiler.Rel.ReplaceMixedElf Person.Orig
 
 deriving instance DecidableEq for Segment
 deriving instance DecidableEq for ElfHeaders
@@ -29,4 +29,4 @@ theorem elfL_parsed : elfL.ParsedFor linux4K 243 :=
 
 #print axioms elfL_parsed
 
-end RelTests.PersonParsed
+end Person.Parsed

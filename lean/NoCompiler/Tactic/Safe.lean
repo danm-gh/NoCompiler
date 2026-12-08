@@ -1,4 +1,5 @@
 import Lean
+import NoCompiler.Tactic.NativeGuard
 import NoCompiler.Typed.Checker.Assuming
 import NoCompiler.ISA.RV64.Typed.Guarantees
 
@@ -16,8 +17,8 @@ The check is never one kernel reduction of the whole checker run: as in the CLI'
 (`certgen`), it is split into one auxiliary theorem for the structure and the entry edge and
 one per program point (`f.instr c k = true`), each its own small kernel check (`Eq.refl true`,
 reduced by the kernel only), assembled by `Fn.check_of_parts_n` and `rangeAll_join` without
-re-evaluating any check. `set_option nocompiler.native true` checks each part with
-`native_decide` instead (trusts the compiler: `Lean.ofReduceBool`).
+re-evaluating any check. `set_option nocompiler.native true` checks the whole `Fn.check` with one
+guarded `native_decide` instead (trusts the compiler: `Lean.ofReduceBool`; NativeGuard.lean).
 
 `nocompiler_safe f assuming qs` takes residual obligations `qs : List Query` (entailments the
 checker cannot decide; `Fn.check_sound_assuming`): the check runs with `qs` as lemmas of every
@@ -53,18 +54,34 @@ def kernelRfl (xs : Array Expr) (ty : Expr) : MetaM Expr := do
     catch _ => throwError "nocompiler: the checker rejects{indentExpr ty}"
   return mkAppN (mkConst name) xs
 
-/-- `native_decide` on a closed `b = true`. -/
+/-- `native_decide` on a closed `b = true`, after the native guard (`NativeGuard.lean`: no
+    non-core `@[implemented_by]`/`@[extern]` reachable from the goal). -/
 def nativeRfl (xs : Array Expr) (ty : Expr) : TacticM Expr := do
   unless xs.isEmpty do
     throwError "nocompiler.native: not with residual obligations (the check mentions their proofs)"
+  nativeGuard ty
   let g ← mkFreshExprMVar ty
   let gs ← Tactic.run g.mvarId! (evalTactic (← `(tactic| native_decide)))
   unless gs.isEmpty do throwError "nocompiler.native: native_decide left goals"
   instantiateMVars g
 
-/-- One part: by the kernel, or `native_decide` under `nocompiler.native`. -/
+/-- One part: by the kernel, or `native_decide` under `nocompiler.native` (a part that mentions
+    residual obligations' proofs `xs` cannot be compiled: the kernel checks it). -/
 def part (xs : Array Expr) (ty : Expr) : TacticM Expr := do
-  if nocompiler.native.get (← getOptions) then nativeRfl xs ty else kernelRfl xs ty
+  if nocompiler.native.get (← getOptions) && xs.isEmpty then nativeRfl xs ty else kernelRfl xs ty
+
+/-- `nocompiler_decide`: close a closed decidable goal by `decide +kernel`, or under
+    `nocompiler.native` by the guarded `native_decide` (the generators' one switch between the
+    two proof modes, docs/trust.md). -/
+elab "nocompiler_decide" : tactic => do
+  if nocompiler.native.get (← getOptions) then
+    let g ← getMainGoal
+    g.withContext do
+      let ty ← instantiateMVars (← g.getType)
+      nativeGuard ty
+      evalTactic (← `(tactic| native_decide))
+  else
+    evalTactic (← `(tactic| decide +kernel))
 
 /-- `(List.range' start len).all p = true` from one part per point, joined as a balanced tree
     (`rangeAll_join`). -/
@@ -102,6 +119,9 @@ def checkShape (lhs : Expr) : MetaM (Name × Array Expr × Expr × Expr) := do
 def proveCheck (xs : Array Expr) (goalTy : Expr) : TacticM Expr := do
   let goalTy ← whnfR goalTy
   let some (_, lhs, _) := goalTy.eq? | throwError "nocompiler: expected `Fn.check f c = true`"
+  -- native mode: the whole check is one compiled evaluation (no per-point parts to plan)
+  if nocompiler.native.get (← getOptions) && xs.isEmpty then
+    return ← nativeRfl xs goalTy
   let (thm, args, size, p) ← checkShape lhs
   let sizeE ← whnf (← reduce size)
   let some n ← (match sizeE.rawNatLit? with | some n => pure (some n) | none => (evalNat sizeE).run : MetaM (Option Nat)) | throwError "nocompiler: size not a literal{indentExpr sizeE}"

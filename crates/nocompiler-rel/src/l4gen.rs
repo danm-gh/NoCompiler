@@ -46,7 +46,7 @@ fn sig_outs(src: &str, fname: &str) -> Option<Vec<u8>> {
 }
 const ALL_OUTS: &str = "a0,a1,a2,a3,a4,a5,a6,a7,ra,sp,gp,tp,t0,t1,t2,s0,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,t3,t4,t5,t6";
 /// Text bytes per kernel walk (`walkT`) of the control-flow and immediate-pair scans. A walk's
-/// memory grows with its chunk: 0xc000 bytes peaked at 8.8 GB (RelTests/PersonAddr), 0x3000
+/// memory grows with its chunk: 0xc000 bytes peaked at 8.8 GB (Person.Addr, benchmarks/optimization/person), 0x3000
 /// stays under 3 GB.
 const TEXT_CHUNK: u64 = 0x3000;
 /// File bytes per kernel walk of the data scan (0x20000 bytes: 4.5 GB; 0x10000 about half).

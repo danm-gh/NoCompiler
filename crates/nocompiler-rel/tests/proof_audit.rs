@@ -79,6 +79,8 @@ fn verify(name: &str, theorem: &str) -> (Value, i32) {
             "--overwrite",
             "--lean",
             "lean",
+            // these cases are about the kernel-only audit (docs/trust.md "Proof modes")
+            "--kernel-only",
             "--keep",
         ])
         .arg(keep.path())

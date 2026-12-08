@@ -6,9 +6,34 @@ An RV64 function guarantee uses `VerifiedImg` (total) or `VerifiedImgP` (partial
 | Source | Trusts |
 | --- | --- |
 | **Checked** by the Rust checker | the checker's implementation and rules, plus any assumed contracts or lemmas |
-| **Proved** with Lean | the trusted base below; inspect the theorem, its hypotheses and its axioms. Relational results may cover only finished runs; native proof paths also trust Lean's compiled evaluation ([cli.md](reference/cli.md)) |
+| **Proved** with Lean | the trusted base below; inspect the theorem, its hypotheses and its axioms. Relational results may cover only finished runs. In the default native mode the proof also trusts Lean's compiled evaluation ([Proof modes](#proof-modes)) |
 | **Proved by hand** in Lean | the trusted base below |
 | **Assumed** (unsafe contract) | nothing is checked; every caller's guarantee is conditional on it |
+
+## Proof modes
+
+The checkers' verdicts become theorems by evaluating a Boolean checker on generated data
+(`Fn.check f code = true`, `Rel.checkVH … = true`, the ELF binding checks). Two modes:
+
+| Mode | Selected by | The check runs as | Axioms accepted |
+| --- | --- | --- | --- |
+| **Native** (default) | nothing | `native_decide` / `bv_decide` (`set_option nocompiler.native true` for the library tactics) | `propext`, `Classical.choice`, `Quot.sound`, `Lean.ofReduceBool`, `Lean.trustCompiler`, and the per-call `*._native.native_decide.ax_*` / `*._native.bv_decide.ax_*` |
+| **Kernel-only** (high assurance) | `--kernel-only` on any command, or `NOCOMPILER_KERNEL_ONLY=1` | kernel reduction (`decide +kernel`, `nocompiler_check` / `nocompiler_kernel` part by part, `nocompiler.split`) | the standard three only |
+
+Native mode trusts, beyond the kernel, the Lean compiler and runtime: the compiled code of the
+checker and its data must compute what the kernel's definitions compute. It is minutes instead of
+tens of minutes and gigabytes on large checks. Kernel-only trusts the kernel alone. Both refuse
+`sorryAx` and any user axiom, and every result lists the axioms its theorem uses (`axioms`; the
+report's `proof.trust` is `native` when any beyond the standard three appears).
+
+Native evaluation is only sound for definitions whose compiled code is their definition. A check
+run by `native_decide` must not reach a non-core `@[implemented_by]` or `@[extern]` definition (the
+certificate search in `Rel/Certificate/Infer.lean` and `refutesSMT` in `Rel/Checker/Smt.lean` have
+one; the checkers do not use them). The library tactics refuse such a goal before evaluating it
+(`lean/NoCompiler/Tactic/NativeGuard.lean`), and `TypedTests/NativeGuard.lean` checks every
+checker the tools evaluate natively (typed `Fn.check`/`Prog.check` for RV64, AArch64, ARMv7E-M;
+relational `check`/`checkV`/`checkVH`, `Gen.checkWithZoneChecks`, the DAG checkers). `@[csimp]`
+replacements outside core would bypass that walk; the library has none.
 
 ## What a safety result claims
 
@@ -31,7 +56,7 @@ An RV64 function guarantee uses `VerifiedImg` (total) or `VerifiedImgP` (partial
 
 | What | Where | How it is checked |
 | --- | --- | --- |
-| Lean 4 kernel | `lean/lean-toolchain` | Kernel-only proofs admit `propext`, `Classical.choice`, `Quot.sound`; the proof drivers check `#print axioms`. Native relational paths may admit compiled-evaluation axioms. |
+| Lean 4 kernel | `lean/lean-toolchain` | Kernel-only proofs admit `propext`, `Classical.choice`, `Quot.sound`; the proof drivers check `#print axioms`. The default native mode also admits the compiler's axioms and trusts the Lean compiler ([Proof modes](#proof-modes)). |
 | Instruction decoding | `lean/isa/rv64/NoCompiler/Isa.lean` | `decode_encode` (proved); a Rust mirror compared with llvm-mc over a word sweep (`crates/nocompiler-rv/tests/decode.rs`) and with the Lean decoder (`tests/semantics.rs`). |
 | Instruction semantics | `lean/isa/rv64/NoCompiler/Machine.lean` | Tested, not proved: random programs on the Lean semantics, qemu-riscv64 and the Sail emulator (`tests/semantics.rs`, `tests/sail.rs`). |
 | Shared memory definitions | `lean/isa/shared/NoCompiler/Shared/Mem.lean` (`readLE`, `writeLE`, `Region`, `Perm`, `Dom`; also used by ARMv7E-M) | By reading: little-endian bytes, wrapping at 2^w; regions and permissions byte by byte. |

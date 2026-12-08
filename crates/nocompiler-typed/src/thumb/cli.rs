@@ -307,17 +307,20 @@ pub(crate) fn check_sources<'a>(
 }
 
 /// The closed-program proof: each function's `Fn.check` by the library tactic `nocompiler_check`
-/// (one kernel check for the structure and entry and one per point), each call table by its own
-/// kernel decision, joined into `Prog.check` and `Prog.check_sound`.
+/// (one guarded `native_decide`; under kernel-only one kernel check for the structure and entry
+/// and one per point), each call table by `nocompiler_decide`, joined into `Prog.check` and
+/// `Prog.check_sound`.
 pub(crate) fn write_link_certificates(
     out: &mut String,
     functions: &[(String, String)],
     profile: &str,
 ) {
+    // the proof mode: one guarded `native_decide` per check by default (docs/trust.md)
+    let native = crate::prove::native_option_in();
     for (_, id) in functions {
         let _ = writeln!(
             out,
-            "\nprivate theorem cert_{id} : {id}.check {profile} code = true := by nocompiler_check"
+            "\n{native}private theorem cert_{id} : {id}.check {profile} code = true := by nocompiler_check"
         );
     }
     let _ = writeln!(out, "private def cert_lib_0 : Lib := []");
@@ -326,7 +329,7 @@ pub(crate) fn write_link_certificates(
         let _ = writeln!(
             out,
             "
-private theorem cert_call_{i} : {id}.callsOk cert_lib_{i} = true := by decide +kernel
+{native}private theorem cert_call_{i} : {id}.callsOk cert_lib_{i} = true := by nocompiler_decide
 private def cert_lib_{next} : Lib := ({id}.entry, {id}.sig, {id}.domIn cert_lib_{i}) :: cert_lib_{i}
 "
         );

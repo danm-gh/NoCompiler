@@ -970,11 +970,14 @@ fn safety_evidence<'a>(
     let e = &f["evidence"];
     assert_eq!(e["kind"], kind);
     assert!(e["theorem"].as_str().unwrap().ends_with(theorem), "{e}");
-    let axioms = e["axioms"].as_array().unwrap();
-    assert!(axioms.iter().all(|a| matches!(
-        a.as_str(),
-        Some("propext" | "Classical.choice" | "Quot.sound")
-    )));
+    // The proof mode's policy: the standard axioms, plus the native ones unless kernel-only.
+    let axioms: Vec<String> = e["axioms"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a.as_str().unwrap().to_owned())
+        .collect();
+    assert!(nocompiler_proof::axioms::accepted(&axioms), "{axioms:?}");
     let module = std::fs::read_to_string(e["lean_module"].as_str().unwrap()).unwrap();
     assert!(module.contains(&format!("theorem {theorem} ")), "{module}");
     assert!(module.contains(statement), "{module}");

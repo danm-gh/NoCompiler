@@ -150,7 +150,7 @@ counterexample format yet. See [trust.md](../trust.md) for the trust base.
 
     nocompiler proof export ORIG.elf:FUNC CAND.s [--name NAME] [--lean-dir DIR] [--overwrite]
     nocompiler proof check FILE.lean --theorem NAME [--for ORIG.elf:FUNC --candidate CAND.s]
-                           [--native] [--timeout SECONDS] [--mem 8G]
+                           [--kernel-only] [--timeout SECONDS] [--mem 8G]
     nocompiler proof inspect FILE.lean --theorem NAME
 
 `proof export` writes the region's Lean definitions (`L4Gen.<NAME>.Region`, `.Obligation`) and
@@ -159,8 +159,9 @@ candidate is required). It proves nothing and reports `exported`.
 
 `proof check` compiles FILE as its own module and audits it in a separate Lean process. It reports
 `proved` (exit 0) only when NAME is a theorem of FILE, its axioms are `propext`,
-`Classical.choice`, `Quot.sound` (with `--native` also the compiler axioms of `native_decide` /
-`bv_decide`), and FILE declares nothing that changes elaboration. With `--for`, NAME must state —
+`Classical.choice`, `Quot.sound` and the compiler axioms of `native_decide` / `bv_decide` (with
+`--kernel-only`: the first three only; [trust.md](../trust.md#proof-modes)), and FILE declares
+nothing that changes elaboration. With `--for`, NAME must state —
 up to kernel definitional equality — the statement generated for those ELF bytes and that
 candidate, and the files must be unchanged when the check ends (their sha256 is in `artifacts`).
 Anything else is `not-established` with a `reason` (`audit-failed`, `build-failed`,

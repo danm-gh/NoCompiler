@@ -1,9 +1,9 @@
-//! `nocompiler safe prove`: kernel proofs of the type checker's verdicts on linked images, one
+//! `nocompiler safe prove`: Lean proofs of the type checker's verdicts on linked images, one
 //! function at a time (the port of `lean/scripts/kernelcheck.py`).
 //!
 //! ```text
 //! nocompiler safe prove [--out FILE.jsonl] [--ledger OUT.json] [--ledger-from RESULTS.jsonl]
-//!                       [--mem 4G] [--timeout SECS] [--log-dir DIR] FILE.s[:fn1,fn2] ...
+//!                       [--mem 4G] [--timeout SECS] [--log-dir DIR] [--kernel-only] FILE.s[:fn1,fn2] ...
 //! ```
 //!
 //! For each typed-assembly file: assemble and link it (`ret` stubs for undefined callees), export
@@ -19,8 +19,10 @@
 //! in its own Lean process under a memory scope, followed by a scoped axiom audit. One process
 //! at a time; before each, it waits until `MemAvailable` covers the memory limit (another job's
 //! large Lean process). `Fn.check_sound` turns each theorem into `Meets` for the function, its
-//! callees' signatures assumed. The kernel never runs native code; a proof counts only with the
-//! standard axioms.
+//! callees' signatures assumed. By default the check is one guarded `native_decide`
+//! (`set_option nocompiler.native true`; trusts the compiler: `Lean.ofReduceBool`, reported in
+//! `axioms`); `--kernel-only` checks it in the kernel, one part per point, and a proof counts
+//! only with the standard axioms (docs/trust.md "Proof modes").
 //!
 //! One JSON line per function: file, function, result (proved | not-proved | out-of-memory |
 //! timeout | heartbeats | lean-error), seconds, peak KB, axioms, return code, first error line.
@@ -276,17 +278,19 @@ fn thumb_module(body: &str, ns: &str) -> (String, Vec<String>, String) {
     (head, names, format!("{profile} code"))
 }
 
-/// Prove one function's verdict in the kernel.
+/// Prove one function's verdict: one guarded `native_decide` by default, in the kernel under
+/// `--kernel-only` (docs/trust.md "Proof modes").
 fn prove(o: &Opts, head: &str, args: &str, name: &str, tmp: &Path) -> Map<String, Value> {
     let id = ident(name);
     let f = tmp.join(format!("chk_{id}.lean"));
     let theorem = format!("chk_{id}");
     let evidence = Evidence {
         theorem: &theorem,
-        policy: AxiomPolicy::Kernel,
+        policy: AxiomPolicy::configured(),
     };
+    let native = crate::prove::native_option_in();
     let text = evidence.module(&format!(
-        "{head}set_option maxRecDepth 100000 in\ntheorem {theorem} : fn_{id}.check {args} = true := by {CHECK_TACTIC}\n"
+        "{head}set_option maxRecDepth 100000 in\n{native}theorem {theorem} : fn_{id}.check {args} = true := by {CHECK_TACTIC}\n"
     ));
     let mut row = Map::new();
     row.insert("function".into(), json!(name));
@@ -471,7 +475,7 @@ fn write_ledger(
 ) -> Result<(), String> {
     let led = json!({
         "checker": "nocompiler safe prove",
-        "meaning": "proved: Fn.check_sound with a kernel proof of fn.check on the linked image (standard axioms only); checked: the Rust checker alone (trusted)",
+        "meaning": if crate::prove::kernel_only() { "proved: Fn.check_sound with a kernel proof of fn.check on the linked image (standard axioms only); checked: the Rust checker alone (trusted)" } else { "proved: Fn.check_sound with a proof of fn.check on the linked image (native_decide: standard axioms and the Lean compiler, listed per function); checked: the Rust checker alone (trusted)" },
         "files": files.iter().map(|f| ledger_entry(f, results)).collect::<Vec<_>>(),
     });
     let text = serde_json::to_string_pretty(&led).map_err(|e| e.to_string())?;
@@ -785,7 +789,7 @@ pub fn row_report(src: &str, row: Map<String, Value>) -> nocompiler_proof::repor
     r.details = row;
     let accepted = axioms
         .as_ref()
-        .is_some_and(|a| AxiomPolicy::Kernel.accepts(a));
+        .is_some_and(|a| AxiomPolicy::configured().accepts(a));
     if result == "proved" && accepted && function != "*" {
         r.assumptions.push(Assumption {
             name: "callees".into(),
@@ -796,7 +800,7 @@ pub fn row_report(src: &str, row: Map<String, Value>) -> nocompiler_proof::repor
             ProofInfo {
                 theorem: format!("chk_{}", ident(&function)),
                 module: None,
-                trust: Trust::Kernel,
+                trust: Trust::of_axioms(axioms.as_deref().unwrap_or_default()),
                 axioms: axioms.unwrap_or_default(),
             },
             Guarantees {
@@ -844,6 +848,15 @@ mod report_tests {
         let j = ok.to_json();
         assert_eq!(j["proof"]["theorem"], "chk_f");
         assert_eq!(j["guarantees"]["memory_safety"], true);
+        assert_eq!(j["proof"]["trust"], "kernel");
+        // the default native mode (docs/trust.md): the compiler's axioms, reported as such
+        let native = row_report(
+            "missing.s",
+            row(json!({"function": "f", "result": "proved",
+                "axioms": ["propext", "chk_f._native.native_decide.ax_1_1"]})),
+        );
+        assert!(native.is_proved());
+        assert_eq!(native.to_json()["proof"]["trust"], "native");
         for (bad, reason) in [
             (
                 json!({"function": "f", "result": "proved", "axioms": ["sorryAx"]}),
@@ -854,7 +867,7 @@ mod report_tests {
                 "audit-failed",
             ),
             (
-                json!({"function": "f", "result": "proved", "axioms": ["Lean.ofReduceBool"]}),
+                json!({"function": "f", "result": "proved", "axioms": ["Lean.ofReduceBool", "My.ax"]}),
                 "audit-failed",
             ),
             (json!({"function": "f", "result": "timeout"}), "timeout"),

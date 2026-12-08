@@ -69,6 +69,10 @@ pub(crate) mod exit {
                   and the remaining assumptions; `proof` exports, checks and inspects Lean \
                   proofs; `typed` ties typed-assembly text to compiled objects \
                   (docs/reference/cli.md). \
+                  Proofs use `native_decide`/`bv_decide` by default (they trust the Lean \
+                  compiler; the extra axioms are reported); `--kernel-only`, anywhere on the \
+                  command line, is the high-assurance mode: kernel checking, the standard axioms \
+                  only (docs/trust.md). \
                   `compile` builds C, C++ or Rust source for RV64 and type-checks it.\n\n\
                   Use `analyze` to load a binary, recover functions, \
                   disassemble, decompile and diff, and report what was found and why. \
@@ -167,7 +171,10 @@ pub(crate) fn parse_u64(s: &str) -> Result<u64, String> {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse_from(commands::aliases::normalize(std::env::args_os().collect()));
+    // `--kernel-only` anywhere: the high-assurance proof mode for this run and every tool it
+    // starts (docs/trust.md "Proof modes")
+    let args = nocompiler_proof::axioms::take_kernel_only_flag(std::env::args_os().collect());
+    let cli = Cli::parse_from(commands::aliases::normalize(args));
     match cli.command {
         Command::Safe { command } => return command.run(),
         Command::Equiv { command } => return command.run(),

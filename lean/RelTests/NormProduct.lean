@@ -30,5 +30,5 @@ example : norm (.rop .and (.rop .add (.rop .and (.rop .add v (.lit (-4))) m32) (
   decide +kernel
 
 /-! The shift-amount case split reduces in the kernel (it sorted with `List.mergeSort`, which
-    `decide +kernel` cannot unfold; RelTests.RequantRegion got stuck there). -/
+    `decide +kernel` cannot unfold; person's B2 requant region got stuck there). -/
 example : (NoCompiler.Rel.isort (fun a b => a ≤ b) [3, -1, 2]) = [-1, 2, 3] := by decide +kernel

@@ -1,4 +1,4 @@
-import RelTests.PersonHyps
+import Person.Hyps
 import NoCompiler.Rel.ReplaceMixedAddr
 
 /-!
@@ -18,10 +18,11 @@ Both scans walk the tree embedding leaf by leaf (`walkT`) in chunks, one kernel 
 -/
 set_option maxRecDepth 100000
 
-namespace RelTests.PersonAddr
+namespace Person.Addr
 open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64
-open NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceMixedElf RelTests.PersonL4
-open RelTests.Requant.R RelTests.PersonHyps
+open NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceMixedElf Person.Orig
+open Person.RqFastL4 (fnL)
+open Person.Hyps
 
 /-! ## Immediate pairs, over the text -/
 
@@ -179,7 +180,7 @@ theorem text_walks (x : Nat) (h1 : 0x7241c ≤ x) (h2 : x < 0x7241c + 0x5974c) :
 
 /-- **No `auipc`/`lui` pair in the text materializes requant's entry**, but the call sites. -/
 theorem addr_scan (pc : Word) : addrOk imgL.fetch fnL.entry callSites pc = true := by
-  rw [fetchL, RelTests.PersonCfi.getL_tree, fnL_entry]
+  rw [fetchL, Person.Cfi.getL_tree, fnL_entry]
   exact addrOk_of_walks (by decide) (by decide) (by decide) (by decide) (by decide) text_walks pc
 
 /-! ## Data, over the file part of the LOAD segments -/
@@ -274,4 +275,4 @@ theorem data_free (x : Nat) (hx : x + 4 ≤ 0x7cbf4 ∨ (0x7cc80 ≤ x ∧ x + 4
 example : addrOk imgL.fetch fnL.entry [] 0x8c794 = false := by
   rw [fetchL, fnL_entry]; decide +kernel
 
-end RelTests.PersonAddr
+end Person.Addr
