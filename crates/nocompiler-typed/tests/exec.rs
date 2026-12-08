@@ -724,16 +724,21 @@ fn run_case(
             m.mem.insert((*a as i128 + k) as u64, x as u8);
         }
     }
-    let sp: u64 = 0x7000_0000;
-    m.regions.push(Region {
-        lo: sp - s.stack as u64,
-        hi: sp,
-        write: true,
-    });
     for (r, e) in &s.ins {
         let x = eval_lin(e, &v).ok_or("in-register of an unsampled variable")?;
         m.regs[r.0 as usize] = x.rem_euclid(TWO64) as u64;
     }
+    // `in sp: int(s)` places the entry `sp` (stack arguments above it); otherwise a fixed one
+    let sp: u64 = if s.ins.iter().any(|(r, _)| *r == SP) {
+        m.regs[SP.0 as usize]
+    } else {
+        0x7000_0000
+    };
+    m.regions.push(Region {
+        lo: sp.wrapping_sub(s.stack as u64),
+        hi: sp,
+        write: true,
+    });
     m.regs[SP.0 as usize] = sp;
     m.regs[RA.0 as usize] = RET_MAGIC;
     let saved: Vec<(usize, u64)> = (0..32)
