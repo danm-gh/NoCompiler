@@ -83,6 +83,7 @@ TOKEN
 - **Fields** state memory contents:
   - `{k: int(e)}` means the 8-byte word at offset `k` is `e` (mod 2^64).
   - `{k: u8(e)}` means the byte at offset `k` is exactly `e`. Only on read-only entry capabilities.
+  - `{k: i32(e)}` means the 4-byte word at offset `k` (4-aligned) is the signed 32-bit integer `e`; `lw` there gives `e`. Only on read-only entry capabilities (RV64).
   - On a `borrow`, `{…} -> {…}` gives entry fields, then exit fields; without `->` they are the same.
 
 ## Loops and joins

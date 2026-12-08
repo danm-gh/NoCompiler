@@ -40,17 +40,25 @@ pub(crate) fn lean_formula(f: &Formula) -> String {
 }
 
 fn lean_fields(fs: &BTreeMap<i128, Lin>) -> String {
-    lean_fields_u8(fs, &BTreeMap::new())
+    lean_fields_u8(fs, &BTreeMap::new(), &BTreeMap::new())
 }
 
-/// Word fields, then byte fields.
-fn lean_fields_u8(fs: &BTreeMap<i128, Lin>, u8s: &BTreeMap<i128, Lin>) -> String {
+/// Word fields, then byte fields, then 4-byte fields.
+fn lean_fields_u8(
+    fs: &BTreeMap<i128, Lin>,
+    u8s: &BTreeMap<i128, Lin>,
+    i32s: &BTreeMap<i128, Lin>,
+) -> String {
     let v: Vec<String> = fs
         .iter()
-        .map(|(k, e)| format!("⟨{k}, {}, false⟩", lean_lin(e)))
+        .map(|(k, e)| format!("⟨{k}, {}, false, false⟩", lean_lin(e)))
         .chain(
             u8s.iter()
-                .map(|(k, e)| format!("⟨{k}, {}, true⟩", lean_lin(e))),
+                .map(|(k, e)| format!("⟨{k}, {}, true, false⟩", lean_lin(e))),
+        )
+        .chain(
+            i32s.iter()
+                .map(|(k, e)| format!("⟨{k}, {}, false, true⟩", lean_lin(e))),
         )
         .collect();
     format!("[{}]", v.join(", "))
@@ -66,12 +74,13 @@ fn lean_kind(k: &CapKind) -> String {
             heap,
             fields,
             u8s,
+            i32s,
         } => format!(
             ".bytes {{ base := {}, len := {}, mode := {}, heap := {heap}, fields := {} }}",
             lean_lin(base),
             lean_lin(len),
             if *mode == Mode::Rw { ".rw" } else { ".ro" },
-            lean_fields_u8(fields, u8s)
+            lean_fields_u8(fields, u8s, i32s)
         ),
     }
 }

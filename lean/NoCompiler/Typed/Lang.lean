@@ -105,15 +105,17 @@ inductive Mode | ro | rw
   deriving DecidableEq, Repr
 
 /-- A field: the 8-byte word `off` bytes from the capability's start is `int(ty)`; with
-    `byte`, the byte there is exactly `ty`, an integer in `[0, 2^8)` (`u8(ty)`). -/
+    `byte`, the byte there is exactly `ty`, an integer in `[0, 2^8)` (`u8(ty)`); with `w4` (and not
+    `byte`), the aligned 4-byte word there is the signed 32-bit integer `ty` (`i32(ty)`). -/
 structure Field where
   off : Nat
   ty : IExpr
   byte : Bool := false
+  w4 : Bool := false
   deriving DecidableEq, Repr
 
 /-- The bytes a field covers. -/
-def Field.width (f : Field) : Nat := if f.byte then 1 else 8
+def Field.width (f : Field) : Nat := if f.byte then 1 else if f.w4 then 4 else 8
 
 structure BytesCap where
   base : IExpr

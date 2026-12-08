@@ -288,7 +288,9 @@ def entryFields (f : Fn) : List FieldFact :=
   f.sig.borrow.zipIdx.flatMap fun (b, i) =>
     match b.cap.kind with
     | .bytes bc =>
-      if b.cap.guard == .tt then bc.fields.map fun g => ⟨i, Int.ofNat g.off, g.ty, g.byte⟩ else []
+      if b.cap.guard == .tt then
+        (bc.fields.filter fun g => !g.w4).map fun g => ⟨i, Int.ofNat g.off, g.ty, g.byte⟩
+      else []
     | .token _ => []
 
 /-- Entry abstract state built directly from `f.sig`. -/
@@ -555,7 +557,7 @@ def retOk (f : Fn) (S : Ty) : Bool :=
       | some e => ent H (eqMod32 e (e'.subst θout))
       | none => false
     let outFieldsOk := f.sig.borrow.zipIdx.all fun (b, i) =>
-      b.outFields.all fun g => S.fld.any fun h =>
+      b.outFields.all fun g => !g.w4 && S.fld.any fun h =>
         h.cap == i && h.off == Int.ofNat g.off && h.byte == g.byte &&
         ent H (if g.byte then .eq h.val (g.ty.subst θout) else eqMod32 h.val (g.ty.subst θout))
     outRegsOk && ent H (f.sig.post.subst θout) && outFieldsOk

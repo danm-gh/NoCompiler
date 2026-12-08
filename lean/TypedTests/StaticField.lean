@@ -6,7 +6,7 @@ namespace TypedTests.Static
 /-! Reading the field through the literal address: the record gives the data capability the
     image's address as its base after the entry (`capSub` compares bases by entailment, and the
     entry constraint has `ℓ = 0x1010`), so the load at the literal address finds field 0. -/
-def capLit : HCap := ⟨0, ⟨.tt, .bytes ⟨.lit 0x1010, .lit 8, .ro, false, [⟨0, .lit 42, false⟩]⟩⟩, some 0⟩
+def capLit : HCap := ⟨0, ⟨.tt, .bytes ⟨.lit 0x1010, .lit 8, .ro, false, [⟨0, .lit 42, false, false⟩]⟩⟩, some 0⟩
 def sig42 : Sig := { sig with post := .eq r (.lit 42) }
 def fn42 : Fn := { fn with sig := sig42, types := [
     (0, { regs := kept, facts := [pre], caps := [cap] }),

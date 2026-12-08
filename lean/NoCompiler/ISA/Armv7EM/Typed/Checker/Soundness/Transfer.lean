@@ -160,12 +160,12 @@ theorem loadField_sound {f : Fn} {E : Env32} {S : Ty} {ι : Val}
     rw [BitVec.toNat_ofInt, hgo, ← hea ι]
     have h0 := Int.emod_nonneg (ea.eval ι) (show (2 ^ 32 : Int) ≠ 0 by decide)
     omega
-  have hf' : Shared.CapW.fieldHolds 4 ι m.mem bc0 ⟨g.off.toNat, g.val, g.byte⟩ := by
+  have hf' : Shared.CapW.fieldHolds 4 ι m.mem bc0 ⟨g.off.toNat, g.val, g.byte, false⟩ := by
     simpa [unview] using hf
   obtain ⟨n, al, sign⟩ := acc
   simp only at hacc hgb
   refine Generic.Typed.fieldHolds_load (w := 32) (k := 4) (by decide) (by decide) hf'
-    (by rw [hoff]; exact haddr) ?_ ?_
+    (by rw [hoff]; exact haddr) ?_ ?_ (fun h => by cases h)
   · rcases hacc with rfl | ⟨rfl, rfl⟩ <;> simp_all [Generic.Typed.fieldWidth]
   · rcases hacc with rfl | ⟨rfl, rfl⟩
     · right; simpa using hgb

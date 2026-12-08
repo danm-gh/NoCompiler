@@ -17,14 +17,14 @@ def r : IExpr := .var 26
 def regVar : List (Reg × Var) := keptRegs.zipIdx.map fun (r, i) => (r, 10 + i)
 def kept : List (Reg × IExpr) := regVar.map fun (r, x) => (r, .var x)
 
-def data : Cap := ⟨.tt, .bytes ⟨ℓ, .lit 8, .ro, false, [⟨0, .lit 42, false⟩]⟩⟩
+def data : Cap := ⟨.tt, .bytes ⟨ℓ, .lit 8, .ro, false, [⟨0, .lit 42, false, false⟩]⟩⟩
 def cap : HCap := ⟨0, data, some 0⟩
 def pre : Constr := .and (.eq ℓ (.lit 0x1010)) (.dvd 8 ℓ)
 
 def sig : Sig where
   params := [0]
   inRegs := []
-  borrow := [{ cap := data, outFields := [⟨0, .lit 42, false⟩] }]
+  borrow := [{ cap := data, outFields := [⟨0, .lit 42, false, false⟩] }]
   pre := pre
   outVars := [26]
   outRegs := [(10, r)]

@@ -264,6 +264,22 @@ def mulBound (S : STy) (rd : Reg) (x : Var) (e1 e2 : IExpr) : Option STy :=
     else none
   | _, _, _, _ => none
 
+/-- `mulw` of bounded operands: the product `p = x` (bounded as in `mulBound`) and the
+    result `w = x + 1`, its sign-extended low word: `2^32 ∣ p − w`, `−2^31 ≤ w < 2^31`. -/
+def mulwBound (S : STy) (rd : Reg) (x : Var) (e1 e2 : IExpr) : Option STy :=
+  match exprBound S true e1, exprBound S false e1, exprBound S true e2, exprBound S false e2 with
+  | some l1, some u1, some l2, some u2 =>
+    if S.ent (.le (.lit l1) e1) && S.ent (.le e1 (.lit u1)) && S.ent (.le (.lit l2) e2) &&
+        S.ent (.le e2 (.lit u2)) then
+      some ((S.setReg rd (some (.var (x + 1)))).addFacts
+        ([.le (.lit (min (min (l1 * l2) (l1 * u2)) (min (u1 * l2) (u1 * u2)))) (.var x),
+          .le (.var x) (.lit (max (max (l1 * l2) (l1 * u2)) (max (u1 * l2) (u1 * u2))))] ++
+          (if e1 = e2 then [.le (.lit 0) (.var x)] else []) ++
+          [.dvd (2 ^ 32) ((IExpr.var x).sub (.var (x + 1))), .le (.lit (-2 ^ 31)) (.var (x + 1)),
+            .lt (.var (x + 1)) (.lit (2 ^ 31))]))
+    else none
+  | _, _, _, _ => none
+
 /-- `or` with a constant `cu = 2^64 − 2^k` (all bits from `k` up): the low `k` bits, minus
     `2^k`. -/
 def orHigh (S : STy) (rd : Reg) (x : Var) (e : IExpr) (cu : Nat) : Option STy :=
@@ -278,6 +294,13 @@ def arith2Mul (S : STy) (i : Instr) : Option STy :=
   | .rop .mul rd a b =>
     match S.reg a, S.reg b with
     | some e1, some e2 => mulBound S rd x e1 e2
+    | _, _ => none
+  -- `mulw` of two non-literal operands (a literal operand: `arith2Sh`'s exact rule)
+  | .rwop .mulw rd a b =>
+    match S.reg a, S.reg b with
+    | some ⟨_, []⟩, _ => none
+    | _, some ⟨_, []⟩ => none
+    | some e1, some e2 => mulwBound S rd x e1 e2
     | _, _ => none
   | .rop .or rd a b =>
     match S.reg a, S.reg b with
