@@ -375,6 +375,8 @@ struct FnCheck<'a> {
     drops: &'a Drops,
     x_ra: Var,
     sigma0: Var,
+    /// `sp` at the entry: σ0, or `e` under `in sp: int(e)` (σ0 ≡ e).
+    sp_entry: Lin,
     entry_preserved: BTreeMap<Reg, Var>,
     /// Identities of the entry `borrow` capabilities, by clause.
     borrow_ids: Vec<u32>,
@@ -441,6 +443,7 @@ impl<'a> FnCheck<'a> {
             drops,
             x_ra,
             sigma0,
+            sp_entry: Lin::var(sigma0),
             entry_preserved: BTreeMap::new(),
             borrow_ids: vec![],
             static_ids: vec![],
@@ -714,6 +717,7 @@ impl<'a> FnCheck<'a> {
                     heap,
                     fields,
                     u8s,
+                    i32s,
                 } => {
                     let _ = write!(
                         s,
@@ -724,13 +728,16 @@ impl<'a> FnCheck<'a> {
                         if *mode == Mode::Rw { "rw" } else { "ro" },
                         if *heap { " heap" } else { "" }
                     );
-                    if !fields.is_empty() || !u8s.is_empty() {
+                    if !fields.is_empty() || !u8s.is_empty() || !i32s.is_empty() {
                         let _ = write!(s, " {{");
                         for (k, e) in fields {
                             let _ = write!(s, "{k}: int({}), ", e.display(n));
                         }
                         for (k, e) in u8s {
                             let _ = write!(s, "{k}: u8({}), ", e.display(n));
+                        }
+                        for (k, e) in i32s {
+                            let _ = write!(s, "{k}: i32({}), ", e.display(n));
                         }
                         let _ = write!(s, "}}");
                     }
@@ -1007,8 +1014,17 @@ impl<'a> FnCheck<'a> {
             };
             regs[r.0 as usize] = Lin::var(v);
         }
+        let mut sp_in = None;
         for (r, e) in &me.ins {
-            if *r == ZERO || *r == SP || *r == RA || r.is_preserved() {
+            if *r == SP {
+                // `in sp: int(e)`: `sp` is `e` (as the Lean entry type has it), and the entry
+                // variable σ0 ≡ e (the Lean checker's `Fn.inKept` fact)
+                sp_in = Some(e.clone());
+                regs[r.0 as usize] = e.clone();
+                self.sp_entry = e.clone();
+                continue;
+            }
+            if *r == ZERO || *r == RA || r.is_preserved() {
                 self.line = me.line;
                 return self.err(
                     Rule::Sig,
@@ -1029,6 +1045,15 @@ impl<'a> FnCheck<'a> {
         }
         let s0 = Lin::var(self.sigma0);
         self.add_fact(&mut st, Formula::in_u64(&s0).unwrap());
+        if let Some(e) = sp_in {
+            match Formula::eq64(&s0, &e) {
+                Some(f) => self.add_fact(&mut st, f),
+                None => {
+                    self.line = me.line;
+                    return self.err(Rule::Sig, "'in sp': overflow".to_string());
+                }
+            }
+        }
         for fact in crate::program::stack_entry_facts(&s0, me.stack) {
             self.add_fact(&mut st, fact);
         }
@@ -1057,6 +1082,7 @@ impl<'a> FnCheck<'a> {
                     heap: false,
                     fields: sd.fields.clone(),
                     u8s: BTreeMap::new(),
+                    i32s: BTreeMap::new(),
                 },
             );
             self.static_ids.push(c.id);
@@ -1346,7 +1372,16 @@ impl<'a> FnCheck<'a> {
         st.caps
             .retain(|c| edges.iter().all(|e| e.1.caps.iter().any(|d| d.id == c.id)));
         for c in st.caps.iter_mut() {
-            if let CapKind::Bytes { fields, u8s, .. } = &mut c.kind {
+            if let CapKind::Bytes {
+                fields, u8s, i32s, ..
+            } = &mut c.kind
+            {
+                // 4-byte fields (read-only, set at entry): kept when equal on every edge
+                i32s.retain(|k, v| {
+                    edges.iter().all(|e| {
+                        e.1.caps.iter().any(|d| d.id == c.id && matches!(&d.kind, CapKind::Bytes { i32s: g, .. } if g.get(k) == Some(v)))
+                    })
+                });
                 fields.retain(|k, v| {
                     !self.drops.fields.contains(&(ix, c.id, *k))
                         && edges.iter().all(|e| {
@@ -1620,6 +1655,11 @@ impl<'a> FnCheck<'a> {
             {
                 self.check_edge_fields(e, eu, u8s, th, rule, back_head, c.id, true)?;
             }
+            if let (CapKind::Bytes { i32s, .. }, CapKind::Bytes { i32s: ei, .. }) =
+                (&c.kind, &ec.kind)
+            {
+                self.check_edge_fields(e, ei, i32s, th, rule, back_head, c.id, true)?;
+            }
             if let (CapKind::Bytes { fields, .. }, CapKind::Bytes { fields: ef, .. }) =
                 (&c.kind, &ec.kind)
             {
@@ -1867,6 +1907,37 @@ impl<'a> FnCheck<'a> {
             return Ok(x);
         }
         Ok(self.unknown_word(st, "x"))
+    }
+
+    /// `mulw` of bounded operands (the Lean `mulwBound`): the product `p` within the corner
+    /// bounds, and the result `w`, its sign-extended low word: `2^32 | p − w`,
+    /// `−2^31 ≤ w < 2^31`.
+    fn mulw_bounded(&mut self, st: &mut State, a: &Lin, b: &Lin) -> F<Lin> {
+        let bounds = (
+            self.int_bound(st, a, false),
+            self.int_bound(st, a, true),
+            self.int_bound(st, b, false),
+            self.int_bound(st, b, true),
+        );
+        let (Some(l1), Some(u1), Some(l2), Some(u2)) = bounds else {
+            return Ok(self.unknown_word(st, "x"));
+        };
+        let cs = [l1 * l2, l1 * u2, u1 * l2, u1 * u2];
+        let (lo, hi) = (*cs.iter().min().unwrap(), *cs.iter().max().unwrap());
+        let p = Lin::var(self.fresh("p"));
+        self.add_fact(st, Formula::le(&Lin::konst(lo), &p).unwrap());
+        self.add_fact(st, Formula::le(&p, &Lin::konst(hi)).unwrap());
+        if a == b {
+            self.add_fact(st, Formula::Ge(p.clone()));
+        }
+        let w = Lin::var(self.fresh("w"));
+        self.add_fact(
+            st,
+            Formula::Dvd(1 << 32, p.sub(&w).ok_or_else(|| ovf(self.line))?),
+        );
+        self.add_fact(st, Formula::le(&Lin::konst(-(1 << 31)), &w).unwrap());
+        self.add_fact(st, Formula::lt(&w, &Lin::konst(1 << 31)).unwrap());
+        Ok(w)
     }
 
     /// The 32-bit result rule: `e = x + 2^32·j`, `−2^31 ≤ x < 2^31`.
@@ -2205,7 +2276,7 @@ impl<'a> FnCheck<'a> {
                     RWOp::Mulw => {
                         match crate::transfer::affine_product(&a, &b).map_err(|_| ovf_())? {
                             Some(value) => self.word32(&mut st, &value)?,
-                            None => self.unknown_word(&mut st, "x"),
+                            None => self.mulw_bounded(&mut st, &a, &b)?,
                         }
                     }
                     RWOp::AddUw | RWOp::Sh1addUw | RWOp::Sh2addUw | RWOp::Sh3addUw => {
@@ -2567,7 +2638,9 @@ impl<'a> FnCheck<'a> {
                 "sp moves but the signature declares no 'frame' (I8)",
             );
         };
-        let s0 = Lin::var(self.sigma0);
+        // the frame is placed from the entry `sp` as the types name it (the Lean `framePush`
+        // takes the current binding of `sp`)
+        let s0 = self.sp_entry.clone();
         if imm as i128 == -fr.size && st.extra.depth == 0 {
             st.extra.depth = fr.size;
             st.regs[SP.0 as usize] = s0.add_const(-fr.size).unwrap();
@@ -2583,6 +2656,7 @@ impl<'a> FnCheck<'a> {
                         heap: false,
                         fields: BTreeMap::new(),
                         u8s: BTreeMap::new(),
+                        i32s: BTreeMap::new(),
                     },
                 );
                 self.frame_ids.push(c.id);
@@ -2736,6 +2810,16 @@ impl<'a> FnCheck<'a> {
         let (i, a) = self.find_cap(st, &a, w, false)?;
         if op == LdOp::Lbu
             && let Some(e) = Self::byte_field(st, &a)
+        {
+            return self.set(st, rd, e);
+        }
+        // a 4-byte field (`i32(e)`) at a constant offset of the capability: `e`
+        if op == LdOp::Lw
+            && let CapKind::Bytes { base, i32s, .. } = &st.caps[i].kind
+            && let Some(e) = a
+                .sub(base)
+                .and_then(|d| d.as_const())
+                .and_then(|k| i32s.get(&k).cloned())
         {
             return self.set(st, rd, e);
         }
@@ -2904,6 +2988,7 @@ impl<'a> FnCheck<'a> {
             heap,
             fields,
             u8s: BTreeMap::new(),
+            i32s: BTreeMap::new(),
         };
         Ok(())
     }
@@ -2963,6 +3048,12 @@ impl<'a> FnCheck<'a> {
             format!("call of '{}'", sg.name)
         };
         crate::program::check_partial_call(me, sg, self.line, &what)?;
+        if sg.ins.iter().any(|(r, _)| *r == SP) {
+            return self.err(
+                Rule::Sig,
+                format!("{what}: a callee typing 'in sp' is not supported"),
+            );
+        }
         let mut st = st.clone();
         // 1. instantiation
         let mut th: BTreeMap<Var, Lin> = BTreeMap::new();
@@ -3222,7 +3313,14 @@ impl<'a> FnCheck<'a> {
                     heap,
                     fields,
                     u8s,
+                    i32s,
                 } => {
+                    if !i32s.is_empty() {
+                        return self.err(
+                            Rule::CallCap,
+                            format!("{what}: 'i32' fields in a callee's clause are not supported"),
+                        );
+                    }
                     let Some(b) = base.subst_all(th) else {
                         return Err(ovf(self.line).into());
                     };
@@ -3261,6 +3359,7 @@ impl<'a> FnCheck<'a> {
                             heap: hh,
                             fields: hf,
                             u8s: hu8,
+                            ..
                         } = &c.kind
                         else {
                             continue;
@@ -3384,11 +3483,18 @@ impl<'a> FnCheck<'a> {
             len,
             fields,
             u8s,
+            i32s,
             ..
         } = &clause.kind
         else {
             return Ok(());
         };
+        if !i32s.is_empty() {
+            return self.err(
+                Rule::CallCap,
+                format!("{what}: 'i32' fields in a callee's clause are not supported"),
+            );
+        }
         let line_ = self.line;
         let ovf_ = move || ovf(line_);
         let n = len.subst_all(th).ok_or_else(ovf_)?;
@@ -3738,6 +3844,7 @@ impl<'a> FnCheck<'a> {
                             heap,
                             fields,
                             u8s,
+                            i32s,
                         },
                         CapKind::Bytes {
                             base: hb,
@@ -3750,6 +3857,7 @@ impl<'a> FnCheck<'a> {
                     ) => {
                         // A given capability is writable, so it has no byte fields.
                         u8s.is_empty()
+                            && i32s.is_empty()
                             && mode == hm
                             && heap == hh
                             && self.prove_eq(st, base, hb, "give: same base")

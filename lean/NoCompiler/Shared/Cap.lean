@@ -96,11 +96,18 @@ def regions (ι : Val) (F : TokFpW w) (c : Cap) : List (Region w) :=
 def fp (ι : Val) (F : TokFpW w) (c : Cap) (x : BitVec w) : Prop := ∃ r ∈ regions ι F c, r.mem x
 
 /-- A field holds (D2): an aligned `k`-byte word inside the range that is `int(ty)`, or, for a
-    byte field, a byte inside the range whose value is `ty`. -/
+    byte field, a byte inside the range whose value is `ty`, or, for a 4-byte field (`w4`), an
+    aligned 4-byte little-endian word inside the range that is `ty` modulo `2^32`, `ty` a signed
+    32-bit integer (`i32(ty)`). -/
 def fieldHolds (k : Nat) (ι : Val) (m : BitVec w → Byte) (b : BytesCap) (f : Field) : Prop :=
   if f.byte then
     (f.off : Int) + 1 ≤ b.len.eval ι ∧
       ((m (BitVec.ofInt w (b.base.eval ι + f.off))).toNat : Int) = f.ty.eval ι
+  else if f.w4 then
+    (f.off : Int) + 4 ≤ b.len.eval ι ∧ (b.base.eval ι + f.off) % 4 = 0 ∧
+      -2 ^ 31 ≤ f.ty.eval ι ∧ f.ty.eval ι < 2 ^ 31 ∧
+      ((readLE m (BitVec.ofInt w (b.base.eval ι + f.off)) 4 : Nat) : Int) % 2 ^ 32 =
+        f.ty.eval ι % 2 ^ 32
   else
     (f.off : Int) + k ≤ b.len.eval ι ∧ (b.base.eval ι + f.off) % k = 0 ∧
       HasIntW w ι (readW w k m (BitVec.ofInt w (b.base.eval ι + f.off))) f.ty
@@ -156,6 +163,21 @@ theorem fieldHolds_congr {k : Nat} {ι : Val} {b : BytesCap} {fd : Field} {m m' 
     rw [← hm _ (by unfold bytesRegion; rw [Region.ofInt_mem_iff h0 h1 h2]; omega)]; exact k2
   rename_i hby
   rw [if_neg hby]
+  split at hf
+  · rename_i h4
+    rw [if_pos h4]
+    obtain ⟨k1, k2, k3, k4, k5⟩ := hf
+    refine ⟨k1, k2, k3, k4, ?_⟩
+    have hA := toNat_ofInt_of (w := w) (a := b.base.eval ι + fd.off) (by omega) (by omega)
+    rw [readLE_congr (n := 4) (m := m') (m' := m) (fun j hj => ?_)]
+    · exact k5
+    refine (hm _ ?_).symm
+    unfold bytesRegion
+    rw [Region.ofInt_mem_iff h0 h1 h2]
+    have := toNat_add_ofNat (A := BitVec.ofInt w (b.base.eval ι + fd.off)) (i := j) (by omega)
+    omega
+  rename_i h4
+  rw [if_neg h4]
   obtain ⟨k1, k2, k3⟩ := hf
   refine ⟨k1, k2, ?_⟩
   have hA := toNat_ofInt_of (w := w) (a := b.base.eval ι + fd.off) (by omega) (by omega)

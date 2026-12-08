@@ -30,9 +30,9 @@ def aligned2 : Constr := .and (.dvd 4 (v 0)) (.dvd 4 (v 1))
 def sigCopy (srcOff outOff : Nat) (srcFields : Bool := true) : Sig :=
   { params := [0, 1, 12], inRegs := [(0, v 0), (1, v 1)],
     borrow :=
-      [⟨⟨.tt, .bytes ⟨v 0, ⟨8, []⟩, .rw, false, []⟩⟩, [⟨outOff, v 12, false⟩]⟩,
+      [⟨⟨.tt, .bytes ⟨v 0, ⟨8, []⟩, .rw, false, []⟩⟩, [⟨outOff, v 12, false, false⟩]⟩,
        ⟨⟨.tt, .bytes ⟨v 1, ⟨8, []⟩, .ro, false,
-          if srcFields then [⟨srcOff, v 12, false⟩] else []⟩⟩, []⟩],
+          if srcFields then [⟨srcOff, v 12, false, false⟩] else []⟩⟩, []⟩],
     pre := aligned2 }
 
 def fnCopy (σ : Sig) : Fn where

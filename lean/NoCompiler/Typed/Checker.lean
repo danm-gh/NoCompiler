@@ -184,7 +184,13 @@ def loadE (S : STy) (op : LdOp) (rd : Reg) (a0 : IExpr) : Option STy := do
   let fieldTy : Option IExpr :=
     match op, c.cap.kind with
     | .ld, .bytes b =>
-      (constOff a b.base).bind fun k => (b.fields.find? (fun g => g.off == k && !g.byte)).map (·.ty)
+      (constOff a b.base).bind fun k =>
+        (b.fields.find? (fun g => g.off == k && !g.byte && !g.w4)).map (·.ty)
+    -- a 4-byte field (`i32(e)`): the sign-extended word is `e`; else as below
+    | .lw, .bytes b =>
+      ((constOff a b.base).bind fun k =>
+        (b.fields.find? (fun g => g.off == k && !g.byte && g.w4)).map (·.ty)) <|>
+      (constLoad S1 a op.width).map fun v => .lit (constExt op v)
     | .lbu, _ => byteAt S1 a
     | .ld, _ => none
     -- a narrower load of constant byte fields: the constant
@@ -401,7 +407,7 @@ def fieldsLent (S : STy) (θ : Subst) (b : BytesCap) (c : HCap) : Bool :=
     S.ent (.le (.lit ((fl.off : Int) + fl.width)) b.len) &&
     match c.cap.kind with
     | .bytes h => h.fields.any fun fh =>
-        fh.byte == fl.byte &&
+        fh.byte == fl.byte && !fh.w4 && !fl.w4 &&
         S.ent (.eq (h.base.add (.lit (fh.off : Int))) (b.base.add (.lit (fl.off : Int)))) &&
         -- a byte field is an exact integer
         (if fl.byte then S.ent (.eq fh.ty (fl.ty.subst θ)) else S.entEqMod fh.ty (fl.ty.subst θ))

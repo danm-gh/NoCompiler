@@ -20,6 +20,9 @@ pub enum CapKind {
         /// Byte fields: the byte at the offset is the value, in `[0, 2^8)`. Only on
         /// read-only capabilities.
         u8s: BTreeMap<i128, Lin>,
+        /// 4-byte fields (`i32(e)`): the aligned 4-byte word at the offset is the signed
+        /// 32-bit value. Only on read-only capabilities.
+        i32s: BTreeMap<i128, Lin>,
     },
     Token(String),
 }
@@ -33,11 +36,12 @@ pub(crate) fn cap_vars(guard: &Formula, kind: &CapKind) -> BTreeSet<Var> {
         len,
         fields,
         u8s,
+        i32s,
         ..
     } = kind
     {
         s.extend(base.vars().chain(len.vars()));
-        for e in fields.values().chain(u8s.values()) {
+        for e in fields.values().chain(u8s.values()).chain(i32s.values()) {
             s.extend(e.vars());
         }
     }
@@ -55,6 +59,7 @@ impl CapKind {
                 heap,
                 fields,
                 u8s,
+                i32s,
             } => CapKind::Bytes {
                 base: base.subst_all(th)?,
                 len: len.subst_all(th)?,
@@ -65,6 +70,10 @@ impl CapKind {
                     .map(|(k, e)| Some((*k, e.subst_all(th)?)))
                     .collect::<Option<_>>()?,
                 u8s: u8s
+                    .iter()
+                    .map(|(k, e)| Some((*k, e.subst_all(th)?)))
+                    .collect::<Option<_>>()?,
+                i32s: i32s
                     .iter()
                     .map(|(k, e)| Some((*k, e.subst_all(th)?)))
                     .collect::<Option<_>>()?,
@@ -231,30 +240,54 @@ pub fn range_fact(k: RangeKind, e: &Lin) -> Formula {
 }
 
 fn fields(fs: &[SField], scope: &Scope) -> Result<BTreeMap<i128, Lin>, String> {
-    if fs.iter().any(|f| f.byte) {
+    if fs.iter().any(|f| f.byte || f.w4) {
         return Err(
-            "a 'u8' field is only allowed on an entry capability (not on exit fields)".into(),
+            "a 'u8' or 'i32' field is only allowed on an entry capability (not on exit fields)"
+                .into(),
         );
     }
     Ok(field_maps(fs, scope)?.0)
 }
 
-/// The word fields and the byte fields of a clause.
-type FieldMaps = (BTreeMap<i128, Lin>, BTreeMap<i128, Lin>);
+/// The word fields, the byte fields and the 4-byte fields of a clause.
+type FieldMaps = (
+    BTreeMap<i128, Lin>,
+    BTreeMap<i128, Lin>,
+    BTreeMap<i128, Lin>,
+);
 
 fn field_maps(fs: &[SField], scope: &Scope) -> Result<FieldMaps, String> {
     let mut m = BTreeMap::new();
     let mut be = BTreeMap::new();
+    let mut w4 = BTreeMap::new();
     let mut spans = Vec::new();
     for f in fs {
         if f.off < 0 {
             return Err(format!("field {} has a negative offset", f.off));
         }
-        let map = if f.byte { &mut be } else { &mut m };
+        if f.w4 && f.off % 4 != 0 {
+            return Err(format!("i32 field {} is not 4-byte aligned", f.off));
+        }
+        let map = if f.byte {
+            &mut be
+        } else if f.w4 {
+            &mut w4
+        } else {
+            &mut m
+        };
         if map.insert(f.off, lin(&f.ty, scope)?).is_some() {
             return Err(format!("field {} given twice", f.off));
         }
-        spans.push((f.off, if f.byte { 1 } else { 8 }));
+        spans.push((
+            f.off,
+            if f.byte {
+                1
+            } else if f.w4 {
+                4
+            } else {
+                8
+            },
+        ));
     }
     spans.sort();
     for w in spans.windows(2) {
@@ -262,7 +295,7 @@ fn field_maps(fs: &[SField], scope: &Scope) -> Result<FieldMaps, String> {
             return Err(format!("fields {} and {} overlap", w[0].0, w[1].0));
         }
     }
-    Ok((m, be))
+    Ok((m, be, w4))
 }
 
 pub fn cap(c: &SCap, scope: &Scope) -> Result<SigCap, String> {
@@ -290,9 +323,12 @@ fn resolve_cap(c: &SCap, scope: &Scope, resolve_exit_fields: bool) -> Result<Sig
         } => SigCap {
             guard,
             kind: {
-                let (fields, u8s) = field_maps(fs, scope)?;
+                let (fields, u8s, i32s) = field_maps(fs, scope)?;
                 if !u8s.is_empty() && (*mode != Mode::Ro || *heap) {
                     return Err("a 'u8' field is only allowed on a read-only capability".into());
+                }
+                if !i32s.is_empty() && (*mode != Mode::Ro || *heap) {
+                    return Err("an 'i32' field is only allowed on a read-only capability".into());
                 }
                 CapKind::Bytes {
                     base: lin(base, scope)?,
@@ -301,6 +337,7 @@ fn resolve_cap(c: &SCap, scope: &Scope, resolve_exit_fields: bool) -> Result<Sig
                     heap: *heap,
                     fields,
                     u8s,
+                    i32s,
                 }
             },
             out_fields: match out_fields {
@@ -453,7 +490,15 @@ pub fn resolve_for(
         for reg in std::iter::once(r.reg).chain(r.hi) {
             // the calling convention fixes these at a call: `jal` writes ra, sp is the
             // caller's, x0 is 0 (review finding)
-            if target.fixed_at_call(reg) {
+            // `in sp: int(e)` (RV64): the entry `sp` names the caller's argument area, so a
+            // `borrow` can give the stack arguments (read only; the function's own frame is
+            // below `sp`). Its meaning is the usual `in` clause's; a call of such a function is
+            // not supported (check.rs).
+            let entry_sp = target == crate::target::Target::Riscv64
+                && reg == Reg(2)
+                && r.hi.is_none()
+                && r.range.is_none();
+            if target.fixed_at_call(reg) && !entry_sp {
                 return Err(format!(
                     "'in' may not type {} (fixed by the calling convention)",
                     target.reg_name(reg)

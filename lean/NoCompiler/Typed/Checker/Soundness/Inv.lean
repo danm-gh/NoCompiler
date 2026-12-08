@@ -673,18 +673,27 @@ theorem capSub_sound {T : TokEnv} {ι : Val} {F : TokFp} {S : STy} {θ : Subst} 
       refine ⟨by omega, by omega, by omega, ?_, hU⟩
       intro fd hfd
       obtain ⟨g, hg, hgo⟩ := hfs fd hfd
-      obtain ⟨⟨ho, hby⟩, heq⟩ := hgo
+      obtain ⟨⟨⟨ho, hby⟩, hw4⟩, heq⟩ := hgo
       have hgf := hf g hg
       unfold Cap.Field.holds at hgf ⊢
       cases hfb : fd.byte
-      · simp only [hfb, Bool.false_eq_true, if_false] at hby heq ⊢
-        simp only [hby, Bool.false_eq_true, if_false] at hgf
-        have := entEqMod_sound heq hh
-        obtain ⟨k1, k2, k3⟩ := hgf
-        refine ⟨by rw [← ho]; omega, by rw [← ho, ← e1]; exact k2, ?_⟩
-        rw [← ho, ← e1]
-        exact (k3.congr' (by simpa using this))
-      · simp only [hfb, if_true] at hby heq ⊢
+      · cases hf4 : fd.w4
+        · simp only [hfb, hf4, Bool.false_eq_true, Bool.or_false, if_false] at hby hw4 heq ⊢
+          simp only [hby, hw4, Bool.false_eq_true, if_false] at hgf
+          have := entEqMod_sound heq hh
+          obtain ⟨k1, k2, k3⟩ := hgf
+          refine ⟨by rw [← ho]; omega, by rw [← ho, ← e1]; exact k2, ?_⟩
+          rw [← ho, ← e1]
+          exact (k3.congr' (by simpa using this))
+        · simp only [hfb, hf4, Bool.false_eq_true, Bool.or_true, if_true, if_false] at hby hw4 heq ⊢
+          simp only [hby, hw4, Bool.false_eq_true, if_true, if_false] at hgf
+          have := ent_sound heq hh
+          simp only [Constr.holds, Constr.eval, decide_eq_true_eq, IExpr.eval_subst] at this
+          obtain ⟨k1, k2, k3, k4, k5⟩ := hgf
+          refine ⟨by rw [← ho]; omega, by rw [← ho, ← e1]; exact k2, by rw [← this]; exact k3,
+            by rw [← this]; exact k4, ?_⟩
+          rw [← ho, ← e1, ← this]; exact k5
+      · simp only [hfb, Bool.true_or, if_true] at hby heq ⊢
         simp only [hby, if_true] at hgf
         have := ent_sound heq hh
         simp only [Constr.holds, Constr.eval, decide_eq_true_eq, IExpr.eval_subst] at this

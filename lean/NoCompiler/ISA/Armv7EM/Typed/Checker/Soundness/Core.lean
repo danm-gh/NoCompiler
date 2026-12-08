@@ -264,7 +264,7 @@ def entryVal (f : Fn) (ιp : Val) (s0 : State) : Val := fun x =>
     4-byte words) in memory `m`. -/
 def FieldOk (σ : Typed.Sig) (ι : Val) (m : Addr32 → Byte) (g : FieldFact) : Prop :=
   ∃ b bc, σ.borrow[g.cap]? = some b ∧ b.cap.kind = .bytes bc ∧ b.cap.guard = .tt ∧ 0 ≤ g.off ∧
-    Shared.CapW.fieldHolds 4 ι m bc ⟨g.off.toNat, g.val, g.byte⟩
+    Shared.CapW.fieldHolds 4 ι m bc ⟨g.off.toNat, g.val, g.byte, false⟩
 
 structure Holds (f : Fn) (E : Env32) (S : Ty) (s : State) (ι : Val) : Prop where
   live : s.halted = false
@@ -732,13 +732,18 @@ theorem entryTy_holds {f : Fn} {T : TokEnv32} {ιp : Val} {F : TokFp32} {s0 : St
     by_cases hguard : b.cap.guard = .tt
     case neg => simp [hk, hguard] at hg
     simp only [hk, hguard, beq_self_eq_true, ↓reduceIte, List.mem_map] at hg
-    obtain ⟨gf, hgf, rfl⟩ := hg
+    obtain ⟨gf, hgf', rfl⟩ := hg
+    obtain ⟨hgf, hgw⟩ := List.mem_filter.1 hgf'
+    simp only [Bool.not_eq_true'] at hgw
     have hvalid := hpre.2.2.1 b.cap (List.mem_append_left _ (List.mem_map.2 ⟨b, hbm, rfl⟩))
     unfold capValid32 at hvalid
     rw [hk, hguard] at hvalid
     obtain ⟨_, _, _, hfs, _⟩ := hvalid rfl
     have h0 : FieldOk f.sig ιp s0.mem ⟨i, Int.ofNat gf.off, gf.ty, gf.byte⟩ :=
-      ⟨b, bc, hbget, hk, hguard, Int.natCast_nonneg _, by simpa using hfs gf hgf⟩
+      ⟨b, bc, hbget, hk, hguard, Int.natCast_nonneg _, by
+        have := hfs gf hgf
+        obtain ⟨o, t, by', w⟩ := gf
+        simp only at hgw; subst hgw; simpa using this⟩
     refine FieldOk.transfer (fun b' hb' x hx => hιp x (sf.sigF.borrowVars b' hb' x hx)) rfl rfl rfl
       ?_ h0
     have hty : gf.ty.eval (entryVal f ιp s0) = gf.ty.eval ιp :=
@@ -857,6 +862,8 @@ theorem retOk_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D : Do
       · intro g hg
         obtain ⟨i, hbi⟩ : ∃ i, f.sig.borrow[i]? = some b := List.mem_iff_getElem?.1 hbm
         have hany := hret.2 (b, i) (List.mem_zipIdx_iff_getElem?.2 hbi) g hg
+        simp only [Bool.not_eq_true'] at hany
+        obtain ⟨hgw, hany⟩ := hany
         obtain ⟨h', hh', hm⟩ := List.any_eq_true.1 hany
         simp only [Bool.and_eq_true, beq_iff_eq] at hm
         obtain ⟨⟨⟨hc, ho⟩, hby⟩, hent⟩ := hm
@@ -883,6 +890,8 @@ theorem retOk_sound {f : Fn} {E : Env32} {S : Ty} {s : State} {ι : Val} {D : Do
         obtain ⟨b', bc', hb', hk', _, _, hfh⟩ := hfo
         rw [hbi] at hb'; cases hb'
         rw [hkind] at hk'; cases hk'
+        obtain ⟨o, t, by', w⟩ := g
+        simp only at hgw; subst hgw
         unfold Shared.CapW.fieldHolds at hfh ⊢
         simpa using hfh
       · intro hhp; rw [hbh] at hhp; cases hhp

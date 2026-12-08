@@ -100,3 +100,44 @@ include it). Run locally:
 - the kernel negatives are `example`s in `Orig` and `L4FastImg` (a patch one byte off, the images'
   words swapped, a fetch inside the region), and in `PersonScan.Hyps` and `PersonScan.Addr`
   (a call site off by one word).
+
+## Speed
+
+Measured with `python3 benchmarks/optimization/person/measure.py` using `qemu-riscv64`
+(`-cpu rv64,zba=true,zbb=true`, 10 untraced wall-time runs + `-d in_asm,exec,nochain` trace)
+and LLVM 23.1.6 `llvm-mca` (`-iterations=100`, block-throughput model; no cache misses or branch
+mispredictions). `stdout` and `stderr` are byte-identical across all three variants.
+
+Note on `rq+conv` placement: the `ConvPerChannel` hot-patch payload (`conv_patch.s` + `conv_fast.s`
++ `nc_pair_dot.s` + 8-byte fallback trampoline from `origin/person/conv-fn`) is 1,564 bytes, while
+the largest dead-function hole in `person-orig.elf` is under 264 bytes, so in-layout
+`nocompiler-rel verify --hot-patch` cannot place it yet without an ELF layout change. For the
+whole-program measurement below, `measure.py` places the payload in an appended `R E` `PT_LOAD`
+segment at `0x110000` (replacing the unused `PT_NOTE` program header) and patches the 4-byte entry
+at `0x8d3e8` (`j nc_conv_patch`); all 28 `ConvPerChannel` calls (14 layers × 2 inferences) take
+`nc_conv_body` with 0 fallbacks.
+
+### Whole program (per inference; `TestInvoke` runs 2 inferences)
+
+| variant | 1-inf insns | vs orig | total insns (2 inf) | wall / inf (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| `orig` (`person-orig.elf`) | 107,501,166 | 1.00× | 215,674,316 | 33.4 |
+| `rq` (`requant_fast_pad.s`) | 104,998,307 | 1.02× | 210,668,605 | 31.2 |
+| `rq+conv` (`rq` + `ConvPerChannel` fast path) | 57,040,499 | 1.88× | 114,753,107 | 21.1 |
+
+### `ConvPerChannel` per layer (1st inference, inclusive of `requant`, `llvm-mca` cycles)
+
+| op | shape (`H×W, Cin→Cout`) | orig insns | fast insns | `sifive-u74` orig | `sifive-u74` fast | speedup | `sifive-p670` orig | `sifive-p670` fast | speedup |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 | `48×48, 8→16` | 7,660,413 | 2,360,474 | 12,047,528 | 7,381,451 | 1.63× | 2,854,705 | 898,890 | 3.18× |
+| 4 | `24×24, 16→32` | 5,140,779 | 1,588,538 | 7,338,438 | 4,154,457 | 1.77× | 1,770,109 | 552,304 | 3.20× |
+| 6 | `24×24, 32→32` | 7,800,969 | 2,402,106 | 10,004,526 | 5,078,924 | 1.97× | 2,460,262 | 757,194 | 3.25× |
+| 8 | `12×12, 32→64` | 3,897,397 | 1,209,722 | 4,999,489 | 2,547,457 | 1.96× | 1,229,595 | 380,877 | 3.23× |
+| 10 | `12×12, 64→64` | 6,553,773 | 2,030,970 | 7,661,764 | 3,478,867 | 2.20× | 1,919,711 | 587,756 | 3.27× |
+| 12 | `6×6, 64→128` | 3,276,073 | 1,048,058 | 3,830,173 | 1,769,099 | 2.17× | 959,747 | 302,378 | 3.17× |
+| 14–22 (×5) | `6×6, 128→128` (each) | 5,931,044 | 1,900,026 | 6,491,042 | 2,728,279 | 2.38× | 1,649,848 | 517,213 | 3.19× |
+| 24 | `3×3, 128→256` | 2,965,519 | 1,076,474 | 3,245,570 | 1,478,803 | 2.19× | 824,925 | 291,478 | 2.83× |
+| 26 | `3×3, 256→256` | 5,620,237 | 2,051,322 | 5,906,186 | 2,549,067 | 2.32× | 1,515,024 | 538,139 | 2.82× |
+| 28 | `1×1, 256→2` | 5,009 | 4,338 | 5,323 | 4,719 | 1.13× | 1,393 | 1,146 | 1.22× |
+| **All 14** | **total (`rq+conv`)** | **72,575,388** | **23,272,132** | **87,494,205** | **42,084,240** | **2.08×** | **21,784,713** | **6,896,225** | **3.16×** |
+| All 14 | total (`rq` only) | 72,575,388 | 71,229,940 | 87,494,205 | 86,075,351 | 1.02× | 21,784,713 | 21,113,087 | 1.03× |

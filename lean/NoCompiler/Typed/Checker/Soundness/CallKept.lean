@@ -137,7 +137,7 @@ theorem Fn.kept_cap (hst : f.StructSpec) {S : STy} {s : State} {ι : Val} {Ft : 
         obtain ⟨b0, b1, b2, orig, -⟩ := prior
         have hfield := orig field hf
         have hsize := Field.holds_width hfield
-        have hw8 : field.width ≤ 8 := by unfold Field.width; split <;> omega
+        have hw8 : field.width ≤ 8 := by unfold Field.width; split <;> (try split) <;> omega
         refine field_congr' (old field hf) (fun j hj => ?_)
         rw [hb]
         let z := BitVec.ofInt 64 (h.base.eval ι + field.off) + BitVec.ofNat 64 j

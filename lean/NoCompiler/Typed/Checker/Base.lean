@@ -840,7 +840,8 @@ def capSub (S : STy) (θ : Subst) (c c' : HCap) : Bool :=
     b.mode == b'.mode && b.heap == b'.heap &&
     S.ent (.eq b.base (b'.base.subst θ)) && S.ent (.eq b.len (b'.len.subst θ)) &&
     b'.fields.all fun f' => b.fields.any fun g => g.off == f'.off && g.byte == f'.byte &&
-      (if f'.byte then S.ent (.eq g.ty (f'.ty.subst θ)) else S.entEqMod g.ty (f'.ty.subst θ))
+      g.w4 == f'.w4 &&
+      (if f'.byte || f'.w4 then S.ent (.eq g.ty (f'.ty.subst θ)) else S.entEqMod g.ty (f'.ty.subst θ))
   | .token t, .token t' => t == t'
   | _, _ => false
 
@@ -942,6 +943,11 @@ def entryId (i : Nat) : Nat :=
   | some S => ((S.caps.find? (·.origin == some i)).map (·.id)).getD i
   | none => i
 
+/-- For each `in` binding `(r, e)` of a register with an entry variable `x` (`regVar`), the fact
+    `x ≡ e (mod 2^64)`. Empty unless the signature types a kept register (`in sp: int(σ)`). -/
+def inKept : List Constr :=
+  f.sig.inRegs.filterMap fun p => (f.regVar.lookup p.1).map fun x => Constr.eqMod (.var x) p.2
+
 /-- The type at the entry, from the signature (T0). -/
 def initTy : STy where
   regs := f.sig.inRegs ++ f.regVar.map (fun p => (p.1, .var p.2)) ++
@@ -951,7 +957,9 @@ def initTy : STy where
     (match f.regVar.lookup 2 with
      | some x => [.le (.lit 0) (.var x), .lt (.var x) (.lit (2 ^ 64)), .dvd 16 (.var x),
                   .le (.lit f.sig.stack) (.var x)]
-     | none => [])
+     | none => []) ++
+    -- an `in` binding of a kept register (`in sp: int(σ)`): its entry variable is the value
+    f.inKept
   -- borrowed and taken capabilities; the origin is the index in `Sig.entryCaps`
   caps := (f.sig.entryCaps.zipIdx.map fun (c, i) =>
     ({ id := f.entryId i, cap := c, origin := some i } : HCap))

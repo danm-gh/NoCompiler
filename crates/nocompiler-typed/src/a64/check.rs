@@ -2241,9 +2241,15 @@ impl Ck<'_> {
                     heap: h2,
                     fields,
                     u8s,
+                    i32s,
                 },
             ) => {
-                if mode != m2 || heap != h2 || !fields.is_empty() || !u8s.is_empty() {
+                if mode != m2
+                    || heap != h2
+                    || !fields.is_empty()
+                    || !u8s.is_empty()
+                    || !i32s.is_empty()
+                {
                     return false;
                 }
                 let eq =
@@ -3775,6 +3781,7 @@ fn statics_for(
                         heap: false,
                         fields: BTreeMap::new(),
                         u8s: BTreeMap::new(),
+                        i32s: BTreeMap::new(),
                     },
                     out_fields: None,
                 });

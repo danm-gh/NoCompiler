@@ -43,11 +43,18 @@ def regions (ι : Val) (F : TokFp) (c : Cap) : List Region :=
 def fp (ι : Val) (F : TokFp) (c : Cap) (x : Word) : Prop := ∃ r ∈ c.regions ι F, r.mem x
 
 /-- A field holds in memory `m` (D2): an aligned word inside the range that is `int(ty)`,
-    or, for a byte field, a byte inside the range whose value is `ty`. -/
+    or, for a byte field, a byte inside the range whose value is `ty`, or, for a 4-byte field
+    (`w4`), an aligned 4-byte little-endian word inside the range that is `ty` modulo `2^32`,
+    `ty` a signed 32-bit integer (`i32(ty)`). -/
 def Field.holds (ι : Val) (m : Word → Byte) (b : BytesCap) (f : Field) : Prop :=
   if f.byte then
     (f.off : Int) + 1 ≤ b.len.eval ι ∧
       ((m (BitVec.ofInt 64 (b.base.eval ι + f.off))).toNat : Int) = f.ty.eval ι
+  else if f.w4 then
+    (f.off : Int) + 4 ≤ b.len.eval ι ∧ (b.base.eval ι + f.off) % 4 = 0 ∧
+      -2 ^ 31 ≤ f.ty.eval ι ∧ f.ty.eval ι < 2 ^ 31 ∧
+      ((readLE m (BitVec.ofInt 64 (b.base.eval ι + f.off)) 4 : Nat) : Int) % 2 ^ 32 =
+        f.ty.eval ι % 2 ^ 32
   else
     (f.off : Int) + 8 ≤ b.len.eval ι ∧ (b.base.eval ι + f.off) % 8 = 0 ∧
       HasInt ι (read64 m (BitVec.ofInt 64 (b.base.eval ι + f.off))) f.ty

@@ -224,7 +224,7 @@ def sigInputOk (σ : Sig) (e : Nat × Word × Nat) : Bool :=
     match bytesOf c with
     | some b =>
       (σ.inRegs.any fun (r, x) => r.val == e.1 && x == b.base) &&
-        b.fields.any fun f => !f.byte && f.off == e.2.1.toNat &&
+        b.fields.any fun f => !f.byte && !f.w4 && f.off == e.2.1.toNat &&
           Query.decide ⟨[σ.pre, .not (.and (cLe (.lit 0) f.ty) (cLe f.ty (.lit e.2.2)))], .ff⟩
     | none => false
 
@@ -239,7 +239,7 @@ theorem sigInput_ok {T : TokEnv} {ι : Val} {F : TokFp} {s : State} {σ : Sig}
   | some b =>
     rw [hb] at hcb
     simp only [Bool.and_eq_true, List.any_eq_true, beq_iff_eq, Bool.not_eq_true'] at hcb
-    obtain ⟨⟨⟨r, x⟩, hrx, hr, hx⟩, f, hf, ⟨hbyte, hoff⟩, hdec⟩ := hcb
+    obtain ⟨⟨⟨r, x⟩, hrx, hr, hx⟩, f, hf, ⟨⟨hbyte, hw4⟩, hoff⟩, hdec⟩ := hcb
     simp only at hr hx
     obtain ⟨hg, hk⟩ := bytesOf_some hb
     have hv := hcaps c hc (by rw [Constr.holds, hg]; rfl)
@@ -247,7 +247,7 @@ theorem sigInput_ok {T : TokEnv} {ι : Val} {F : TokFp} {s : State} {σ : Sig}
     obtain ⟨_, _, _, hfs, _⟩ := hv
     have hfh := hfs f hf
     unfold Cap.Field.holds at hfh
-    simp only [hbyte, Bool.false_eq_true, ↓reduceIte] at hfh
+    simp only [hbyte, hw4, Bool.false_eq_true, ↓reduceIte] at hfh
     obtain ⟨_, _, hint⟩ := hfh
     -- the bound, from the signature's constraint
     have hbd : 0 ≤ f.ty.eval ι ∧ f.ty.eval ι ≤ (e.2.2 : Int) := by
