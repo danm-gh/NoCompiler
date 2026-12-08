@@ -453,7 +453,15 @@ pub fn resolve_for(
         for reg in std::iter::once(r.reg).chain(r.hi) {
             // the calling convention fixes these at a call: `jal` writes ra, sp is the
             // caller's, x0 is 0 (review finding)
-            if target.fixed_at_call(reg) {
+            // `in sp: int(e)` (RV64): the entry `sp` names the caller's argument area, so a
+            // `borrow` can give the stack arguments (read only; the function's own frame is
+            // below `sp`). Its meaning is the usual `in` clause's; a call of such a function is
+            // not supported (check.rs).
+            let entry_sp = target == crate::target::Target::Riscv64
+                && reg == Reg(2)
+                && r.hi.is_none()
+                && r.range.is_none();
+            if target.fixed_at_call(reg) && !entry_sp {
                 return Err(format!(
                     "'in' may not type {} (fixed by the calling convention)",
                     target.reg_name(reg)

@@ -375,6 +375,8 @@ struct FnCheck<'a> {
     drops: &'a Drops,
     x_ra: Var,
     sigma0: Var,
+    /// `sp` at the entry: σ0, or `e` under `in sp: int(e)` (σ0 ≡ e).
+    sp_entry: Lin,
     entry_preserved: BTreeMap<Reg, Var>,
     /// Identities of the entry `borrow` capabilities, by clause.
     borrow_ids: Vec<u32>,
@@ -441,6 +443,7 @@ impl<'a> FnCheck<'a> {
             drops,
             x_ra,
             sigma0,
+            sp_entry: Lin::var(sigma0),
             entry_preserved: BTreeMap::new(),
             borrow_ids: vec![],
             static_ids: vec![],
@@ -1007,8 +1010,17 @@ impl<'a> FnCheck<'a> {
             };
             regs[r.0 as usize] = Lin::var(v);
         }
+        let mut sp_in = None;
         for (r, e) in &me.ins {
-            if *r == ZERO || *r == SP || *r == RA || r.is_preserved() {
+            if *r == SP {
+                // `in sp: int(e)`: `sp` is `e` (as the Lean entry type has it), and the entry
+                // variable σ0 ≡ e (the Lean checker's `Fn.inKept` fact)
+                sp_in = Some(e.clone());
+                regs[r.0 as usize] = e.clone();
+                self.sp_entry = e.clone();
+                continue;
+            }
+            if *r == ZERO || *r == RA || r.is_preserved() {
                 self.line = me.line;
                 return self.err(
                     Rule::Sig,
@@ -1029,6 +1041,15 @@ impl<'a> FnCheck<'a> {
         }
         let s0 = Lin::var(self.sigma0);
         self.add_fact(&mut st, Formula::in_u64(&s0).unwrap());
+        if let Some(e) = sp_in {
+            match Formula::eq64(&s0, &e) {
+                Some(f) => self.add_fact(&mut st, f),
+                None => {
+                    self.line = me.line;
+                    return self.err(Rule::Sig, "'in sp': overflow".to_string());
+                }
+            }
+        }
         for fact in crate::program::stack_entry_facts(&s0, me.stack) {
             self.add_fact(&mut st, fact);
         }
@@ -2567,7 +2588,9 @@ impl<'a> FnCheck<'a> {
                 "sp moves but the signature declares no 'frame' (I8)",
             );
         };
-        let s0 = Lin::var(self.sigma0);
+        // the frame is placed from the entry `sp` as the types name it (the Lean `framePush`
+        // takes the current binding of `sp`)
+        let s0 = self.sp_entry.clone();
         if imm as i128 == -fr.size && st.extra.depth == 0 {
             st.extra.depth = fr.size;
             st.regs[SP.0 as usize] = s0.add_const(-fr.size).unwrap();
@@ -2963,6 +2986,12 @@ impl<'a> FnCheck<'a> {
             format!("call of '{}'", sg.name)
         };
         crate::program::check_partial_call(me, sg, self.line, &what)?;
+        if sg.ins.iter().any(|(r, _)| *r == SP) {
+            return self.err(
+                Rule::Sig,
+                format!("{what}: a callee typing 'in sp' is not supported"),
+            );
+        }
         let mut st = st.clone();
         // 1. instantiation
         let mut th: BTreeMap<Var, Lin> = BTreeMap::new();

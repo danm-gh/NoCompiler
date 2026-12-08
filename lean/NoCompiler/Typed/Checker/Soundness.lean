@@ -127,6 +127,23 @@ theorem Fn.initTy_caps_mem {c : HCap} (h : c ∈ f.initTy.caps) :
   refine ⟨i, by omega, ?_⟩
   simp only [hb, Nat.sub_zero]
 
+/-- The entry facts of `in` bindings of kept registers hold under the entry valuation. -/
+theorem Fn.inKept_holds (hst : f.StructSpec) {ι : Val} {s0 : State}
+    (hregs : ∀ p ∈ f.sig.inRegs, HasInt ι (s0.reg p.1) p.2)
+    (hpar : ∀ x ∈ f.sig.params, f.entryVal ι s0 x = ι x) :
+    ∀ p ∈ f.inKept, p.holds (f.entryVal ι s0) := by
+  intro p hp
+  simp only [Fn.inKept, List.mem_filterMap, Option.map_eq_some_iff] at hp
+  obtain ⟨⟨r, e⟩, hre, x, hx, rfl⟩ := hp
+  have h1 := f.entryVal_reg hst ι s0 (lookup_mem hx)
+  have h2 := (hregs _ hre).of_eq
+    (IExpr.eval_congr _ (fun y hy => (hpar y (hst.inRegs _ hre y hy)).symm))
+  unfold HasInt at h2
+  simp only at h1 h2
+  simp only [Constr.holds, Constr.eqMod, Constr.eval, IExpr.eval_sub, IExpr.eval_var,
+    decide_eq_true_eq, h1]
+  omega
+
 /-- Theorem A at the entry (T0): the signature's entry conditions give the invariant of the
     entry type. -/
 theorem Fn.entry_inv (hst : f.StructSpec) {D : Dom} {a : Val × TokFp} {s0 : State}
@@ -144,8 +161,8 @@ theorem Fn.entry_inv (hst : f.StructSpec) {D : Dom} {a : Val × TokFp} {s0 : Sta
   refine ⟨?_, ?_, fun _ _ => rfl, ?_, ?_, ?_, ?_, ?_, by simp [Fn.initTy], he.live,
     .inl (by simp [Fn.initTy]), by simp [Fn.initTy], ?_, he.sp, hsk⟩
   · intro p hp'
-    simp only [Fn.initTy, List.mem_cons] at hp'
-    rcases hp' with rfl | hp'
+    simp only [Fn.initTy, List.mem_cons, List.mem_append] at hp'
+    rcases hp' with (rfl | hp') | hp'
     · unfold Constr.holds at *
       rwa [Constr.eval_congr _ (fun x hx => (hpar x (hst.pre x hx)))]
     · split at hp'
@@ -160,6 +177,7 @@ theorem Fn.entry_inv (hst : f.StructSpec) {D : Dom} {a : Val × TokFp} {s0 : Sta
           simp only [Constr.holds, Constr.eval, Constr.lt, decide_eq_true_eq, IExpr.eval_var,
             IExpr.eval_lit, IExpr.eval_add, e] <;> omega
       · simp at hp'
+    · exact f.inKept_holds hst hregs hpar p hp'
   · intro p hp'
     simp only [Fn.initTy, List.mem_append, List.mem_map] at hp'
     rcases hp' with (hp' | ⟨⟨r, x⟩, hrx, rfl⟩) | ⟨r, -, rfl⟩
