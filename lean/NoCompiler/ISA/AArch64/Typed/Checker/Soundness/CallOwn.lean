@@ -714,7 +714,7 @@ theorem tokCallAt_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : 
   have hsl : ∀ p ∈ S.slots, cc ≤ p.1 → s2.mem.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1) =
       s.mem.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1) := by
     intro p hp hc
-    obtain ⟨a1, a2, -⟩ := h.slots p hp
+    obtain ⟨a1, a2, -, -⟩ := h.slots p hp
     obtain ⟨b1, b2, b3⟩ := slot_byte C a1 a2
     apply read64_congr
     intro i hi
@@ -725,7 +725,7 @@ theorem tokCallAt_parts {f : Fn} {c : Code} {D : Dom} {E : Env} {P : Perm} {S : 
   have hsl4 : ∀ p ∈ S.slots4, cc ≤ p.1 → s2.mem.read32 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1) =
       s.mem.read32 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1) := by
     intro p hp hc
-    obtain ⟨a1, a2, -⟩ := h.slots4 p hp
+    obtain ⟨a1, a2, -, -⟩ := h.slots4 p hp
     obtain ⟨b1, b2, b3⟩ := slot4_byte C a1 a2
     apply read32_congr
     intro i hi

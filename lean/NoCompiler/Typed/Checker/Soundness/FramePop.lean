@@ -88,15 +88,14 @@ theorem Fn.framePop_sound (hst : f.StructSpec) {S : STy} {s : State} {ι : Val} 
       simp only [IExpr.eval_add, IExpr.eval_lit]
       omega
   · intro c hc; simpa using hI.valid c (hsub c hc).1
-  · intro c hc d hd hne hex x hx hy
-    exact hI.sep c (hsub c hc).1 d (hsub d hd).1 hne hex x hx hy
+  · exact hI.sep.refine (Generic.Typed.Refines.sub (T := T) fun c hc => (hsub c hc).1).fp
   · intro c hc x hx hm
     exfalso
     have := hI.stack c (hsub c hc).1 x hx hm
     rw [hd] at this
     obtain ⟨d, hdc, hdS, hdex, hdfp⟩ := hpop x this
     exact hI.sep d hdS c (hsub c hc).1 ((hsub c hc).2 d hdc).symm hdex x hdfp hx
-  · intro c hc x hx; exact hI.perm c (hsub c hc).1 x hx
+  · exact hI.perm.refine (Generic.Typed.Refines.sub (T := T) fun c hc => (hsub c hc).1).fp
   · simp only [Fn.framePop]
     exact (List.Sublist.map _ List.filter_sublist).nodup hI.ids
   · simp only [State.setPc_reg, Fn.framePop]

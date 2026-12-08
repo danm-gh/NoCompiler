@@ -41,7 +41,7 @@ const RV64_LEAN: IsaLean = IsaLean {
     addr_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64\nopen NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceMixedElf",
     main_imports: "\nimport NoCompiler.Rel.ReplaceMixedSys\nimport NoCompiler.Rel.ReplaceMixedMiss",
     main_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64\nopen NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceMixedElf",
-    multi_elf_imports: "import NoCompiler.Rel.ReplaceMixedMultiElf\nimport NoCompiler.Rel.ReplaceMixedSys\nimport NoCompiler.Rel.ReplaceMixedMiss",
+    multi_elf_imports: "import NoCompiler.Rel.ReplaceMixedMultiElf\nimport NoCompiler.Rel.Replacement.Mixed.Instance\nimport NoCompiler.Rel.ReplaceMixedSys\nimport NoCompiler.Rel.ReplaceMixedMiss",
     multi_elf_opens: "open NoCompiler NoCompiler.Deployment NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64\nopen NoCompiler.Rel.ReplaceMixed NoCompiler.Rel.ReplaceMixedElf NoCompiler.Rel.ReplaceMixedMulti",
     no_sys_name: "noEcall",
     agm_pred: "AgM Z l r",
@@ -822,8 +822,13 @@ sysHyp_of_local hloc hmiss noEcall_ok hfetch",
             .collect::<Vec<_>>()
             .join(", ");
         let ps = prevs.join(", ");
+        let fetch_l = if p1.is_empty() {
+            "fetchL".to_owned()
+        } else {
+            format!("{p1}.Elf.fetchL")
+        };
         format!(
-            "  rw [{p1}.Elf.fetchL, fetchR]\n  refine fetchG_eq_outside_list (ps := [{ps}]) (by decide) (by decide) (by decide)\n    (win := [{win}]) (by decide) (fun j hj => ?_) ?_ pc h\n  · simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at hj\n    apply getL_getR <;> omega\n  · simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq,\n      implies_true, and_true]\n    all_goals decide +kernel"
+            "  rw [{fetch_l}, fetchR]\n  refine fetchG_eq_outside_list (ps := [{ps}]) (by decide) (by decide) (by decide)\n    (win := [{win}]) (by decide) (fun j hj => ?_) ?_ pc h\n  · simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at hj\n    apply getL_getR <;> omega\n  · simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq,\n      implies_true, and_true]\n    all_goals decide +kernel"
         )
     }
 
@@ -859,5 +864,302 @@ sysHyp_of_local hloc hmiss noEcall_ok hfetch",
         format!(
             "entryHyp_of_scanP T {hcfi_term} {hscan_cfi} {zero_out} {hscan_reg} {hscan_calls} {pre_arg} {entry_mem} {init_out} {hcall} {hcallsp}"
         )
+    }
+
+    fn static_succs(&self, text: &Text, pc: u64) -> Option<(u64, Vec<u64>)> {
+        match fetch(text, pc)? {
+            (4, w) => {
+                let mut out = Vec::new();
+                // Recognize `auipc rd, hi; jalr rd, rd, lo` static calls.
+                if let Some(Instr::Auipc(rd, i)) = decode(w)
+                    && rd.0 != 0
+                    && let Some(w2) = text.get(pc + 4, 4).filter(|x| x & 3 == 3)
+                    && let Some(Instr::Jalr(d2, b2, o2)) = decode(w2)
+                    && b2 == rd
+                {
+                    let target = pc
+                        .wrapping_add(upper(i.value) as u64)
+                        .wrapping_add(o2.signed() as u64)
+                        & !1;
+                    out.push(target);
+                    if d2.0 != 0 {
+                        out.push(pc + 8);
+                    }
+                    return Some((8, out));
+                }
+                match decode(w) {
+                    Some(Instr::Jal(rd, o)) => {
+                        out.push(pc.wrapping_add(o.signed() as u64));
+                        if rd.0 != 0 {
+                            out.push(pc + 4);
+                        }
+                    }
+                    Some(Instr::Branch(_, _, _, o)) => {
+                        out.push(pc + 4);
+                        out.push(pc.wrapping_add(o.signed() as u64));
+                    }
+                    Some(Instr::Jalr(rd, _, _)) => {
+                        if rd.0 != 0 {
+                            out.push(pc + 4);
+                        }
+                    }
+                    Some(Instr::Ecall) => {
+                        out.push(pc + 4);
+                    }
+                    Some(_) => {
+                        out.push(pc + 4);
+                    }
+                    None => {}
+                }
+                Some((4, out))
+            }
+            (2, h) => {
+                let mut out = Vec::new();
+                if let Some(t) = cjump(h, pc) {
+                    out.push(t);
+                    // Conditional compressed branches (`c.beqz`/`c.bnez`: op=1, f3=6 or 7) also fall through.
+                    if h & 3 == 1 && (h >> 13 == 6 || h >> 13 == 7) {
+                        out.push(pc + 2);
+                    }
+                } else if h != 0 && !(h & 3 == 2 && h >> 13 == 4 && (h >> 2) & 31 == 0) {
+                    out.push(pc + 2);
+                }
+                Some((2, out))
+            }
+            _ => None,
+        }
+    }
+
+    fn max_jump_range(&self) -> u64 {
+        0x10_0000
+    }
+
+    fn encode_jump(&self, from: u64, to: u64) -> Result<Vec<u8>, String> {
+        let diff = to as i128 - from as i128;
+        if diff % 2 != 0 {
+            return Err(format!(
+                "RV64 jump target {} from {} is not 2-aligned",
+                hex(to),
+                hex(from)
+            ));
+        }
+        if !(-(0x10_0000i128)..0x10_0000i128).contains(&diff) {
+            return Err(format!(
+                "RV64 jump target {} is out of ±1 MiB range from {}",
+                hex(to),
+                hex(from)
+            ));
+        }
+        let imm = (diff as i32) as u32;
+        let b20 = (imm >> 20) & 1;
+        let b10_1 = (imm >> 1) & 0x3ff;
+        let b11 = (imm >> 11) & 1;
+        let b19_12 = (imm >> 12) & 0xff;
+        let w = (b20 << 31) | (b10_1 << 21) | (b11 << 20) | (b19_12 << 12) | 0x6f;
+        match decode(w) {
+            Some(Instr::Jal(Reg(0), o)) if from.wrapping_add(o.signed() as u64) == to => {
+                Ok(w.to_le_bytes().to_vec())
+            }
+            other => Err(format!(
+                "internal error: encoded RV64 jump {w:#010x} decoded to {other:?}"
+            )),
+        }
+    }
+
+    fn nop_pad(&self, bytes: u64) -> Result<Vec<u8>, String> {
+        if bytes % 2 != 0 {
+            return Err(format!("RV64 NOP pad length {bytes} is not 2-aligned"));
+        }
+        let mut out = Vec::with_capacity(bytes as usize);
+        let mut rem = bytes;
+        while rem >= 4 {
+            out.extend_from_slice(&0x0000_0013u32.to_le_bytes()); // addi x0, x0, 0
+            rem -= 4;
+        }
+        if rem == 2 {
+            out.extend_from_slice(&0x0001u16.to_le_bytes()); // c.nop
+        }
+        Ok(out)
+    }
+
+    fn displaced_prefix(
+        &self,
+        text: &Text,
+        slot_lo: u64,
+        slot_hi: u64,
+        min_bytes: u64,
+    ) -> Result<(u64, Vec<u8>), String> {
+        let mut pc = slot_lo;
+        let mut bytes = Vec::new();
+        while pc - slot_lo < min_bytes {
+            if pc >= slot_hi {
+                return Err(format!(
+                    "slot [{}, {}) is too small for hot-patch jump ({min_bytes} bytes)",
+                    hex(slot_lo),
+                    hex(slot_hi)
+                ));
+            }
+            match fetch(text, pc) {
+                Some((4, w)) => {
+                    if pc + 4 > slot_hi {
+                        return Err(format!("instruction at {} crosses slot end", hex(pc)));
+                    }
+                    match decode(w) {
+                        None => return Err(format!("{}: undecodable displaced word", hex(pc))),
+                        Some(
+                            Instr::Auipc(..)
+                            | Instr::Jal(..)
+                            | Instr::Jalr(..)
+                            | Instr::Branch(..)
+                            | Instr::Ecall,
+                        ) => {
+                            return Err(format!(
+                                "{}: displaced prologue instruction is PC-relative or control-flow",
+                                hex(pc)
+                            ));
+                        }
+                        Some(_) => {
+                            bytes.extend_from_slice(&w.to_le_bytes());
+                            pc += 4;
+                        }
+                    }
+                }
+                Some((2, h)) => {
+                    if cjump(h, pc).is_some() || (h & 3 == 2 && h >> 13 == 4 && (h >> 2) & 31 == 0)
+                    {
+                        return Err(format!(
+                            "{}: displaced compressed prologue instruction is control-flow",
+                            hex(pc)
+                        ));
+                    }
+                    bytes.extend_from_slice(&(h as u16).to_le_bytes());
+                    pc += 2;
+                }
+                _ => return Err(format!("{}: truncated displaced prologue", hex(pc))),
+            }
+        }
+        Ok((pc - slot_lo, bytes))
+    }
+
+    fn precheck_placement(&self, text: &Text, place_lo: u64, place_hi: u64) -> Vec<String> {
+        let in_place = |x: u64| place_lo <= x && x < place_hi;
+        let empty = BTreeSet::new();
+        let mut problems = Vec::new();
+        for pc in (text.base..text.base + text.size).step_by(2) {
+            if in_place(pc) {
+                continue;
+            }
+            let succ = match fetch(text, pc) {
+                Some((4, w)) => match decode(w) {
+                    Some(Instr::Jal(_, o) | Instr::Branch(_, _, _, o)) => {
+                        Some(pc.wrapping_add(o.signed() as u64))
+                    }
+                    _ => None,
+                },
+                Some((_, h)) => cjump(h, pc),
+                None => None,
+            };
+            let falls = match fetch(text, pc) {
+                Some((4, w)) => {
+                    in_place(pc + 4)
+                        && !matches!(
+                            decode(w),
+                            None | Some(Instr::Jal(..) | Instr::Jalr(..) | Instr::Ecall)
+                        )
+                }
+                Some((_, h)) => {
+                    in_place(pc + 2)
+                        && h != 0
+                        && cjump(h, pc).is_none()
+                        && !(h & 3 == 2 && h >> 13 == 4 && (h >> 2) & 31 == 0)
+                }
+                None => false,
+            };
+            if falls {
+                problems.push(format!("{}: falls through into placement", hex(pc)));
+            }
+            if succ.is_some_and(in_place) {
+                problems.push(format!("{}: static jump into placement", hex(pc)));
+            }
+            if !addr_ok(text, place_lo, &empty, pc) {
+                problems.push(format!(
+                    "{}: auipc/lui pair may materialize placement",
+                    hex(pc)
+                ));
+            }
+        }
+        problems
+    }
+
+    fn oop_ns(&self) -> &'static str {
+        "NoCompiler.Rel.ReplaceMixedOutOfPlaceRV64"
+    }
+
+    fn oop_cfi_scan_ty(&self, dom: &str, _fn_l: &str, _sites: &str) -> String {
+        format!("∀ pc, cfiOk imgL.fetch ({dom}) 0 pc = true")
+    }
+
+    fn oop_call_scan_ty(&self, dom: &str, _fn_l: &str, sites: &str) -> String {
+        format!("∀ pc ∈ {sites}, callOk imgL.fetch ({dom}) pc = true")
+    }
+
+    fn oop_pre_param(&self, fn_l: &str, _dom: &str, binder: &str) -> String {
+        format!("\n    ({binder} : PreHyp E imgL fullDom (initM elfL inL chL fp) {fn_l} T)")
+    }
+
+    fn oop_pre_arg(&self, free: bool, free_ok: &str, binder: &str) -> String {
+        if free {
+            format!("(preHyp_of_free {free_ok})")
+        } else {
+            binder.to_owned()
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn oop_inv_term(
+        &self,
+        disj: &str,
+        ent_mem: &str,
+        hcfi: &str,
+        hscan_cfi: &str,
+        zero_out: &str,
+        hscan_reg: &str,
+        hscan_calls: &str,
+        entry_out: &str,
+        hcall: &str,
+        hcallsp: &str,
+        reach: &str,
+    ) -> String {
+        format!(
+            "NoCompiler.Rel.ReplaceMixedOutOfPlaceRV64.entInvOOP_reached {disj} {ent_mem} {hcfi} {hscan_cfi} {zero_out} {hscan_reg} {hscan_calls} {entry_out} {hcall} {hcallsp} {reach}"
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn oop_entry_term(
+        &self,
+        disj: &str,
+        ent_mem: &str,
+        hcfi: &str,
+        hscan_cfi: &str,
+        zero_out: &str,
+        hscan_reg: &str,
+        hscan_calls: &str,
+        pre_arg: &str,
+        entry_out: &str,
+        hcall: &str,
+        hcallsp: &str,
+    ) -> String {
+        format!(
+            "NoCompiler.Rel.ReplaceMixedOutOfPlaceRV64.entryHypOOP_of_scanP T {disj} {ent_mem} {hcfi} {hscan_cfi} {zero_out} {hscan_reg} {hscan_calls} {pre_arg} {entry_out} {hcall} {hcallsp}"
+        )
+    }
+
+    fn live_pred(&self) -> &'static str {
+        "live"
+    }
+
+    fn pc_of(&self) -> &'static str {
+        "l.integer.pc"
     }
 }

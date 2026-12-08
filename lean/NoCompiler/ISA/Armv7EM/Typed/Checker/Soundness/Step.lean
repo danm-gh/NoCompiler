@@ -1608,17 +1608,14 @@ theorem applyCall_parts {prof : Profile} {c : Code} {f : Fn} {E : Env32} {D : Do
           rw [BitVec.toNat_sub, BitVec.toNat_sub, BitVec.toNat_ofNat,
             Nat.mod_eq_of_lt hσgLt, hltAddr] at hxr
           omega
-      have hreadEq : Shared.readW 32 4 s2.mem (E.s0.reg Reg4.sp + BitVec.ofInt 32 p.1) =
-          Shared.readW 32 4 s.mem (E.s0.reg Reg4.sp + BitVec.ofInt 32 p.1) := by
-        unfold Shared.readW
-        congr 1
+      have hreadEq : readLE s2.mem (E.s0.reg Reg4.sp + BitVec.ofInt 32 p.1) 4 =
+          readLE s.mem (E.s0.reg Reg4.sp + BitVec.ofInt 32 p.1) 4 := by
         apply readLE_congr (n := 4)
         intro j hj
         rw [hFrameG _ (hnotW j hj), hs1_mem]
-      rw [hreadEq]
       have heq := IExpr.eval_congr_vars p.2 (fun w hw =>
         hlow2 w (Nat.lt_of_lt_of_le (Nat.lt_succ_of_le (S.maxVar_bound.2.2.2.1 p hpm w hw)) hx0S))
-      unfold Shared.HasIntW at hval ⊢; rwa [heq]
+      unfold Generic.Typed.SlotVal at hval ⊢; rw [hreadEq]; rwa [heq]
     · intro x hnw
       have hnwG : ¬ ((Sig32.spec σg E.T).perm (ιg, E.F) s1).writable x := fun hw => hnw (hPermLe.2 x hw)
       rw [hFrameG x hnwG, hs1_mem]

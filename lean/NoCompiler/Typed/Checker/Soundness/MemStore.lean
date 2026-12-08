@@ -123,30 +123,28 @@ theorem Fn.storeE_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S' :
       refine ⟨haligned, fun i hi => (hI.perm c hcm _ (hfp i hi)).2 hex, ι1, g0, ?_⟩
       rw [hk] at hl
       simp only [Option.pure_def, Option.some.injEq] at hl; subst hl
-      -- the new memory agrees with the old one outside the written bytes, which are `c`'s
       let m' := writeLE s.mem (A) (s.reg r).toNat w
-      have hout : ∀ d ∈ S1.caps, d.id ≠ c.id → ∀ x, d.cap.fp ι1 F x → m' x = s.mem x := by
-        intro d hd hne x hx
-        refine writeLE_other _ _ _ _ _ (Nat.le_of_not_lt fun hlt => ?_)
-        have := hfp _ hlt
-        rw [add_ofNat_sub] at this
-        exact hI.sep c hcm d hd (Ne.symm hne) hex x this hx
       -- the updated capability list
       let nb : BytesCap := { b with fields := (Fn.storeFields S1 b a w (S.reg r)) }
       let upd : HCap → HCap := fun d => if d.id == c.id then
         { d with cap := { d.cap with kind := .bytes nb } } else d
-      have hupd : ∀ d ∈ S1.caps, (upd d).id = d.id ∧ (upd d).cap.guard = d.cap.guard ∧
-          (upd d).cap.exclusive = d.cap.exclusive ∧ (∀ x, (upd d).cap.fp ι1 F x ↔ d.cap.fp ι1 F x) := by
+      have hupd : ∀ d ∈ S1.caps, (upd d).id = d.id ∧ (upd d).cap.exclusive = d.cap.exclusive ∧
+          (∀ x, (upd d).cap.fp ι1 F x → d.cap.fp ι1 F x) := by
         intro d hd
         by_cases hdc : d.id = c.id
         · have : d = c := eq_of_id_eq hI.ids hd hcm hdc
           subst this
           simp only [upd, hdc, beq_self_eq_true, ite_true]
-          refine ⟨by simp, by simp, by simp [Cap.exclusive, hk, hrw, nb], fun x => ?_⟩
+          refine ⟨by simp, by simp [Cap.exclusive, hk, hrw, nb], fun x => ?_⟩
           simp [Cap.fp, Cap.regions, hk, BytesCap.region, nb]
         · simp [upd, hdc]
-      refine ⟨hI.facts, by simpa using hI.regs, hI.prot, ?_, ?_, ?_, ?_, ?_, by simpa using hI.sp,
-        by simpa using hI.live, hI.depth, ?_, hI.stackW, hI.spAl, hI.stackLe⟩
+      have hr := Generic.Typed.FpRefines.map hupd
+      have hother := hI.valid.store_apart (m' := m') hI.sep hcm hex fun x hx =>
+        writeLE_other _ _ _ _ _ (Nat.le_of_not_lt fun hlt => hx (by
+          have := hfp _ hlt; rwa [add_ofNat_sub] at this))
+      refine ⟨hI.facts, by simpa using hI.regs, hI.prot, ?_, hI.sep.refine hr, hI.stack.refine hr,
+        hI.perm.refine hr, Generic.Typed.nodup_map_ids (fun d hd => (hupd d hd).1) hI.ids,
+        by simpa using hI.sp, by simpa using hI.live, hI.depth, ?_, hI.stackW, hI.spAl, hI.stackLe⟩
       · intro d' hd'
         obtain ⟨d, hd, rfl⟩ := List.mem_map.1 hd'
         simp only [State.setPc_mem, State.setMem_mem]
@@ -160,24 +158,7 @@ theorem Fn.storeE_sound (hprot : ∀ x ∈ f.protectedVars, x < f.fresh) {S S' :
           exact storeFields_sound hI.hyps h0 h1 h2 hf hlo hhi hAt hal
             (fun t ht _ => STy.reg_hasInt hI.regs (hreg.trans ht))
         · simp only [upd, hdc, beq_iff_eq, ite_false]
-          exact Cap.valid_congr (hI.valid d hd) (fun x hx => (hout d hd hdc x hx).symm)
-      · intro c1 hc1 d1 hd1 hne hex1 x hx hy
-        obtain ⟨c0, hc0, rfl⟩ := List.mem_map.1 hc1
-        obtain ⟨d0, hd0, rfl⟩ := List.mem_map.1 hd1
-        obtain ⟨i1, -, e1, f1⟩ := hupd c0 hc0
-        obtain ⟨i2, -, -, f2⟩ := hupd d0 hd0
-        exact hI.sep c0 hc0 d0 hd0 (by rw [← i1, ← i2]; exact hne) (e1 ▸ hex1) x ((f1 x).1 hx) ((f2 x).1 hy)
-      · intro c1 hc1 x hx
-        obtain ⟨c0, hc0, rfl⟩ := List.mem_map.1 hc1
-        exact hI.stack c0 hc0 x (((hupd c0 hc0).2.2.2 x).1 hx)
-      · intro c1 hc1 x hx
-        obtain ⟨c0, hc0, rfl⟩ := List.mem_map.1 hc1
-        obtain ⟨-, -, e1, f1⟩ := hupd c0 hc0
-        obtain ⟨r1, r2⟩ := hI.perm c0 hc0 x ((f1 x).1 hx)
-        exact ⟨r1, fun h => r2 (e1 ▸ h)⟩
-      · have : (S1.caps.map upd).map (·.id) = S1.caps.map (·.id) := by
-          rw [List.map_map]; exact List.map_congr_left (fun d hd => (hupd d hd).1)
-        simp only; rw [this]; exact hI.ids
+          exact hother d hd hdc
       · -- slots are not in any capability, so the store leaves them alone
         intro p hp
         obtain ⟨h1, hb, h2⟩ := hI.slots p hp

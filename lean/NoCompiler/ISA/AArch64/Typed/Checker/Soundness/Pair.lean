@@ -7,57 +7,19 @@ Each word of the pair is a stack slot.
 namespace NoCompiler.A64
 open NoCompiler.Typed Arm64
 
-/-- The slots hold in memory `m`. -/
-def SlotsOk (f : Fn) (E : Env) (ι : Val) (m : Memory) (sl : List (Int × IExpr)) : Prop :=
-  ∀ p ∈ sl, -(f.sig.stack : Int) ≤ p.1 ∧ p.1 + 8 ≤ 0 ∧
-    HasInt ι (m.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)) p.2
-
 theorem RuleCtx.setMem {f : Fn} {E : Env} {P : Perm} {s : Arm64.State} {ι : Val}
     (C : RuleCtx f E P s ι) {m : Memory} (hm : MemMono s.mem m) : RuleCtx f E P (s.setMem m) ι :=
   ⟨C.struct, C.caps, C.perm, fun x hx => hm.canRead1 (C.mapped x hx), C.permW,
     fun x hx => hm.canWrite1 (C.mappedW x hx), C.spv, C.vv, C.spBound, C.stackW, C.capsStack, C.hP0, C.hP⟩
 
-/-- An 8-byte store at `w`, inside the stack, as `slotsAfter` says. -/
+/-- An 8-byte store at `w`, inside the stack, as `slotsAfter` says (M6: `slots_store`). -/
 theorem store8_slots {f : Fn} {E : Env} {P : Perm} {s : Arm64.State} {ι : Val}
     (C : RuleCtx f E P s ι) {S : Ty} {m : Memory} (hsl : SlotsOk f E ι m S.slots) {w : Word}
     (hlo : (reg E.s0 Reg.sp).toNat - f.sig.stack ≤ w.toNat)
     (hhi : w.toNat + 8 ≤ (reg E.s0 Reg.sp).toNat) {e : IExpr} (hw : (w.toNat : Int) = e.eval ι)
     {vopt : Option IExpr} {val : Word} (hv : ∀ v, vopt = some v → HasInt ι val v) :
-    SlotsOk f E ι (m.writeSized .X64 w val) (f.slotsAfter S e 8 vopt) := by
-  unfold Fn.slotsAfter Generic.Typed.Slots.after Generic.Typed.Slots.keep
-  cases hoff : f.offOf e with
-  | none => intro p hp; simp at hp
-  | some c =>
-    obtain ⟨x, hx, hev⟩ := offOf_sound hoff ι
-    have hspx := C.spv x hx
-    have hwc : (w.toNat : Int) = (reg E.s0 Reg.sp).toNat + c := by rw [hw, hev, hspx]
-    have hb := C.spBound
-    have haddr := slot_addr C hx (w := w) (c := c) (by rw [hw, hev])
-    have hkept : ∀ p ∈ S.slots.filter (fun p => decide (p.1 + 8 ≤ c) || decide (c + 8 ≤ p.1)),
-        -(f.sig.stack : Int) ≤ p.1 ∧ p.1 + 8 ≤ 0 ∧
-        HasInt ι ((m.writeSized .X64 w val).read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)) p.2 := by
-      intro p hp
-      simp only [List.mem_filter, Bool.or_eq_true, decide_eq_true_eq] at hp
-      obtain ⟨hp, hd⟩ := hp
-      obtain ⟨a1, a2, a3⟩ := hsl p hp
-      refine ⟨a1, a2, ?_⟩
-      obtain ⟨b1, b2, -⟩ := slot_byte C a1 a2
-      rw [read64_congr (fun i hi => read8_writeSized _ _ _ _ _ (fun j hj =>
-        ne_of_apart hi hj (by omega) (by have := w.isLt; simp [MemWidth.bytes] at hj ⊢; omega)
-          (by simp [MemWidth.bytes]; omega)))]
-      exact a3
-    cases vopt with
-    | none => exact hkept
-    | some v =>
-      intro p hp
-      simp only [↓reduceIte, List.mem_cons] at hp
-      rcases hp with rfl | hp
-      · refine ⟨by omega, by omega, ?_⟩
-        rw [← haddr]
-        show HasInt ι ((m.write64 w (val.truncate 64)).read64 w) v
-        rw [read64_write64]
-        simpa using hv v rfl
-      · exact hkept p hp
+    SlotsOk f E ι (m.writeSized .X64 w val) (f.slotsAfter S e 8 vopt) :=
+  slots_store C (by decide) hsl (sz := .X64) hw hlo hhi hv
 
 theorem exec_stp_eq {rt1 rt2 : Arm64.Reg} {addr : AddrMode} {s : Arm64.State}
     (hb : checkAddrSPAligned s addr = true)
@@ -173,7 +135,8 @@ theorem stp_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι :
       rw [hoff] at hp
       simp only [Generic.Typed.Slots.mem_keep] at hp
       obtain ⟨hp, hd⟩ := hp
-      obtain ⟨a1, a2, a3⟩ := h1.slots4 p hp
+      obtain ⟨a1, a2, -, a3⟩ := h1.slots4 p hp
+      replace a3 := slotVal4.mp a3
       refine ⟨a1, a2, ?_⟩
       obtain ⟨b1, b2, -⟩ := slot4_byte C0 a1 a2
       obtain ⟨x, hx, hev⟩ := offOf_sound hoff (setVal ι (f.freshAt S) (idxVal s addr))
@@ -190,7 +153,7 @@ theorem stp_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι :
         (by simp [MemWidth.bytes] at hj; omega) (by rw [e, bytes_shift]; rfl)),
       read8_writeSized _ .X64 (evalAddrMode s addr).1 _ x
         (fun j hj => hx j (by simp [MemWidth.bytes] at hj; omega))])
-  exact (h1.setMemSlots hmem hsl2 hsl4 hown).wb hq (ldrAddr_wb h1.dropFacts ha)
+  exact (h1.setMemSlots hmem hsl2 (Slots4Ok.of hsl4) hown).wb hq (ldrAddr_wb h1.dropFacts ha)
 
 theorem ldp_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val} {k : Nat}
     (C : RuleCtx f E P s ι) (h : Holds f E S s ι) (hpc : s.pc = f.pcOf k)
@@ -248,8 +211,10 @@ theorem ldp_sound {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι :
   have ha2 := slot_addr C0 hx2 (w := ea s addr + 8#64) (c := c2) (by
     rw [h8]; push_cast; rw [hwe]
     have := hev2; simp only [IExpr.eval_add, IExpr.eval_lit] at this; omega)
-  obtain ⟨-, -, hs1⟩ := h1.slots (c1, a) (lookup_mem hv1)
-  obtain ⟨-, -, hs2⟩ := h1.slots (c2, b) (lookup_mem hv2)
+  obtain ⟨-, -, -, hs1⟩ := h1.slots (c1, a) (lookup_mem hv1)
+  replace hs1 := slotVal8.mp hs1
+  obtain ⟨-, -, -, hs2⟩ := h1.slots (c2, b) (lookup_mem hv2)
+  replace hs2 := slotVal8.mp hs2
   rw [← ha1] at hs1
   rw [← ha2] at hs2
   cases hS2 : write (Fn.wbTy (S.addFacts ds) base wb) rt1 a <;> simp only [hS2, Option.bind_none,

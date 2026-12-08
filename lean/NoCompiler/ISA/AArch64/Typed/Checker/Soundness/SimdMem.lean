@@ -100,7 +100,8 @@ theorem vLoad_holds {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι
         obtain ⟨xs, hxs, hev⟩ := offOf_sound hoff ι
         obtain ⟨-, -, hwe, -⟩ := stackFor_sound C h hea hst
         have haddr := slot_addr C hxs (w := w) (c := c) (by rw [hwe, hev])
-        obtain ⟨-, -, hslot⟩ := h.slots (c, v) (lookup_mem hsl)
+        obtain ⟨-, -, -, hslot⟩ := h.slots (c, v) (lookup_mem hsl)
+        replace hslot := slotVal8.mp hslot
         rw [← haddr] at hslot
         have h2 : HasInt ι (s.mem.read64 w) (.var xv) :=
           hslot.congr' (by simpa using h.entEqMod C.sigOk C.caps heq)
@@ -118,33 +119,14 @@ theorem vLoad_holds {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι
     · cases hb
   · exact h.writeVRegM vt x
 
-/-- The 4-byte slots an 8-byte store in the stack misses keep their values. -/
+/-- The 4-byte slots an 8-byte store in the stack misses keep their values (M6: `slots_store`). -/
 theorem store8_slots4 {f : Fn} {E : Env} {P : Perm} {s : Arm64.State} {ι : Val}
-    (C : RuleCtx f E P s ι) {S : Ty} {m : Memory}
-    (hsl : ∀ p ∈ S.slots4, -(f.sig.stack : Int) ≤ p.1 ∧ p.1 + 4 ≤ 0 ∧
-      ((m.read32 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)).toNat : Int) % 2 ^ 32 = p.2.eval ι % 2 ^ 32)
-    {w : Word} (hhi : w.toNat + 8 ≤ (reg E.s0 Reg.sp).toNat) {e : IExpr}
+    (C : RuleCtx f E P s ι) {S : Ty} {m : Memory} (hsl : Slots4Ok f E ι m S.slots4) {w : Word}
+    (hlo : (reg E.s0 Reg.sp).toNat - f.sig.stack ≤ w.toNat)
+    (hhi : w.toNat + 8 ≤ (reg E.s0 Reg.sp).toNat) {e : IExpr}
     (hw : (w.toNat : Int) = e.eval ι) (val : Word) :
-    ∀ p ∈ f.slots4After S e 8 none, -(f.sig.stack : Int) ≤ p.1 ∧ p.1 + 4 ≤ 0 ∧
-      (((m.writeSized .X64 w val).read32 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)).toNat : Int) %
-        2 ^ 32 = p.2.eval ι % 2 ^ 32 := by
-  intro p hp
-  unfold Fn.slots4After Generic.Typed.Slots.after at hp
-  cases hoff : f.offOf e with
-  | none => rw [hoff] at hp; cases hp
-  | some c =>
-    rw [hoff] at hp
-    simp only [Generic.Typed.Slots.mem_keep] at hp
-    obtain ⟨hp, hd⟩ := hp
-    obtain ⟨a1, a2, a3⟩ := hsl p hp
-    refine ⟨a1, a2, ?_⟩
-    obtain ⟨b1, b2, -⟩ := slot4_byte C a1 a2
-    obtain ⟨x, hx, hev⟩ := offOf_sound hoff ι
-    have hwc : (w.toNat : Int) = (reg E.s0 Reg.sp).toNat + c := by rw [hw, hev, C.spv x hx]
-    rw [read32_congr (fun i hi => read8_writeSized _ _ _ _ _ (fun j hj =>
-        ne_of_apart (n := 8) hi (by simpa [MemWidth.bytes] using hj) (by omega)
-          (by have := w.isLt; omega) (by omega)))]
-    exact a3
+    Slots4Ok f E ι (m.writeSized .X64 w val) (f.slots4After S e 8 none) :=
+  slots_store C (by decide) hsl (sz := .X64) hw hlo hhi (vopt := none) (fun _ h => by cases h)
 
 /-- An 8-byte store in the stack as `Fn.dStore` says. -/
 theorem dStore_holds {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {ι : Val}
@@ -158,7 +140,7 @@ theorem dStore_holds {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} {�
   have hmem := h.mem.store hf (memMono_writeSized s.mem .X64 w val)
     (frame_writeSized _ _ _ _ (fun j hj => C.hP0 _ (hwr j (by simpa [MemWidth.bytes] using hj))))
   exact h.setMemSlots hmem (store8_slots C h.slots hlo hhi hwe hv)
-    (store8_slots4 C h.slots4 hhi hwe val)
+    (store8_slots4 C h.slots4 hlo hhi hwe val)
     (h.ownStore (w := w) (n := 8) (fun i hi => .inr (hreg i hi))
       (fun x hx => read8_writeSized _ _ _ _ _ (fun j hj => hx j (by simpa [MemWidth.bytes] using hj))))
 
@@ -266,19 +248,8 @@ theorem capStore_holds {f : Fn} {E : Env} {P : Perm} {S : Ty} {s : Arm64.State} 
   have hmem := h1.mem.store hf hmono (fun x hx => hkeep x (fun j hj e => hx (e ▸ C.hP0 _ (hP j hj))))
   have hstack : ∀ x, (Spec.stackRegion E.s0 f.sig.stack).mem x → m'.read8 x = s.mem.read8 x :=
     fun x hx => hkeep x (fun j hj e => hout j hj (e ▸ hx))
-  have hsl : ∀ p ∈ S.slots, -(f.sig.stack : Int) ≤ p.1 ∧ p.1 + 8 ≤ 0 ∧
-      HasInt ι (m'.read64 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)) p.2 := by
-    intro p hp
-    obtain ⟨a1, a2, a3⟩ := h1.slots p hp
-    obtain ⟨-, -, b3⟩ := slot_byte C a1 a2
-    exact ⟨a1, a2, by rw [read64_congr (fun i hi => hstack _ (b3 i hi))]; exact a3⟩
-  have hsl4 : ∀ p ∈ S.slots4, -(f.sig.stack : Int) ≤ p.1 ∧ p.1 + 4 ≤ 0 ∧
-      ((m'.read32 (reg E.s0 Reg.sp + BitVec.ofInt 64 p.1)).toNat : Int) % 2 ^ 32 =
-        p.2.eval ι % 2 ^ 32 := by
-    intro p hp
-    obtain ⟨a1, a2, a3⟩ := h1.slots4 p hp
-    obtain ⟨-, -, b3⟩ := slot4_byte C a1 a2
-    exact ⟨a1, a2, by rw [read32_congr (fun i hi => hstack _ (b3 i hi))]; exact a3⟩
+  have hsl := h1.slots.frame_congr (m' := fun a => m'.read8 a) C.spBound hstack
+  have hsl4 := h1.slots4.frame_congr (m' := fun a => m'.read8 a) C.spBound hstack
   exact h1.setMemSlots hmem hsl hsl4 (h1.ownStore (fun i hi => .inl (hin i hi)) hkeep)
 
 /-! ### `ld1`/`st1` (multiple structures, one to four whole registers) -/

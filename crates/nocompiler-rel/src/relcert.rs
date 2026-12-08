@@ -16,6 +16,9 @@
 //! outs a0                    result registers (default: prove's --outs)
 //! zone 16                    stack bytes below the entry sp not compared
 //! pre  a1 <u 2**61           an entry fact (over the entry registers)
+//! sep  a0, 8*a2, a1, 64      two byte ranges [a0, a0+8*a2) and [a1, a1+64) that do not overlap
+//!                            (or wrap): an entry fact, so a precondition of the theorem;
+//!                            loads then pass stores the ranges show they miss
 //! cut L .LBB0_1 R .LBB0_1    a cut: the left and right program points, each a label of its
 //!                            file (.Lxxx or a symbol), label+offset, or an address (0x...)
 //!   k 1 1                    visits that end a segment on each side (default 1 1)
@@ -1037,6 +1040,23 @@ pub fn cert_to_text(
     for f in &pres {
         out.push(format!("pre  {}", text(f, &none, 0)));
     }
+    if let Some(ls) = c.get("lemmas") {
+        for h in ls.list() {
+            let name = h.get("lem").ok_or("lemma without `lem`")?.name()?;
+            let args = h
+                .get("args")
+                .map(|a| {
+                    a.list()
+                        .iter()
+                        .map(tm_of_lean)
+                        .collect::<Result<Vec<_>, _>>()
+                })
+                .transpose()?
+                .unwrap_or_default();
+            let args: Vec<String> = args.iter().map(|t| text(t, &none, 0)).collect();
+            out.push(format!("use {name} {}", args.join(", ")));
+        }
+    }
     let cuts = c.get("cuts").map(|x| x.list().to_vec()).unwrap_or_default();
     for (k, cut) in cuts.iter().enumerate() {
         let names = BTreeMap::new();
@@ -1201,6 +1221,110 @@ fn side_ix(h: &str) -> usize {
     usize::from(h == "R")
 }
 
+/// The entry facts of `sep A, LA, B, LB`: `[A, A+LA)` and `[B, B+LB)` neither wrap nor overlap.
+/// Both no-wrap conditions are needed (the checker's disjointness query, `disjP` in
+/// `Rel/Certificate.lean`, asks that the accessed range's last byte does not wrap either). They
+/// are separate facts, so that the only disjunction is the order of the two ranges: the query
+/// splits on a path's disjunctions up to a small depth.
+/// The comma-separated parts of `rest`, commas inside parentheses kept.
+fn top_commas(rest: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let (mut depth, mut start) = (0i32, 0usize);
+    for (i, ch) in rest.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth == 0 => {
+                parts.push(rest[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(rest[start..].trim());
+    parts
+}
+
+fn sep_facts(rest: &str) -> Result<[String; 3], String> {
+    let parts = top_commas(rest);
+    let [a, la, b, lb] = parts[..] else {
+        return Err("sep A, LA, B, LB".into());
+    };
+    if parts.iter().any(|p| p.is_empty()) {
+        return Err("sep A, LA, B, LB".into());
+    }
+    let (ae, be) = (format!("({a}) + ({la})"), format!("({b}) + ({lb})"));
+    Ok([
+        format!("({a}) <=u {ae}"),
+        format!("({b}) <=u {be}"),
+        format!("{ae} <=u ({b}) || {be} <=u ({a})"),
+    ])
+}
+
+/// The nonlinear lemmas a `use` line may name (`NLemma`, `lean/NoCompiler/Rel/Symbolic/Lemma.lean`):
+/// the name, the number of terms, and the positions of the two constant bounds whose product
+/// must be below 2^64 (the lemma's no-overflow condition; Lean's `NLemma.bounds`).
+const LEMMAS: [(&str, usize, usize, usize, &str); 3] = [
+    (
+        "mulLe",
+        6,
+        4,
+        5,
+        "a, b, c, d, B, D: a <= b, c <= d, b <= B, d <= D => a*c <= b*d",
+    ),
+    (
+        "rowMajor",
+        6,
+        4,
+        5,
+        "a, b, c, d, B, D: a < b, c < d, b <= B, d <= D => a*d + c < b*d (no wrap)",
+    ),
+    (
+        "mulBound",
+        4,
+        2,
+        3,
+        "a, b, A, B: a <= A, b <= B => a*b <= A*B",
+    ),
+];
+
+/// A hint: `use NAME t1, t2, …` (a lemma of `LEMMAS` and its terms).
+fn use_hint(rest: &str, names: &BTreeMap<String, u64>) -> Result<(String, Vec<T>), String> {
+    let usage = || {
+        let ls: Vec<String> = LEMMAS
+            .iter()
+            .map(|l| format!("use {} {}", l.0, l.4))
+            .collect();
+        ls.join("; ")
+    };
+    let (name, args) = rest
+        .trim()
+        .split_once(char::is_whitespace)
+        .ok_or_else(usage)?;
+    let &(_, n, i, j, _) = LEMMAS
+        .iter()
+        .find(|l| l.0 == name)
+        .ok_or_else(|| format!("unknown lemma {name} ({})", usage()))?;
+    let ts = top_commas(args)
+        .iter()
+        .map(|a| parse_expr(a, names))
+        .collect::<Result<Vec<T>, _>>()?;
+    if ts.len() != n {
+        return Err(format!("{name} takes {n} terms ({})", usage()));
+    }
+    match (&ts[i], &ts[j]) {
+        (T::Lit(x), T::Lit(y)) if (*x as u128) * (*y as u128) < 1u128 << 64 => {}
+        _ => {
+            return Err(format!(
+                "{name}: the bounds (terms {} and {}) must be constants whose product is below 2^64",
+                i + 1,
+                j + 1
+            ));
+        }
+    }
+    Ok((name.to_string(), ts))
+}
+
 /// Text as a Lean `Cert` term. `outs`/`zone` are the defaults when the text has none.
 pub fn text_to_cert(
     src: &str,
@@ -1214,6 +1338,7 @@ pub fn text_to_cert(
     let mut entry_mem_r = 0u64;
     let mut entry_zone = 0u64;
     let mut pre: Vec<T> = Vec::new();
+    let mut lemmas: Vec<(String, Vec<T>)> = Vec::new();
     let mut cuts: Vec<Cut> = Vec::new();
     let mut names: BTreeMap<String, u64> = BTreeMap::new();
     let mut nxt = 200u64;
@@ -1251,6 +1376,18 @@ pub fn text_to_cert(
                 }
                 "pre" => {
                     pre.push(expr(rest, &names)?);
+                    return Ok(());
+                }
+                "sep" => {
+                    for f in sep_facts(rest)? {
+                        pre.push(expr(&f, &names)?);
+                    }
+                    return Ok(());
+                }
+                "use" => {
+                    // a lemma hint: global (sound wherever its premises are proved), with the
+                    // names of the cut it is written in
+                    lemmas.push(use_hint(rest, &names)?);
                     return Ok(());
                 }
                 "cut" => {
@@ -1465,6 +1602,20 @@ pub fn text_to_cert(
     } else {
         format!("{entry}entryZone := {entry_zone}, ")
     };
+    let entry = if lemmas.is_empty() {
+        entry
+    } else {
+        let hs: Vec<String> = lemmas
+            .iter()
+            .map(|(n, ts)| {
+                format!(
+                    "{{ lem := .{n}, args := {} }}",
+                    lst(ts.iter().map(|t| format!("({} : Tm)", lean(t))).collect())
+                )
+            })
+            .collect();
+        format!("{entry}lemmas := {}, ", lst(hs))
+    };
     Ok(format!(
         "{{ outs := {}, zone := {zone}, {entry}pre := {}, cuts := {} }}",
         lst(outs.iter().map(|o| o.to_string()).collect()),
@@ -1589,6 +1740,74 @@ mod tests {
         assert_eq!(parse_expr("2**64", &names).unwrap(), T::Lit(0));
         assert!(parse_expr("a0 $ a1", &names).is_err());
         assert!(parse_expr("foo + 1", &names).is_err());
+    }
+
+    #[test]
+    fn sep_is_an_entry_fact() {
+        let names = BTreeMap::new();
+        let with = text_to_cert("sep a0, 8*a2, a1, 64\n", None, None, None, None).unwrap();
+        let by_hand = text_to_cert(
+            "pre a0 <=u a0 + 8*a2\npre a1 <=u a1 + 64\npre a0 + 8*a2 <=u a1 || a1 + 64 <=u a0\n",
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(with, by_hand);
+        // with a cut: the fact is the cut's too (proved on arrival, assumed after)
+        let cut = text_to_cert(
+            "sep a0, 8, a1, 8\ncut L 0x1000 R 0x2000\n",
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        for f in sep_facts("a0, 8, a1, 8").unwrap() {
+            let fact = lean(&parse_expr(&f, &names).unwrap());
+            assert_eq!(cut.matches(&fact).count(), 2, "{cut}");
+        }
+        for bad in [
+            "sep a0, 8, a1",
+            "sep a0, 8, a1, 8, 9",
+            "sep a0, , a1, 8",
+            "sep a0 8 a1 8",
+        ] {
+            assert!(text_to_cert(bad, None, None, None, None).is_err(), "{bad}");
+        }
+        // commas inside calls are not separators
+        assert!(text_to_cert("sep max(a0, a1), 8, a2, 8\n", None, None, None, None).is_ok());
+    }
+
+    #[test]
+    fn use_is_a_lemma_hint() {
+        // a row-major index bound, written in a cut with its variable names
+        let src =
+            "cut L 0x1000 R 0x2000\n  vars p oc\n  use rowMajor p, a2, oc, a3, 2**16, 2**16\n";
+        let c = text_to_cert(src, None, None, None, None).unwrap();
+        assert!(
+            c.contains("lemmas := [{ lem := .rowMajor, args := ["),
+            "{c}"
+        );
+        // printed back as a `use` line, and the same certificate again
+        let back = cert_to_text(&c, None, None).unwrap();
+        assert!(back.contains("use rowMajor "), "{back}");
+        assert_eq!(text_to_cert(&back, None, None, None, None).unwrap(), c);
+        assert!(text_to_cert("use mulBound a0, a1, 256, 256\n", None, None, None, None).is_ok());
+        assert!(text_to_cert("use mulLe a0, a1, a2, a3, 8, 8\n", None, None, None, None).is_ok());
+        for bad in [
+            // unknown lemma, wrong number of terms
+            "use rowMajr a0, a1, a2, a3, 8, 8",
+            "use rowMajor a0, a1, a2, a3, 8",
+            "use mulBound a0, a1, 256",
+            // bounds not constants, or their product overflows
+            "use rowMajor a0, a1, a2, a3, a4, 8",
+            "use mulBound a0, a1, 2**32, 2**32",
+            "use rowMajor",
+        ] {
+            assert!(text_to_cert(bad, None, None, None, None).is_err(), "{bad}");
+        }
     }
 
     #[test]

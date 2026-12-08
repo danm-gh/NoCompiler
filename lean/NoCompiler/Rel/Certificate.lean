@@ -1,4 +1,5 @@
 import NoCompiler.Rel.Symbolic.Exec
+import NoCompiler.Rel.Symbolic.Lemma
 import NoCompiler.Typed.Checker.Lin
 
 /-
@@ -84,6 +85,9 @@ structure Cert where
   /-- Search for refutations the table does not have (off: they fail, the kernel searches
       nothing). -/
   search : Bool := true
+  /-- Nonlinear lemmas to use (Rel/Symbolic/Lemma.lean): when a condition is undecided, each
+      hint whose premises the path proves adds its conclusions. -/
+  lemmas : List Hint := []
   deriving Repr
 
 def entrySide (e : Word) : Side := ⟨some e, fun r => .var r, .mvar 0⟩
