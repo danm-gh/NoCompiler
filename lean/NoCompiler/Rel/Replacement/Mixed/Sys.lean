@@ -1,7 +1,7 @@
 import NoCompiler.Rel.Replacement.Mixed.Entry
 
 /-!
-Discharging **H-sys** of the table-free mixed replacement (docs/implementation/replacement-notes.md §7, §16).
+Discharging **H-sys** of the table-free mixed replacement (docs/specification/replacement.md).
 
 H-sys (`SysHypM`) asks that at a reached `ecall` the environment answers two states equal but for
 memory in `Z` (the replaced bytes) with states equal but for memory in `Z`. It splits into

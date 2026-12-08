@@ -1,4 +1,4 @@
-# reload_l without the re-read (docs/implementation/type-guided.md milestone 3).
+# reload_l without the re-read (docs/implementation/relational-checker.md milestone 3).
 #! expect reload_r: accept
 #: fn reload_r [δ, ρ, n]
 #:   in     x0: int(δ), x1: int(ρ), x2: int(n)

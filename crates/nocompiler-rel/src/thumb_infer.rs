@@ -1,5 +1,5 @@
 //! Bounded concrete samples for Thumb-2 (ARMv7-M) certificate proposals: the Rust counterpart
-//! of `Armv7em.Rel.infer` (docs/implementation/type-guided.md §8.7). The relational checker, not the trace
+//! of `Armv7em.Rel.infer` (docs/implementation/relational-checker.md). The relational checker, not the trace
 //! interpreter, decides every obligation. The same scheme as `a64_infer.rs`: loop heads from the
 //! control flow (mixed 16/32-bit instructions), concrete runs of both sides from the same entry
 //! state, and `infer::loop_candidates` for the cuts.

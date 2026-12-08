@@ -25,7 +25,7 @@ region's 12 goals) and `native_decide`'s (the region's checks; benchmarks/optimi
 - the images, the fetches outside the region, the initial states (`Person.L4FastImg`, as
   `Person.Orig`).
 
-Hypotheses (docs/implementation/replacement-notes.md §10, §14), all on the original's run from its
+Hypotheses (docs/specification/replacement.md), all on the original's run from its
 initial state `s0`:
 - the two dead-map scans (`hdead`, `hin`): checked by the tool;
 - H-safe, H-term (`hsafe`, `hterm`): original-program obligations;

@@ -1,5 +1,5 @@
 ; The goals of the path checker on person's requant, GCC's code against the fast 76-byte candidate
-; (docs/implementation/relational-checker.md, "Goals proved by hand"):
+; (docs/implementation/relational-checker.md, "Hand-supplied lemmas and goals"):
 ;   nocompiler-rel prove requant_orig_ranges.s:rq ../requant_fast.s:rq --outs a0 --zone 0 \
 ;     --sext a0,a1,a2 --lemmas requant_fast.lem [--kernel]
 ; The run without this file collects them (--goal-rounds 6; goal_8 … goal_11 in a further run with --goal-rounds 10). Each is proved in Lean with standard

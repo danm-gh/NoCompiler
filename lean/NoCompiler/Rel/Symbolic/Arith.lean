@@ -2228,14 +2228,14 @@ theorem decArithWith_sound {ref : List (Tm × Bool) → Bool} (href : RefSound r
 
 theorem decArith_sound : DecSound decArith := decArithWith_sound refutes_sound'
 
-/-! ## Goals proved by hand
+/-! ## Hand-supplied lemmas and goals
 
 A goal the checker cannot decide, or decides too slowly, is a list of literals: the path and the
 condition, with the polarity the check needs (`(c, false) :: P` when it needs `c` true). A Lean
 proof that no environment satisfies them (`HandGoal`) settles the condition before the search is
 asked; an entry also settles any path that contains its literals, and each query of the search
 (`ref`) that contains them. `prove` writes the goals it could not decide as such statements, with
-`sorry` slots (docs/implementation/relational-checker.md, "Goals proved by hand"). -/
+`sorry` slots (docs/implementation/relational-checker.md, "Hand-supplied lemmas and goals"). -/
 
 /-- No environment satisfies the literals. -/
 abbrev HandGoal (e : List (Tm × Bool)) : Prop := ∀ ρ : Env, (∀ q ∈ e, q.1.B ρ = q.2) → False

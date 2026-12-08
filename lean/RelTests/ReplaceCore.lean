@@ -1,7 +1,7 @@
 import NoCompiler.Core.RelComposition
 
 /-!
-Tests of the abstract composition (`Core.RelSim`, docs/implementation/replacement-notes.md §5.3) on a toy machine.
+Tests of the abstract composition (`Core.RelSim`, docs/specification/replacement.md) on a toy machine.
 
 A state has a pc and two registers. A program is a step function; the machine is running while
 `pc < 100`. The replaced region is `pc < 2`; pc 2 is shared code.

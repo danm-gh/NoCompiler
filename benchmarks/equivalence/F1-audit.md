@@ -7,7 +7,7 @@ measurements. Paths are relative to the repository root; `Rel/…` means `lean/N
 `A64/Rel/…` means `lean/NoCompiler/A64/Rel/…`, `rel/src/…` means `crates/nocompiler-rel/src/…`.
 
 Sources read: `docs/paper/nocompiler-equivalence-paper.tex` (pinned to `a5e2f9b`),
-`docs/specification/equivalence.md`, `docs/implementation/isa/armv7em.md`, the Lean checkers and soundness theorems
+`docs/specification/equivalence.md`, `docs/implementation/isa.md`, the Lean checkers and soundness theorems
 (`Rel/*`, `Rel/Gen/*`, `A64/Rel/*`, `Armv7em/Rel/*`), the Rust crate `crates/nocompiler-rel`,
 and its test scripts. "Read" means stated in code or docs; "inferred" marks a conclusion drawn
 from reading code.

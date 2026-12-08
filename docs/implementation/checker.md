@@ -1,253 +1,65 @@
 # The type checkers
 
-The **Rust checker** (`crates/nocompiler-typed`) reads assembly, infers the state type at
-every instruction and exports it. The **Lean checker** (`lean/NoCompiler/Typed/Check.lean`)
-re-checks the decoded words of the linked image against that export and is proved sound.
-A function the Rust checker accepts is `checked` in the ledger, which trusts the Rust checker;
-it is `proved` only when the Lean theorem holds with the standard axioms.
+Memory safety of typed assembly is established by two checkers that do the same job with different trust. The **Rust checker** reads assembly, infers a state type at every instruction and reports a verdict quickly. The **Lean checker** re-checks the decoded words of the linked image against that state-type record and is proved sound, so its acceptance is a theorem. A function the Rust checker alone accepts is `checked` (trusts the Rust code); it is `proved` only when the Lean theorem is built and its axioms pass the audit of the selected proof mode ([trust.md](../trust.md)). What a signature means is in [memory-safety.md](../specification/memory-safety.md); the annotation language is in [syntax.md](../reference/syntax.md).
 
-## The Rust checker
-
-```
-FILE.s ──asm.rs──▶ functions, labels, annotations, data symbols
-        ──sig.rs──▶ signatures with numbered variables
-        ──check.rs─▶ per safe function: structure (S1–S5), one pass of the typing rules
-        ──object.rs▶ (optional) the assembled object's words and data = what was checked
-        ──ledger.rs / export.rs ▶ JSON ledger; Lean/JSON export for the Lean checker
-
-nocompiler-typed check FILE.s [--target riscv64|aarch64] [--object FILE.o] [--ledger L.json]
-    [--export-lean X.lean] [--export-json X.json] [--image a.out [--prove [--certs] [--lean-dir D]]]
-    [--states] [--loops natural|interval]
-nocompiler-typed link A.s B.s … [--image L.elf --prove [--export-lean X.lean] [--lean-dir D]]
+```mermaid
+flowchart LR
+  S["typed assembly (.s with #: lines)"] --> R["Rust checker"]
+  R -->|verdict| C["checked (trusts Rust)"]
+  R -->|"export: signatures, point types, certificates (hints)"| L["Lean checker Fn.check / Prog.check"]
+  E["linked ELF: code words, symbol addresses"] --> L
+  L -->|"evaluated: native_decide or kernel"| T["check = true"]
+  T -->|"Fn.check_sound / Prog.check_sound"| M["Meets c D entry T σ (proved)"]
 ```
 
-`check` exits 0 iff every safe function passes; `link` checks a whole program. The pass
-(check.rs):
+## What a check is
 
-- **Structure.** S1: the instruction set is what `isa.rs` (a copy of `Isa.lean`'s) parses; the
-  only indirect jump is `jalr zero, 0(ra)`; branches stay in the function; calls go to
-  functions with signatures. Loops: back edges go to `inv` labels, the CFG is reducible,
-  and a loop-contiguous order τ is checked and exported (`--loops interval`: nested address
-  intervals instead). S3: `sp` moves only by the declared frame size. S4: `frame` clauses are
-  checked with the signature. S5: no call cycle among safe functions.
-- **State type** (D6): each register has an index expression (a fresh variable for `int`);
-  facts Ψ; slots Φ; capabilities with identities, guards and fields; frame depth.
-  Capability validity facts (D2: `0 ≤ b`, `0 ≤ n`, `b + n ≤ 2^64`, field positions) are added
-  to every query.
-- **Order.** Points are visited in τ. A point's type is the join of its forward in-edges,
-  or, at an `inv`/`join` label, the annotation, against which every in-edge is checked
-  (D7, `subtype`). Back edges are checked against the head with the edge's instantiation θ
-  and the measure. Loop-head fields and slots the body breaks are dropped by re-running.
-- **Queries.** Every side condition is `Ψ ⊢ goal`, decided by `presburger.rs` (lazy DNF and
-  the Omega test over checked `i128`; overflow or budget exhaustion means "not proved").
-  Syntactically equal expressions skip the solver.
+A function is checked in one pass over its instructions in a loop-contiguous order. The state type at each point records: an index expression for each register (a fresh variable for an unknown `int`), Presburger facts over the index variables, stack slots, held capabilities with their identities, guards and known fields, and the frame depth. Capability validity (`0 ≤ base`, `0 ≤ len`, `base + len ≤ 2^w`, field positions) is assumed in every query.
 
-### Rules and their soundness proofs
+- **Structure.** Only the supported instructions occur; the only indirect jump is the return (or a register call whose target is provably one of a listed set); branches stay in the function; calls go to functions with signatures; back edges go to `inv` labels and the control-flow graph is reducible; `sp` moves only by the declared frame; there is no call cycle among safe functions.
+- **Joins and loops.** A point's type is the join of its forward in-edges, or, at an annotated `inv`/`join` label, the annotation, which every in-edge must entail (subtyping). A back edge is checked against the loop head under the edge's substitution, and its measure must decrease; `partial` functions skip the measure.
+- **Side conditions.** Every obligation is an entailment `facts ⊢ goal` in Presburger arithmetic, decided by the Omega test (Rust) or checked from a cutting-plane certificate (Lean). Running out of budget means "not proved", never "proved".
+- **Memory.** A load or store must lie inside a held capability (writable for a store) or the current stack frame, with the required alignment. A store drops the fields it overlaps; fields of other capabilities survive because writable capabilities are separated.
+- **Calls.** A callee's `borrow`/`take` clauses are lent from held capabilities (a `take` removes them; fields must match); after the call the caller keeps what was not lent for writing, restores borrowed capabilities with the callee's exit fields, and gains what the callee gives. `give` at return must be covered by distinct held exclusive capabilities.
+- **System calls.** The number register must be a known constant (`write`, `read`, `exit`, `exit_group`); the buffer must be covered by a held capability (writable for `read`); the result is a fresh value related as the environment model says.
+- **Static data.** In a linked image each data symbol becomes a read-only borrow with its linked address as an entry fact, so `auipc`/`adrp`-formed addresses meet the data capability. Writable symbols must be lent explicitly.
+- **Tokens and heap.** Opaque tokens are borrowed unguarded and returned at depth 0; a `heap` capability is a live unit of the heap token, lent only whole, and other heap blocks survive a call.
 
-| Rule (check.rs) | Lean soundness |
-| --- | --- |
-| arithmetic, `urep`/`srep`, bit operations | `Fn.arith_sound`, `Sound/ArithExt.lean` |
-| branches, contradictory edges dropped | `Fn.branch_sound` |
-| `find_cap`, `load`, `store`, fields | `Fn.loadE_sound`, `Fn.storeE_sound` |
-| `frame_move`, slots | `Sound/Frame.lean` |
-| `apply_call`, `match_caps`, `check_rw_disjoint`, exit fields, give/take | `Sound/Call.lean` |
-| `ecall` with `syscall_sig` | `Sound/Ecall.lean` |
-| `ret`, `tail_call` | `Fn.retOk_sound`, `Fn.tail_step` |
-| `subtype` (D7), `build_point`, `back_edge`, measures | `Inv.sub`, `Sound/Rank.lean` |
-| static data: implicit `ro` capabilities, `auipc`/`%pcrel_lo` | linked image, `Fn.pinned` |
+Edges to untyped points are accepted only when the source facts are contradictory.
 
-In the Lean checker, every instruction except calls, returns, tail calls, `ecall` and loads
-into `x0` is checked by interpreting its shared lowering (`RV64.Lower.isa`, `Typed/CtlFlow.lean`)
-with `Generic.Transfer`. The step's execution, access permissions and successor come from the
-lowering's correspondence (`Typed/Sound/CtlFlow.lean`); the rules above give each transfer's type.
+## The Lean checker and its soundness
 
-After a call both checkers keep a held field proved disjoint from every write loan, and
-install the field maps of unconditional borrow postconditions at a constant nonnegative
-offset inside the held capability (earlier clauses win). For register calls under
-`--image … --prove`, the frontend tracks up to eight base words per register, each resolving
-to one annotated linked symbol, and lists all candidates in the callee table.
-
-## The Lean checker
-
-`Fn.check` runs on the decoded code image (`Code`, the `.text` words). `Sound/` proves:
+`Fn.check` runs on the decoded code image (the `.text` words), not on the assembly. Each instruction except calls, returns, tail calls and system calls is checked by lowering it to the shared micro-operations and interpreting them with the generic transfer ([soundness.md](soundness.md)); the instruction's execution, its accesses and its successor come from the lowering's correspondence theorem. The soundness theorem:
 
 ```lean
-theorem NoCompiler.Typed.Fn.check_sound (f : Fn) (c : Code) (T : TokEnv) (h : f.check c = true)
+theorem Fn.check_sound (f : Fn) (c : Code) (T : TokEnv) (h : f.check c = true)
     {D : Dom} (hDf : ∀ k < f.size, D.mem (f.pcOf k))
     (hcall : ∀ p ∈ f.callees, aligned p.1 4 ∧ ∃ Dg, Meets c Dg p.1 T p.2 ∧ Dg.sub D ∧
       ∀ j < f.size, ¬ Dg.mem (f.pcOf j)) :
     Meets c D f.entry T f.sig
 ```
 
-`D` holds the function's code and its callees' domains (leaf case: `Fn.check_sound_leaf`).
-**Theorem D** (`Prog.lean`, `Sound/Prog.lean`): `Prog.check c E fs` checks `fs` callee-first,
-with external functions `E`; `Prog.check_sound` says that if every function in `E` meets its
-signature, so does every function in `fs`. `Prog.check_sound_closed` is the case `E = []`.
+`D` holds the function's code and its callees' domains; each callee is assumed to meet its own signature. **Theorem D** composes a program: `Prog.check c E fs` checks the functions callee-first with external functions `E`, and `Prog.check_sound` says that if every external meets its signature, every checked function meets its own. `Prog.check_sound_closed` is the case without externals. `partial` functions get the partial meaning (`MeetsP` / `MeetsFP`) from `check_soundP`; theorem D composes total functions only. `VerifiedImg.hw` carries `Meets` to the hardware step when the image is loaded and writable memory does not overlap the code ([memory-safety.md](../specification/memory-safety.md)). AArch64 and ARMv7E-M have the same theorems over their own machines ([isa.md](isa.md)).
 
-`Meets` is ⟦σ⟧, total (`Sem.lean`): from every entry satisfying the signature, every run
-stays in the function, never faults, accesses only the signature's capabilities and its stack
-(byte by byte), terminates, and returns with sp, gp, tp, s0–s11 and ra as on entry, the `out`
-registers and exit constraint established, and the borrowed capabilities back with their exit
-fields. `partial` functions get `MeetsP` (`SemPartial.lean`) from `Fn.check_soundP`;
-theorem D admits total functions only. `VerifiedImg.hw` (`Adequacy.lean`) carries `Meets` to
-the machine when the image is loaded and writable memory does not overlap the code.
+### What is trusted
 
-### Trust base
+- **Trusted:** the machine model and its step relation, `Spec`/`VerifiedImg`, the type language and its meaning ⟦σ⟧, and the Lean kernel (plus the Lean compiler in the default native mode).
+- **Not trusted:** everything given besides the image. The `Fn` record carries the signature (the claim), loops with measures and the state type of every point. A wrong record makes the check fail, never yields a false theorem. Entailments come from an untrusted search whose certificates are checked (`Query.check_sound`); every shortcut the checker takes (normal-form matching, folding, case splits) has its own soundness lemma.
 
-- **Trusted:** the machine model and `Step`, `Spec`/`VerifiedImg`, `Typed/Lang.lean`,
-  `Typed/Sem.lean`. Axioms: `propext`, `Classical.choice`, `Quot.sound`.
-- **Not trusted:** everything given besides the image. `Fn` carries the signature (the
-  claim), loops with measures, and the record of state types per instruction (D8). A wrong
-  record makes the check fail, never yields a false theorem. Entailments come from an
-  untrusted search (`Search.lean`) whose cutting-plane certificates are checked
-  (`Query.check_sound`); the shortcuts of `STy.ent` (normal-form matching, folding, case
-  splits) each have a soundness lemma in `Sound/Inv.lean`.
+## From Rust to Lean
 
-### Scope
+The Rust checker exports what it inferred as Lean definitions: one `Sig` per signature, one state type per reached instruction, one `Fn` per accepted safe function, and the substitution for every edge into an annotated point. Variables are numbered canonically (a signature's parameters, then its `out` variables, then the function's other variables), so the same signature text gives the same `Sig` in every file and declarations in one file match definitions in another by equality. Everything except the code image is a hint.
 
-The Lean checker accepts the following and rejects everything else.
-
-- **Frames** (Lemma 7): prologue `addi sp, sp, -F`, address-taken ranges as `rw`
-  capabilities, 8-byte save slots, epilogue.
-- **Calls** (Lemma 8): `jal ra, f`; `call f` = `auipc` + `jalr ra` (`auipc` has its exact
-  value in the image); `tail f` at depth 0 with the entry's `ra`; other `jalr` calls whose
-  target is provably one of the callee table's (`Fn.callReg_step`). Callee `borrow`/`take`
-  clauses are lent from held capabilities (`take` removes them); clause fields must match
-  held ones (`Fn.fieldsLent`). Each own `give` must be covered at return by a distinct
-  held exclusive capability.
-- **Syscalls** (Lemma 9, `Ecall.lean`): `a7` a known constant; `exit`/`exit_group` end the run;
-  `write`/`read` need a held capability covering the buffer (`rw` for `read`); `a0` is fresh,
-  related as in `Env.lean`.
-- **Static data**: on the linked image, each data symbol is a `borrow` clause with
-  `ℓ_sym = address` in the entry constraint; calls instantiate it from that equation.
-- **Arithmetic**: comparisons, min/max, `.uw` forms, division and remainder by
-  constants and positive divisors, shifts, masks, single bits, disjoint `or`/`xor`, 0/1 bit
-  tables, bit counts; xor then mask gives `x = 0 ⇔ 2^k ∣ a − b` (`Fn.xorZeroFact`).
-- **Tokens:** borrowed unguarded, returned at depth 0, lent to a callee clause naming them,
-  given by a callee only under a fresh name (`Fn.tokHeldOk`).
-- **Heap**: a `heap` capability is a live unit of the `Heap` token, lent only whole
-  (`Fn.callHeldOk`); other heap blocks survive a call (`Fn.unitFrame_call`).
-- **Edges to untyped points** are accepted only when the source facts entail `ff`.
-
-## Export from Rust to Lean
-
-`check FILE.s --export-lean X.lean` writes module `NoCompiler.Typed.Export.<stem>`;
-`--export-json X.json` writes the same content plus slots, frames and queries
-(`format: "nocompiler-typed export v0"`, large integers as strings). Everything except the
-code image is a hint the Lean checker re-checks. Variables are numbers, numbered
-canonically: a signature's parameters first, then its `out` variables, then the function's
-other variables, so the same signature text gives the same `Sig` in every file.
-
-- `sig_<name> : Sig` for every signature (safe, unsafe, extern). `pre`/`post` are clause
-  conjunctions; `borrow[i].outFields` are the exit fields. Each signature also carries the
-  data symbols its function uses: address variable ℓ_sym with range and alignment facts, and
-  a `borrow ℓ_sym ↦ bytes[size] ro` clause per read-only symbol. Writable symbols are lent
-  explicitly (`@sym`). Partial signatures have `isPartial := true`.
-- `ty_<fn>_<w> : STy` per reached word: registers, facts Ψ (capability validity facts
-  omitted), capabilities with identity and `origin`, `slots`, `depth`.
-- `fn_<name> : Fn` for every safe function the Rust checker accepted: `entry`, `size` (words),
-  `regVar` (entry variables of `ra`, `sp`, `gp`, `tp`, `s0`–`s11`), `loops` (head, last in τ,
-  `inv` variables, measure; ordered by head position), `tau`, `types := [(w, ty_<fn>_w), …]`,
-  `fresh`, `frame`, `callees := [(addr, sig_<g>)]`, `xorBits`.
-- `theta_<name>`: θ for every edge into an `inv`/`join` point.
-- Where `x = a xor b` and its operands are live, the record adds `2^k ∣ x ⇔ 2^k ∣ a − b`
-  for each mask width in `xorBits` (not used in the Rust checker's own queries).
-
-Without `--image`, `entry` is a section offset and only same-section callees are listed;
-the Lean checker rejects any other call.
-
-### Linked image
-
-`--image a.out` reads the linked ELF's symbol table:
-
-- `entry` and `callees` use linked addresses, across files;
-- `ℓ_sym = address` is added to every signature's `pre`, and ℓ_sym is replaced by its address
-  in the point types, so `auipc`'s literal meets the data capability;
-- each `auipc`/`%pcrel_lo` pair gets the linker's value; symbols absent from the table (such
-  as `.LCPI0_0`) get the address the two words compute;
-- the second word of a `call`/`tail` pair gets a type with the temporary holding the target;
-- `def prog : List Fn` lists the functions callee-first (S5).
-
-With `--prove`, for a closed program the module also gets `def code` (the linked words),
-`chk_<f> : fn_<f>.check code = true`, `prog_checked : Prog.check code [] prog = true` (all
-by `decide +kernel`) and `prog_meets` from `Prog.check_sound_closed`. The tool compiles it
-with `lake env lean` (in `--lean-dir`, `$NOCOMPILER_LEAN_DIR` or `lean/`) and reads
-`#print axioms prog_meets`; only with the standard axioms does the ledger say `proved`.
-A function that calls a declared-only function gets `def ext : Env` and
-`prog_meets_rel`, which assumes the externals meet their signatures; the ledger then says
-`proved_assuming` and lists them. Programs with a partial function are not proved.
+Without a linked image only same-section calls can be resolved and the Lean checker rejects any other call. With the linked ELF, entries and callees use linked addresses across files, each data symbol's address becomes an entry fact, each `auipc`/`%pcrel_lo` pair gets the linker's value, and the program is listed callee-first. For a closed program the generated module then proves `prog_meets` from `Prog.check_sound_closed`; a program calling declared-only functions gets `prog_meets_rel`, which assumes the externals meet their signatures (`proved_assuming`). Several files linked into one image are proved as one program.
 
 ### Certificates
 
-`decide +kernel` on `Fn.check` would run the Presburger search in the kernel. The record can
-instead carry the search's results:
-
-- `STy.certs : CertMode` per point (`Fn.entryCerts` for the entry).
-- `.search` runs the search; `.log` also prints passing certificates (`CERT`), split paths
-  (`SPLIT`) and attempted entailments (`ENT`) to stderr (compiled evaluation only).
-- `.table t splits oks`: no search. An entailment holds iff an entry
-  `(goal, n, keep, certs)` with an equal goal and `n` hypotheses passes `Query.check` on the
-  hypotheses selected by `keep`. Case splits follow only the recorded paths in `splits`
-  (`splitPath`), and `STy.ent` is attempted only for goals in `oks`; all else is false.
-- `minimizeHyps` and `pruneCert` shrink hypotheses and certificates when recorded.
-
-`decideQ_sound` covers every mode, so `Fn.check_sound` is unchanged. `--prove --certs` records
-the tables (`certgen.rs`, compiled `lake lean`) and writes `X.lean.certs.lean`: `fnc_<f>`
-(same signature and code as `fn_<f>`), one kernel theorem per point joined by
-`Fn.check_of_parts`, and `prog_meets` for `progc`. `lean/scripts/certgen.py` does the same.
-
-### Linked programs
-
-`nocompiler-typed link A.s B.s … --image L.elf --prove [--export-lean X.lean]` builds one
-module for the whole linked program (`export::to_lean_linked`): each file's record in its own
-namespace, `def code` from the linked `.text`, `def prog` with every function callee-first
-across files, then certificates, `prog_checked` and `prog_meets`. A callee declared in one
-file and defined in another is a single `Prog.check` entry; `Prog.callsOk` compares the two
-signature copies by `=`, which canonical numbering makes equal. `link` refuses when a file is
-rejected, a callee is defined nowhere, or the calls form a cycle.
-
-## Tests
-
-| test | what it checks |
-| --- | --- |
-| `cargo test -p nocompiler-typed --lib` | the solver against brute force on random small systems; parser; encoder against llvm-mc |
-| `tests/corpus.rs` | every `tests/typed/corpus/**/*.s` gets its `#! expect` verdict and rule |
-| `tests/object.rs` | clang's assembly of every corpus file equals the checked instructions and data |
-| `tests/exec.rs` | every accepted function runs 300× on an interpreter enforcing the signature's permissions from random valid states, without faults; the same interpreter faults on known rejected functions |
-| `tests/link.rs` | `link`: S5 across files, declarations against definitions |
-| `lean/scripts/corpus.py` | the Lean checker on the exported corpus; both checkers must agree on every case |
-| `lean/TypedTests/` | Lean-side rule tests (`Frame`, `Ecall`, `Static`, `ArithExt`, `Sum` with broken variants) |
-| `benchmarks/memory-safety/c-toy/check.sh`, `benchmarks/memory-safety/musl-rv64/check.sh` | trial files against objects compiled from C, run under qemu |
-| [`benchmarks/memory-safety/relibc-rv64/`](../../benchmarks/memory-safety/relibc-rv64/README.md) | musl contracts on Redox relibc (Rust) RV64 code: pinned build, image hashes, closed Lean proofs |
-
-### Replaying certificate chunks
-
-`safe check program.s --prove --certs --export-lean Record.lean --image program.elf`
-emits `Record.lean.certs.lean` with individual instruction checks and
-named chunks of up to 16 checks. The final theorem joins the chunk theorems
-without evaluating the instruction checks again. The AArch64 certificate
-record references one named, certificate-bearing type per point from an
-indexed array. Both the instruction check and edges to that point use the
-same entry.
-
-For a large certificate file, use the replay script to check the chunks in
-separate Lean processes.
+Running the Presburger search inside the proof would be slow, so the record can instead carry its results: per point, a table of entailments with the hypotheses to keep and a cutting-plane certificate, plus the case-split paths that were taken. The Lean checker then searches nothing: an entailment holds iff its table entry passes the certificate checker on the selected hypotheses, and everything else is false. Soundness (`decideQ_sound`) covers every mode, so `Fn.check_sound` is unchanged. With certificates the proof is split into one theorem per point (or chunks of points) joined by `Fn.check_of_parts`; large files can be replayed chunk by chunk in separate Lean processes:
 
 ```sh
 python3 lean/scripts/replay_cert_chunks.py Record.lean.certs.lean replay
 ```
 
-The script compiles the shared record once, compiles each chunk against that
-record, then checks the final theorem against the resulting modules. Use a
-fresh output directory for each replay. With `--emit-only`, the script writes
-the modules for an external scheduler. Compile `ProofRecord` first, then the
-independent `ProofPart*` modules, and finally `ProofReplay`, with the output
-directory on `LEAN_PATH`.
+## How the checkers are tested
 
-## RV64 partial proofs
-
-`safe check --image FILE.elf --export-lean OUT.lean --prove` can export an audited
-`Typed.MeetsP` theorem for each accepted `partial` leaf function. `--certs` uses
-recorded certificates. Partial functions with calls and batches mixing accepted
-total and partial functions are currently blocked. See [verification results](../reference/cli.md#output)
-and [the model assumptions](../trust.md#rv64-partial-correctness).
+The Rust Presburger procedure is tested against brute force; every typed corpus program must get its expected verdict and rule from both checkers; the assembled object must contain exactly the checked instructions and data; and every accepted function is run many times from random valid states on an interpreter that enforces the signature's permissions, which must never fault. Benchmarks check annotated C library code (musl, Redox relibc) against compiled objects under QEMU and with closed Lean proofs.

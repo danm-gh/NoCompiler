@@ -1,7 +1,7 @@
 import NoCompiler.Rel.Replacement.Mixed.Cfi
 
 /-!
-Discharging **H-entry** of the table-free mixed replacement (docs/implementation/replacement-notes.md §13, §16) by
+Discharging **H-entry** of the table-free mixed replacement (docs/specification/replacement.md) by
 checks over the original's image.
 
 H-entry (`EntryHypM`) asks, at every reached entry of the replaced region `D` (entry `e`): `sp`

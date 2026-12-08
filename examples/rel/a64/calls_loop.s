@@ -1,4 +1,4 @@
-// Calls run as part of the function (docs/implementation/type-guided.md §3.4, level 0); AArch64 twin of
+// Calls run as part of the function (docs/implementation/relational-checker.md, level 0); AArch64 twin of
 // examples/rel/calls_loop.s. call_bad adds 1 twice.
 //   nocompiler-rel prove examples/rel/a64/calls_loop.s:call_l examples/rel/a64/calls_loop.s:call_r --outs x0 --zone 16 --infer rust \
 //     --pre "16 <=u sp" --pre "x1 <=u 64" --pre "x0 <u x0 + 512" --pre "x0 + 512 <=u sp - 16"

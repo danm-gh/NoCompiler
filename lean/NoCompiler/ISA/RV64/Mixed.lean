@@ -4,7 +4,7 @@ import NoCompiler.Rel.Composition.CallProof
 operations and bit transfers, the A extension's LR/SC/AMO, and an unspecified deterministic step
 for the instructions it does not model (`Operation.unmodeled`, `unmodeledClass`). The existing
 typed checker uses the base model. The modelling choices and their reasons are in
-docs/implementation/isa/rv64.md. -/
+docs/implementation/isa.md. -/
 namespace NoCompiler.Rel.RV64Mixed
 
 /-- The read-modify-write operation of an AMO. -/
@@ -247,7 +247,7 @@ structure State where
 
 /-- The step of an `unmodeled` instruction on the integer registers (as `State.reg` reads them),
     the floating-point registers and `fcsr`. Deterministic, and nothing else about it is
-    assumed (docs/implementation/isa/rv64.md). -/
+    assumed (docs/implementation/isa.md). -/
 opaque unmodeledStep (raw : Width × BitVec 32) (regs fp : Reg → Word) (fcsr : Word) :
     (Reg → Word) × (Reg → Word) × Word
 

@@ -1,4 +1,4 @@
-# sumalign_r without `8 ∣ ρ` (negative control for sumalign_noalign_l, docs/implementation/type-guided.md).
+# sumalign_r without `8 ∣ ρ` (negative control for sumalign_noalign_l, docs/implementation/relational-checker.md).
 #! expect sumalign_noalign_r: accept
 #: fn sumalign_noalign_r [ρ, n]
 #:   in     x0: int(ρ), x1: int(n)

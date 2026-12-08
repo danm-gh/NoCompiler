@@ -1,6 +1,6 @@
 /-
 nocompiler instruction set: RV64IM + Zba + Zbb in user mode, without the C
-extension (docs/specification/README.md), as an abstract syntax with a decoder from the
+extension (docs/README.md), as an abstract syntax with a decoder from the
 32-bit instruction word and an encoder back.
 
 The decoder is part of the trusted base: it is what turns the bytes of a

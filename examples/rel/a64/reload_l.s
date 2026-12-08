@@ -1,5 +1,5 @@
 # d[i] = s[i]; acc += s[i] re-read after the store (equal to the value stored only because the
-# two buffers are disjoint: the typed capabilities say so, docs/implementation/type-guided.md milestone 3).
+# two buffers are disjoint: the typed capabilities say so, docs/implementation/relational-checker.md milestone 3).
 #! expect reload_l: accept
 #: fn reload_l [δ, ρ, n]
 #:   in     x0: int(δ), x1: int(ρ), x2: int(n)

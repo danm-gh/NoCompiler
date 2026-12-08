@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# caller.elf, caller2.elf: static RV64 ET_EXEC for `nocompiler verify caller.elf:inc3 CAND.s` (docs/implementation/replacement-notes.md §18).
+# caller.elf, caller2.elf: static RV64 ET_EXEC for `nocompiler verify caller.elf:inc3 CAND.s` (docs/specification/replacement.md).
 set -euo pipefail
 cd -- "$(dirname -- "$0")"
 scratch=$(mktemp -d)

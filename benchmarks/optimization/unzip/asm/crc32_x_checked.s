@@ -16,7 +16,7 @@
 // once; a new allocation after free_crc_table is checked again only if its address differs).
 // Same frame and get_crc_table call as crc32_x.s.
 //
-// Typed-assembly annotations (docs/typed/syntax.md): get_crc_table is a contract that returns
+// Typed-assembly annotations (docs/reference/syntax.md): get_crc_table is a contract that returns
 // a 2 KiB table it hands over (it mallocs the table: the Heap token) and uses at most 4 KiB of stack; the flag
 // is a static 8-byte word.
 #: extern fn get_crc_table []

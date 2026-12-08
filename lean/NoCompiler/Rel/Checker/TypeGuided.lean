@@ -4,7 +4,7 @@ import NoCompiler.Rel.Checker.Gen.Sound
 /-!
 # Typed unary facts at cuts, for the generic relational checker
 
-docs/implementation/type-guided.md §2. A certificate's cuts may carry unary facts (`Cut.uniL`, `Cut.uniR`)
+docs/implementation/relational-checker.md A certificate's cuts may carry unary facts (`Cut.uniL`, `Cut.uniR`)
 over the registers at the cut (`hv side r`) and the entry registers (`var r`). The generic
 checker assumes them at the start of the cut's segment through its cut-facts hook
 (`Gen.checkWithChecks … (cutFacts := uniFactsG)`); `Gen.checkWith_sound_withCutFacts` then asks

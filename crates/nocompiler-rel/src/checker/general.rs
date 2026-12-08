@@ -314,7 +314,7 @@ pub(crate) struct Gen<'a> {
     pub(crate) typed: bool,
     pub(crate) head: String,
     pub(crate) tmp: &'a Path,
-    /// Goals proved by hand (`hand`, `hand_ok` in the header): the checks are `checkVH`/`checkH`.
+    /// Hand-supplied lemmas and goals (`hand`, `hand_ok` in the header): the checks are `checkVH`/`checkH`.
     pub(crate) goals: bool,
 }
 

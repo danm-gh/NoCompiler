@@ -1,4 +1,4 @@
-# L4 generator example (nocompiler verify ORIG.elf:FUNC CAND.s, docs/implementation/replacement-notes.md §18): `_start` calls `inc3`
+# L4 generator example (nocompiler verify ORIG.elf:FUNC CAND.s, docs/specification/replacement.md): `_start` calls `inc3`
 # twice and exits with the result; `inc3` (3 words) is the replaced function.
 	.text
 	.globl	_start

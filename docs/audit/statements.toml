@@ -424,7 +424,7 @@ type = "NoCompiler.A64.Adequacy.HandlerOk svc"
 # ---------------------------------------------------------------------------------------------
 # L4, first example (RelTests/L4Main.lean): A's replace_main (L3) on ELF files, with the L2 binding,
 # the in-place check and the coupled handoffs. The right process still starts from the left's state
-# in the L3 part (docs/deployment/coupled.md, "First L4 example").
+# in the L3 part (docs/deployment.md).
 
 [[theorem]]
 name = "RelTests.L4Main.l4_main"

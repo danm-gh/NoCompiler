@@ -12,7 +12,7 @@ The machine `A64.HwStep svc` is upstream's step relation (`Arm64.Step`, in the u
 fetch the word at pc from memory (4-byte aligned, executable, decodable: upstream's
 `Program.fetchMem`), execute it with upstream's evaluator and a supervisor-call handler `svc`,
 or halt when nothing can be fetched; and, where the word is an instruction of nocompiler's
-extension layer (`fetchExt`, docs/implementation/isa/aarch64.md), the extension's execution instead of
+extension layer (`fetchExt`, docs/implementation/isa.md), the extension's execution instead of
 the halt. It checks no permission of nocompiler's and knows no image.
 The step is restated here so that upstream's Linux syscall model stays out of the trusted base;
 the restatement is checked against upstream's (scripts/arm64/upstream-step/).
@@ -65,7 +65,7 @@ def fetchExt (m : Arm64.Memory) (pc : Word) : Option Ext.Instr :=
     | some (.inr i) => some i
     | _ => none
 
-/-- The machine with the extension layer (docs/implementation/isa/aarch64.md): upstream's machine where
+/-- The machine with the extension layer (docs/implementation/isa.md): upstream's machine where
     the word is not an extension instruction, and the extension's execution where it is (where
     upstream's machine would halt). -/
 inductive HwStep (svc : Arm64.State → Arm64.State) : Arm64.State → Arm64.State → Prop

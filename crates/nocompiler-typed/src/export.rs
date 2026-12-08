@@ -49,7 +49,7 @@ pub fn exported_sig(s: &Sig, ck: &Checker) -> Sig {
     exported_sig_at(s, ck, None)
 }
 
-/// The equations `ℓ_sym = address` a linked image gives (docs/implementation/checker.md "Linked image").
+/// The equations `ℓ_sym = address` a linked image gives (docs/implementation/checker.md).
 fn sym_eqs(ck: &Checker, image: Option<&BTreeMap<String, u64>>) -> Vec<Formula> {
     sym_eqs_used(ck, image, None)
 }
@@ -371,7 +371,7 @@ pub fn to_lean(prog: &Program, ck: &Checker, rep: &Report, module: &str) -> Stri
 
 /// `to_lean` against a linked image: entries and callees at their linked addresses (callees
 /// in other files too), and `ℓ_sym = address` in every signature's `pre` and every point's
-/// facts, so `auipc`'s literal meets the data capabilities (docs/implementation/checker.md "Linked image").
+/// facts, so `auipc`'s literal meets the data capabilities (docs/implementation/checker.md).
 pub fn to_lean_image(
     prog: &Program,
     ck: &Checker,

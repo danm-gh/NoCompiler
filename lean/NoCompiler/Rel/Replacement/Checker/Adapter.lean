@@ -4,7 +4,7 @@ import NoCompiler.Rel.Composition.CallProof
 
 /-!
 The RV64 relational and typed checkers' theorems as `Core.RegionRefines`
-(docs/implementation/replacement-notes.md §7): the adapter through which a checked region pair enters the
+(docs/specification/replacement.md): the adapter through which a checked region pair enters the
 composition. It is a lemma about the *statement* of `equiv_of_typed_leftZ` (relational checker +
 typed checker of both functions) and `Fn.check_sound_leaf`; no checker-internal format appears.
 

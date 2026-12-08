@@ -8,7 +8,7 @@ Each ISA's code image (RV64 words, RV64C bytes, AArch64 words, Thumb-2 halfwords
 bytes at a link-time base (`CodeBytes`); `bindCheck` compares them with the executable bytes of an
 ELF image (`Deployment.Image`), and `bindCheck_sound` puts them into any memory that holds the
 image's executable bytes at their run-time addresses (`Holds`). The ISA layers turn that into
-their `Loaded` predicates (docs/deployment/elf-image.md).
+their `Loaded` predicates (docs/deployment.md).
 
 `Holds img lb m` is what a loader establishes: the image's executable file bytes are in memory at
 `lb + a`. For `ET_EXEC`, `lb = 0`; for `ET_DYN`, `lb` is the load base the loader chose, and

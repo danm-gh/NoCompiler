@@ -1,7 +1,7 @@
 import NoCompiler.Rel.Replacement.Context
 
 /-!
-The context table of a large program, checked segment by segment (docs/implementation/replacement-notes.md §5;
+The context table of a large program, checked segment by segment (docs/specification/replacement.md;
 v4/oom-log.md, 2026-12-06 04:50).
 
 `Ctx.ctxOk` over a list of pcs costs O(n²) kernel steps for n covered pcs (`okPt` searches the

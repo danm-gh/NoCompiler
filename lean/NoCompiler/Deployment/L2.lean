@@ -7,7 +7,7 @@ import NoCompiler.Deployment.InPlace
 
 `nocompiler verify LEFT.elf:REGION RIGHT.elf:REGION` proves equivalence of the two code images the
 relational checker reads (`codeL`, `codeR`: the `.text` of each file) and adds, in the same module,
-that these images are what the ELF files deliver (docs/deployment/elf-image.md):
+that these images are what the ELF files deliver (docs/deployment.md):
 
 * `elf_file "PATH"` embeds the file's bytes as a literal; the kernel checks everything about them
   (`parse`, `rvBind` by `decide +kernel`), the reader is not trusted. The tool records the file's

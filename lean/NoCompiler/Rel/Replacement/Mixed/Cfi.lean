@@ -1,7 +1,7 @@
 import NoCompiler.Rel.Replacement.Mixed.Elf
 
 /-!
-Discharging hypotheses of the table-free mixed replacement (docs/implementation/replacement-notes.md §13, §15) by
+Discharging hypotheses of the table-free mixed replacement (docs/specification/replacement.md) by
 scans of the original's image.
 
 **H-cfi, static part.** A machine step's next pc is one of the instruction's static successors

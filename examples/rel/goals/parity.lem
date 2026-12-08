@@ -1,4 +1,4 @@
-; A goal of the path checker proved by hand (docs/implementation/relational-checker.md, "Goals proved by hand"):
+; A goal of the path checker proved by hand (docs/implementation/relational-checker.md, "Hand-supplied lemmas and goals"):
 ; prove parity_l.s:parity_l parity_r.s:parity_r --outs a0 --lemmas parity.lem [--kernel]
 ; writes this goal (as goal_1) when run without the file.
 

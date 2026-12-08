@@ -1,6 +1,6 @@
 # sum over an array that leaves with 0 when the pointer is not 8-aligned (never: the pointer is
 # 8-aligned at every iteration, which the type at the loop head says and nothing else does).
-# AArch64 counterpart of examples/rel/sumalign_l.s (docs/implementation/type-guided.md).
+# AArch64 counterpart of examples/rel/sumalign_l.s (docs/implementation/relational-checker.md).
 #! expect sumalign_l: accept
 #: fn sumalign_l [ρ, n]
 #:   in     x0: int(ρ), x1: int(n)

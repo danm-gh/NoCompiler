@@ -6,7 +6,7 @@ import NoCompiler.Rel.Replacement.Mixed.Generic
 /-!
 Whole-program replacement **in place on the mixed-width RV64 machine** (compressed and ordinary
 instructions, floating-point registers: `Rel/RV64Mixed`, C's lowering `Rel/RV64MixedLower`),
-without a context table (docs/implementation/replacement-notes.md §5, "Table-free in place").
+without a context table (docs/specification/replacement.md, "Table-free in place").
 
 When the replaced region's rel certificate observes every register at the region's exit, the two
 programs' states are equal but for memory in the replaced code bytes `Z` after the region, as at
@@ -189,7 +189,7 @@ theorem agm_iff {Z : Word → Prop} {s t : RV64Mixed.State} :
 /-! ## The machine: a Linux process on a mixed image, system calls answered by a fixed environment
 
 A hardware step of `RV64Mixed.Step`, or at an `ecall` the answer of a fixed environment `E`
-(docs/implementation/replacement-notes.md §7), so that the machine is deterministic (`stepM_det`), as
+(docs/specification/replacement.md), so that the machine is deterministic (`stepM_det`), as
 `ReplaceCtxRV64.stepE` on the fixed-width machine. It contains C's `RV64Mixed.ProcessStep` with
 `E`'s answers (`stepM_of_process`) and adds the system calls `Sys` does not model. -/
 

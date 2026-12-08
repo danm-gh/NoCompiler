@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Parity of the two certificate proposers (docs/implementation/type-guided.md §8.7): every pair is proved with
+# Parity of the two certificate proposers (docs/implementation/relational-checker.md): every pair is proved with
 # `--infer rust` and with `--infer lean`; the same Lean checker decides both certificates.
 #   * a difference in outcome (proved / not proved) is a failure, unless the pair is listed in
 #     KNOWN below with the side that is ahead (an extension landed in one proposer first);

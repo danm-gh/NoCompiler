@@ -2,7 +2,7 @@ import NoCompiler.Generic.TypedMemory
 import NoCompiler.Shared.Cap
 
 /-!
-M6 (docs/implementation/layered-soundness.md): the typed access checks, proved once for every
+M6 (docs/implementation/soundness.md): the typed access checks, proved once for every
 address width `w`. An ISA checker decides them with its own entailment; the lemmas turn an
 accepted check into the machine facts the access needs: the address is aligned, the access lies
 in the capability's region, and that region is one the signature's permission grants.

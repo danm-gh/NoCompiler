@@ -2,7 +2,7 @@ import NoCompiler.Rel.Replacement.RV64.Untyped
 import NoCompiler.Deployment.InPlace
 
 /-!
-In-place whole-program replacement from the Linux handoff (RV64, docs/implementation/replacement-notes.md §5,
+In-place whole-program replacement from the Linux handoff (RV64, docs/specification/replacement.md,
 "Untyped shared code"): two ELF files equal outside the replaced code bytes `[lo, hi)`
 (`Elf.sameOutside`), started by coupled handoffs with the same auxiliary vector
 (`Linux.coupled_inplace`), start in states equal but for memory in `[lo, hi)`. That is the zone

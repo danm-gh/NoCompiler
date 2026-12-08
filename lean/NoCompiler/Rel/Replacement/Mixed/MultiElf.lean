@@ -2,7 +2,7 @@ import NoCompiler.Rel.Replacement.Mixed.Elf
 import NoCompiler.Rel.Replacement.Mixed.Multi
 
 /-!
-ELF helpers for replacing several regions of one file (docs/implementation/multi-region.md): the size of a
+ELF helpers for replacing several regions of one file (docs/specification/replacement.md): the size of a
 patched file, fetches that do not depend on the bytes of another patch, and `bindF` from equal
 fetches at the region's words. With these, the candidate file is the original patched once per
 region (`patchElf` repeatedly), and each fact about one patch carries over to the file with all

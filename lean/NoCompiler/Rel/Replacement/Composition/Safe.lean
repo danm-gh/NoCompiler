@@ -2,7 +2,7 @@ import NoCompiler.Rel.Replacement.Context
 
 /-!
 Safety beside equivalence, with shared definitions (P1-E 1; v4/review-priorities.md decision 4;
-docs/implementation/replacement-notes.md §6). One machine state, one fault notion, one permission notion: the
+docs/specification/replacement.md). One machine state, one fault notion, one permission notion: the
 shared `IsaLowering` (its `exec`, `handoff`, `InstrOk`) and the shared `Core` runs.
 
 - `stepU code`: the **unrestricted** machine, the ISA's own step with no permission check. This

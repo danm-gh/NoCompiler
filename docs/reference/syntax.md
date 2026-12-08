@@ -1,8 +1,6 @@
 # Typed assembly syntax
 
-A typed file is ordinary assembly with annotations in comments that start with `#:`. The same
-file assembles unchanged with clang. The annotation language is the same for RISC-V and AArch64;
-only register names and the supported instructions differ ([Targets](#targets)).
+A typed file is ordinary assembly with annotations in comments that start with `#:`. The same file assembles unchanged with clang. The annotation language is the same for RISC-V, AArch64 and Thumb-2; only register names and the supported instructions differ ([Targets](#targets)).
 
 ## Example
 
@@ -29,25 +27,18 @@ sum:
     ret
 ```
 
-`sum` takes a pointer `ρ` to `n` readable 8-byte words and must not touch anything else. The
-`inv` at the loop head says what holds on every iteration, and `decreases m` proves the loop
-ends.
+`sum` takes a pointer `ρ` to `n` readable 8-byte words and must not touch anything else. The `inv` at the loop head says what holds on every iteration, and `decreases m` proves the loop ends.
 
 ## Files
 
 - **Annotations** are comments starting with `#:`. A `#:` inside an ordinary comment is text.
-- **Functions** start at a label named by a signature or declared with `.type NAME,@function`,
-  and end at the next such label, a section switch or the end of the file.
-- **Checked or trusted:** a function with a plain `fn` signature is checked. `unsafe` and
-  `extern` signatures are contracts: their bodies, if present, are not checked. A `fn`
-  signature without a body declares a function checked elsewhere.
-- **Annotation blocks** start with a `#:` line whose first word is `fn`, `unsafe`, `extern`,
-  `partial`, `inv`, `join` or `with`. The block continues over the following `#:` lines.
+- **Functions** start at a label named by a signature or declared with `.type NAME,@function`, and end at the next such label, a section switch or the end of the file.
+- **Checked or trusted:** a function with a plain `fn` signature is checked. `unsafe` and `extern` signatures are contracts: their bodies, if present, are not checked. A `fn` signature without a body declares a function checked elsewhere.
+- **Annotation blocks** start with a `#:` line whose first word is `fn`, `unsafe`, `extern`, `partial`, `inv`, `join` or `with`. The block continues over the following `#:` lines.
   - Signatures may be anywhere in the file.
   - `inv` and `join` attach to the label on the same line, just before, or just after.
   - `with` attaches to the next instruction.
-- A file with no instructions (contracts only) states its target with `#! target aarch64` or
-  `#! target riscv64`.
+- A file with no instructions (contracts only) states its target with `#! target riscv64`, `#! target aarch64` or `#! target thumb`.
 
 ## Signatures
 
@@ -55,9 +46,7 @@ ends.
 #: fn NAME [x, y, …] clause …
 ```
 
-`[x, y, …]` are the index variables. Names used on the entry side (`in`, `borrow`, `take`, entry
-`where`) must be listed there. Names that first appear on the exit side are results. Prefix with
-`unsafe`, `extern`, `partial` or `exits` as needed.
+`[x, y, …]` are the index variables. Names used on the entry side (`in`, `borrow`, `take`, entry `where`) must be listed there. Names that first appear on the exit side are results. Prefix with `unsafe`, `extern`, `partial` or `exits` as needed.
 
 | Clause | Meaning |
 | --- | --- |
@@ -88,16 +77,13 @@ e ↦ bytes[n] ro|rw [heap] [{fields} [-> {fields}]]
 TOKEN
 ```
 
-- `e ↦ bytes[n] ro` gives read access to `n` bytes at `e`; `rw` adds write access. `heap` marks
-  an allocation unit.
+- `e ↦ bytes[n] ro` gives read access to `n` bytes at `e`; `rw` adds write access. `heap` marks an allocation unit.
 - `@sym` is the address of a data symbol: `borrow @counter ↦ bytes[4] rw`.
 - A TOKEN (a name starting with an upper-case letter, e.g. `Heap`) is an opaque resource.
 - **Fields** state memory contents:
   - `{k: int(e)}` means the 8-byte word at offset `k` is `e` (mod 2^64).
-  - `{k: u8(e)}` means the byte at offset `k` is exactly `e`. Only on read-only entry
-    capabilities.
-  - On a `borrow`, `{…} -> {…}` gives entry fields, then exit fields; without `->` they are the
-    same.
+  - `{k: u8(e)}` means the byte at offset `k` is exactly `e`. Only on read-only entry capabilities.
+  - On a `borrow`, `{…} -> {…}` gives entry fields, then exit fields; without `->` they are the same.
 
 ## Loops and joins
 
@@ -107,19 +93,14 @@ TOKEN
 | `join [m, …] regs where φ` | a forward join point | the same, without a measure |
 | `with x := e, …` | before an instruction | instantiates a callee's or an `inv`'s variable when it cannot be inferred |
 
-- A **loop head** is a label that dominates a jump to it. Each needs an `inv`. Without back
-  edges, the control-flow graph must be acyclic. `--loops interval` instead requires loops
-  to be nested address intervals.
+- A **loop head** is a label that dominates a jump to it. Each needs an `inv`. Without back edges, the control-flow graph must be acyclic. `--loops interval` instead requires loops to be nested address intervals.
 - Registers the loop writes and the `inv` omits become `int`; the others keep their values.
-- `[m, …]` are new variables. On each incoming edge they are found from registers typed `int(m)`,
-  by solving the register equations, or from a `with`.
-- **Without a `join`**, registers that differ between incoming edges become `int` and facts not
-  shared by all edges are dropped. An `inv` on a label that heads no loop acts as a `join`.
+- `[m, …]` are new variables. On each incoming edge they are found from registers typed `int(m)`, by solving the register equations, or from a `with`.
+- **Without a `join`**, registers that differ between incoming edges become `int` and facts not shared by all edges are dropped. An `inv` on a label that heads no loop acts as a `join`.
 
 ## Expressions and formulas
 
-- Expressions are linear: `8n`, `ρ + 8(n − m)`, `2^64`. Numbers are decimal or `0x…`, with `_`
-  allowed as a separator.
+- Expressions are linear: `8n`, `ρ + 8(n − m)`, `2^64`. Numbers are decimal or `0x…`, with `_` allowed as a separator.
 - Comparisons chain: `1 ≤ m ≤ n`. `k ∣ e` means `k` divides `e`.
 - Connectives: `∧` (or `,` in `where`), `∨`, `¬`, `⇒`, `true`, `false`, brackets.
 - Names may use any script (`ρ`, `β`), digits, `_` and `'`.
@@ -132,8 +113,7 @@ TOKEN
 | `∧` `∨` `¬` `⇒` | `&&` `\|\|` `!` `=>` |
 | `−` `·` | `-` `*` |
 
-Reserved words: `in out borrow take give where stack frame partial exits decreases fn unsafe extern
-inv join with`, and in their positions `bytes ro rw heap int u64 i64 u8 slots addr true false`.
+Reserved words: `in out borrow take give where stack frame partial exits decreases fn unsafe extern inv join with`, and in their positions `bytes ro rw heap int u64 i64 u8 slots addr true false`.
 
 ## Grammar
 
@@ -166,31 +146,21 @@ factor   ::= NUM ['^' NUM] | NAME | '@' SYMBOL | '(' expr ')' | '-' factor
 
 ## Targets
 
-`nocompiler safe check|prove` picks the target from `--target riscv64|aarch64`, else from the
-ELF header of `--image`, else from the file's mnemonics.
+`nocompiler safe check|prove` picks the target from `--target riscv64|aarch64|thumb`, else from the ELF header of `--image`, else from the file's mnemonics.
 
 ### RISC-V
 
 - **Instructions:** RV64IM + Zba + Zbb, no C, in LLVM's operand syntax (`ld a3, 0(a0)`).
-- **Pseudo-instructions:** `nop`, `li` (32-bit constants), `mv`, `not`, `neg`, `negw`,
-  `sext.w`, `zext.w`, `zext.b`, `seqz`, `snez`, `sltz`, `sgtz`, the `b*z` and swapped branches,
-  `j`, `jal f`, `jr`, `ret`, `call f`, `tail f`. `call`/`tail` are typed as calls.
-  Assemble with `-mno-relax`.
-- **Static data:** `auipc rd, %pcrel_hi(sym)` with `%pcrel_lo` in the next `addi`, load or
-  store. Read-only symbols are readable everywhere; writable ones need `@sym` in the
-  signature. Other relocations are rejected (`static-data`).
-- **Directives:** `.text`, `.section` (names starting with `.text` are code), alignment
-  directives (padding `nop`s are checked), `.type`. Others are ignored. Data directives in code
-  are rejected.
+- **Pseudo-instructions:** `nop`, `li` (32-bit constants), `mv`, `not`, `neg`, `negw`, `sext.w`, `zext.w`, `zext.b`, `seqz`, `snez`, `sltz`, `sgtz`, the `b*z` and swapped branches, `j`, `jal f`, `jr`, `ret`, `call f`, `tail f`. `call`/`tail` are typed as calls. Assemble with `-mno-relax`.
+- **Static data:** `auipc rd, %pcrel_hi(sym)` with `%pcrel_lo` in the next `addi`, load or store. Read-only symbols are readable everywhere; writable ones need `@sym` in the signature. Other relocations are rejected (`static-data`).
+- **Directives:** `.text`, `.section` (names starting with `.text` are code), alignment directives (padding `nop`s are checked), `.type`. Others are ignored. Data directives in code are rejected.
 
 ### AArch64
 
 - Comments are `//` or start with `#`; an immediate is `#8`, never `#:`.
-- Assemble with `clang --target=aarch64-unknown-elf -c` and link with `ld.lld --no-relax`, so
-  `adrp`/`add :lo12:` pairs stay as checked.
+- Assemble with `clang --target=aarch64-unknown-elf -c` and link with `ld.lld --no-relax`, so `adrp`/`add :lo12:` pairs stay as checked.
 - Registers in annotations: `x0`–`x30`, `sp`, `lr`, `fp`. `in`/`out` may not type `x30` or `sp`.
-- On return (AAPCS64), `sp`, `x19`–`x29` and the low halves of `v8`–`v15` must be as on entry,
-  and control must be at the entry `x30`.
+- On return (AAPCS64), `sp`, `x19`–`x29` and the low halves of `v8`–`v15` must be as on entry, and control must be at the entry `x30`.
 
 **Instructions and what the checker knows after them:**
 
@@ -217,20 +187,18 @@ ELF header of `--image`, else from the file's mnemonics.
 | `ld1r` | one element from a readable capability or the stack; the Rust checker follows base-only and immediate post-index forms |
 | `adrp` + `:lo12:`, `adr` to a data symbol | read-only data anywhere; writable data needs `@sym` in the signature |
 
-**Stack and frames:** `add`/`sub sp, sp, #imm`; accesses inside `[sp₀ − stack, sp₀)` with `sp`
-16-byte aligned. An 8-byte store at a known offset is a slot that a later load or `ldp` reads
-back; d registers saved this way count as preserved.
+**Stack and frames:** `add`/`sub sp, sp, #imm`; accesses inside `[sp₀ − stack, sp₀)` with `sp` 16-byte aligned. An 8-byte store at a known offset is a slot that a later load or `ldp` reads back; d registers saved this way count as preserved.
 
-**Calls:** `bl sym` and tail call `b sym` to a function with a signature, with `sp` 16-byte
-aligned and the callee's `stack` inside the caller's. After a call, `x19`–`x29` and `sp` are
-kept, `out` registers have the callee's types, and everything else (`x16`–`x18`, flags) is
-unknown. A tail call needs `x30`, `x19`–`x29` and `sp` back at their entry values. Calls to
-allocator-like callees (`malloc`, `free`) move heap units and tokens.
+**Calls:** `bl sym` and tail call `b sym` to a function with a signature, with `sp` 16-byte aligned and the callee's `stack` inside the caller's. After a call, `x19`–`x29` and `sp` are kept, `out` registers have the callee's types, and everything else (`x16`–`x18`, flags) is unknown. A tail call needs `x30`, `x19`–`x29` and `sp` back at their entry values. Calls to allocator-like callees (`malloc`, `free`) move heap units and tokens.
 
-**System calls:** `svc #0` with `x8` a known constant: read 63, write 64, exit 93, exit_group 94
-([environment.md](../specification/environment.md)). read and write need their buffer in a held
-capability (`rw` for read).
+**System calls:** `svc #0` with `x8` a known constant: read 63, write 64, exit 93, exit_group 94 ([the system-call model](../specification/memory-safety.md)). read and write need their buffer in a held capability (`rw` for read).
 
-**Rejected:** capabilities with fields across calls, `br`, single-lane `ld1`/`st1`, `ld2`–`ld4`,
-vector stores to the stack other than d registers, system instructions other than `svc #0`,
-pairs of w registers on the stack, and a tail call to an allocator-like callee.
+**Rejected:** capabilities with fields across calls, `br`, single-lane `ld1`/`st1`, `ld2`–`ld4`, vector stores to the stack other than d registers, system instructions other than `svc #0`, pairs of w registers on the stack, and a tail call to an allocator-like callee.
+
+### Thumb-2 (ARMv7E-M, experimental)
+
+- Registers in annotations: `r0`–`r12` (`ip`), `sp`, `lr`.
+- Supported: affine scalar arithmetic, scalar loads and stores, aligned immediate `sp` adjustments, direct `bl` calls to safe functions of the checked file group, and loops with an `inv` and a `decreases` measure.
+- Around a call, save and restore `lr` explicitly: a 4-byte slot in an 8-byte aligned frame, or `push {r4, lr}` … `pop {r4, pc}`.
+- A loop may declare the capabilities it owns with `owns [ … ]` in its `inv`: clauses may use the invariant's variables and guards, e.g. `owns [phase = 0 ⇒ Buffer]`; `owns []` requires none; without `owns` the owned set is inferred at the loop entry. Borrowed regions follow the function's borrow contract.
+- Guarded byte borrows, `int` fields with checked exit values, read-only `u8` fields, transfers of whole fieldless writable heap ranges and tokens, explicit loop ownership and `partial` contracts are accepted by the Rust checker but not yet by the Lean checker (`safe check` only).

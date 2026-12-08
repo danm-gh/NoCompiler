@@ -1,5 +1,5 @@
 //! The L4 theorem instance for replacing several functions of one static RV64 ELF in place
-//! (docs/implementation/multi-region.md). No CLI of its own: the entry is `verify ORIG.elf:F1,F2 CANDIDATE`.
+//! (docs/specification/replacement.md). No CLI of its own: the entry is `verify ORIG.elf:F1,F2 CANDIDATE`.
 //!
 //! From `ORIG.elf` and regions `START:END:CAND.s[:FUNCTION]` (or `FUNC:CAND.s[:FUNCTION]`), it
 //! 1. runs the single-region generation once per region (`l4gen::L4Args::generate`, in process;

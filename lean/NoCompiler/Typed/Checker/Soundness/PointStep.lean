@@ -3,7 +3,7 @@ import NoCompiler.Typed.Checker.Soundness
 /-!
 The per-point invariant of a checked function, from the typed soundness proof.
 
-`Typed.Fn.check_sound` gives a whole-run statement (`Meets`). Composition (docs/implementation/replacement-notes.md
+`Typed.Fn.check_sound` gives a whole-run statement (`Meets`). Composition (docs/specification/replacement.md
 §4) needs to know the states the run passes through: at a shared `ret` the table must know that
 `ra` is the caller's return address, which a typed function reloads from its frame. The soundness
 proof already shows this point by point: `Fn.runStep` (generic over a `Runner`) proves the

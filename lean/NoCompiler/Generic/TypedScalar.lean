@@ -2,7 +2,7 @@ import NoCompiler.Typed.Checker.Base
 
 /-!
 The register and fact layer of the shared point type (`Generic.Typed.Ty`,
-`docs/implementation/isa-adapters.md` step 1): variable bounds of expressions, constraints and point types,
+`docs/implementation/soundness.md` step 1): variable bounds of expressions, constraints and point types,
 their congruence under valuations that agree below the bound, and `List.lookup` facts for the
 ordered register bindings. ISA-independent; the per-ISA point types add their slots, flags and
 capabilities to `Ty.maxVar` and their own `Holds` fields.

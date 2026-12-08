@@ -3,7 +3,7 @@ import NoCompiler.Shared.MOp
 import NoCompiler.Typed.Checker.Presburger
 
 /-!
-M6 (docs/implementation/layered-soundness.md): the typed store rule for byte capabilities with
+M6 (docs/implementation/soundness.md): the typed store rule for byte capabilities with
 fields, stated and proved once for every address width `w` and field word of `k` bytes.
 
 A store of `n` bytes at `a` keeps a field of a capability when it misses the field's bytes, or

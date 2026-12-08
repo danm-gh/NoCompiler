@@ -2,7 +2,7 @@ import RelTests.Elf.CortexM4Kernels
 import NoCompiler.Armv7em.Sound.Main
 
 /-!
-Thumb-2 struct fields (M1 of `docs/implementation/isa/armv7em-capabilities.md`) on the linked Cortex-M4 `copy_pair`
+Thumb-2 struct fields (M1 of `docs/implementation/isa.md`) on the linked Cortex-M4 `copy_pair`
 (`ldrd r2, r1, [r1]`; `strd r2, r1, [r0]`; `bx lr`, 0x800000c).
 
 The read-only borrow at `r1` carries a word field `x` at offset 0; the writable borrow at

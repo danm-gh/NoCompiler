@@ -2,7 +2,7 @@
 # The ELF image layer (ISA-free)
 
 What an ELF file says about the bytes of a program, for binding a proof about code to the bytes
-of a file (guarantee level L2, docs/deployment/elf-image.md). No loader semantics: no page
+of a file (guarantee level L2, docs/deployment.md). No loader semantics: no page
 rounding, no relocation, no dynamic linking. Addresses are link-time virtual addresses; for an
 `ET_DYN` image the run-time address is a load base plus that, which an L2 theorem states as its
 relocation assumption.

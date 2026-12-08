@@ -3,7 +3,7 @@ import Arm64.Trusted.ISA.State
 /-
 Dot product, FEAT_DotProd (Armv8.2-A, Cortex-A55/A76 and later): `SDOT`/`UDOT`, the vector
 form (`Vd.2s/4s += Vn.8b/16b · Vm.8b/16b`) and the by-element form (`… · Vm.4b[i]`).
-Part of nocompiler's extension layer (docs/implementation/isa/aarch64.md): instructions upstream's
+Part of nocompiler's extension layer (docs/implementation/isa.md): instructions upstream's
 vendored ISA does not have, written here in upstream's terms (`Arm64.State`, its vector register
 file) and nowhere else. Part of the trusted base of an AArch64 result.
 

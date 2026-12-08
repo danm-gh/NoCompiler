@@ -6,7 +6,7 @@ import NoCompiler.Typed.Checker.Soundness.Prog
 import NoCompiler.Core.RelCall
 
 /-!
-The RV64 instance of the shared context checker (`Rel/ReplaceCtx`, docs/implementation/replacement-notes.md §5) on
+The RV64 instance of the shared context checker (`Rel/ReplaceCtx`, docs/specification/replacement.md) on
 `RV64.Lower.isa`: what is RV64-specific is the connection, not the check.
 
 * **Machine.** RV64's `Step c Perm.top` (with `ecall` as the environment step `Sys`) is the
@@ -121,7 +121,7 @@ The whole-program theorems hold for every machine family `M` that is the hardwar
 (`stepOf`) away from `ecall` and, at an `ecall`, a subset of it that depends only on the state
 (`sysc`: the same request in two programs gets the same answer) and loses no progress. Two
 instances: `stepOf` itself (any kernel answer; deterministic only without `ecall`), and `stepE E`
-for a **fixed environment** `E` (docs/implementation/replacement-notes.md §7): the kernel's answer as a function of
+for a **fixed environment** `E` (docs/specification/replacement.md): the kernel's answer as a function of
 the state, so the machine is deterministic. -/
 
 /-- A machine family over code images. -/

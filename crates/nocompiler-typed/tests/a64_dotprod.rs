@@ -1,5 +1,5 @@
 //! The AArch64 extension layer's dot product (`lean/isa/aarch64/NoCompiler/A64/Ext/Dot.lean`,
-//! docs/implementation/isa/aarch64.md) against independent implementations:
+//! docs/implementation/isa.md) against independent implementations:
 //!
 //! * semantics: QEMU user mode (`qemu-aarch64-static -cpu max` and `-cpu cortex-a76`, both with
 //!   FEAT_DotProd) runs a static program that loads all 32 vector registers from a table, executes

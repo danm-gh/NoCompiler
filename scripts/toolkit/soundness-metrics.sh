@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Size of the per-ISA and shared soundness proofs, for docs/implementation/layered-soundness.md.
+# Size of the per-ISA and shared soundness proofs, for docs/implementation/soundness.md.
 # Lines and top-level theorems per group, and theorem names (last component) that occur in
 # the proofs of more than one ISA (a proxy for duplicated lemmas).
 set -euo pipefail

@@ -1,7 +1,7 @@
 import NoCompiler.Rel.Replacement.Composition.CongrRV64
 
 /-!
-Whole-program replacement on RV64 with **untyped shared code** (docs/implementation/replacement-notes.md §5): the
+Whole-program replacement on RV64 with **untyped shared code** (docs/specification/replacement.md): the
 original's code outside the replaced regions has no typed certificate (a static binary: libc,
 runtime, application code). The shared code is compared row by row by the shared context check
 (`Ctx.ctxOk`), the regions by their typed and rel certificates (`regionChecks`, `regionFitsC`),

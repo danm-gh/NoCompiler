@@ -1,5 +1,5 @@
 /-!
-Layer 1 of `docs/implementation/layered-soundness.md`: memory primitives shared by the ISAs, for an
+Layer 1 of `docs/implementation/soundness.md`: memory primitives shared by the ISAs, for an
 address width `w` (64 for RV64 and AArch64, 32 for ARMv7E-M).
 
 * regions, permissions and code domains (`Region w`, `Perm w`, `Dom w`), with their lemmas;

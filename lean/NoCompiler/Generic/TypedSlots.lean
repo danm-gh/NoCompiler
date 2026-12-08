@@ -3,7 +3,7 @@ import NoCompiler.Shared.Cap
 import NoCompiler.Shared.MOp
 
 /-!
-M6 (docs/implementation/layered-soundness.md): the stack slots of the shared typed state, for
+M6 (docs/implementation/soundness.md): the stack slots of the shared typed state, for
 every address width `w`. A slot `(c, e)` says the `k`-byte word at `sp₀ + c`, inside the frame
 `[sp₀ − stack, sp₀)`, is `e` modulo `2^w` (`SlotsHold`). A store of `n` bytes at `sp₀ + c`
 keeps the slots it misses and, for a `k`-byte store of a known value, adds that slot

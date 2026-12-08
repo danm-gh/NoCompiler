@@ -1,7 +1,7 @@
 import NoCompiler.ISA.RV64.Machine
 
 /-
-The environment model: what an ECALL does (docs/specification/environment.md).
+The environment model: what an ECALL does (docs/specification/memory-safety.md).
 
 ECALL hands control to the Linux kernel, so the ISA does not say what happens.
 This file says what nocompiler assumes happens, for the syscalls the profile admits

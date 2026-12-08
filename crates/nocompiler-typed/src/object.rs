@@ -215,7 +215,7 @@ impl<'a> Elf<'a> {
 }
 
 /// The addresses of the named symbols of a linked RISC-V or AArch64 ELF (for the export with
-/// `--image`, docs/implementation/checker.md "Linked image"). Undefined symbols (section 0) are left out.
+/// `--image`, docs/implementation/checker.md). Undefined symbols (section 0) are left out.
 pub fn symbol_addresses(bytes: &[u8]) -> Result<BTreeMap<String, u64>, String> {
     let elf = Elf::parse_kind(bytes, true)?;
     Ok(elf

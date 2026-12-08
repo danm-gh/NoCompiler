@@ -11,7 +11,7 @@ known `ra`. Both programs then take the same kernel step.
 
 The kernel step is nondeterministic (`Sys`), so `TotalRefine` (which needs a deterministic
 candidate) is stated on the fixed-environment machine `stepE E` (`SysEnv`: one kernel answer per
-state; docs/implementation/replacement-notes.md §7). Every piece is a `decide +kernel` Bool check.
+state; docs/specification/replacement.md). Every piece is a `decide +kernel` Bool check.
 -/
 namespace RelTests.ReplaceSysCtx
 open NoCompiler NoCompiler.Rel NoCompiler.Rel.ReplaceCtxRV64

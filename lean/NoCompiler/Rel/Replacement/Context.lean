@@ -2,7 +2,7 @@ import NoCompiler.Core.RelComposition
 import NoCompiler.Rel.Replacement.Composition.Congr
 
 /-!
-The context checker for whole-program replacement (docs/implementation/replacement-notes.md §5): a Bool check of a
+The context checker for whole-program replacement (docs/specification/replacement.md): a Bool check of a
 per-pc table of agreeing sets over the shared code, and its soundness as a `Core.RelSim`.
 
 The machine of either program is an ISA with an `IsaLowering` and its code map:

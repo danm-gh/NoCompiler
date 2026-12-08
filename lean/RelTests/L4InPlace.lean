@@ -16,7 +16,7 @@ regions; `main`'s typed certificate is not used). Composed, all checked by the k
   equal but for memory there.
 
 This closes the gap noted in `L4Main` (L3 stated for one start state). The statement is
-conditional (docs/implementation/replacement-notes.md §10): H-total, H-entry, H-sp (`sp` stays in
+conditional (docs/specification/replacement.md): H-total, H-entry, H-sp (`sp` stays in
 `[0x20000, 2^64 - 4096)`, above the code, at the shared states) and H-dyn (`main`'s `ret` lands
 on a valid point) are hypotheses about the original's run; H-jt, H-fp, H-sys and H-miss (from
 H-sp, `spLoadB`) are discharged by Bool checks.

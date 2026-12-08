@@ -3,7 +3,7 @@ import NoCompiler.Core.RelComposition
 
 /-!
 Relational call contracts on the shared call model (`Core.CallProof`; agreed with D in
-v4/coord.md, 2026-12-06 04:54; docs/implementation/replacement-notes.md §5).
+v4/coord.md, 2026-12-06 04:54; docs/specification/replacement.md).
 
 There is one call model. `CallContract` describes the shape of one call (target, return
 address, callee domain, argument values, stack bytes, delegated permissions `loans`), and an ISA
