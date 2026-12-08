@@ -297,7 +297,9 @@ pub(crate) fn find_free_space(
     let reachable = reachable_text(elf, text, isa);
     if let Some(addr) = explicit {
         let end = addr.checked_add(need).ok_or("placement address overflow")?;
-        check_placement_dead(elf, text, isa, slot_lo, slot_hi, addr, end, reserved, &reachable)?;
+        check_placement_dead(
+            elf, text, isa, slot_lo, slot_hi, addr, end, reserved, &reachable,
+        )?;
         let jump_len = isa.encode_jump(slot_lo, addr)?.len() as u64;
         let source_symbol = text_functions(&elf.bytes, text)
             .into_iter()
@@ -332,8 +334,10 @@ pub(crate) fn find_free_space(
 
     for (_, addr, sym) in cands {
         let end = addr + need;
-        if check_placement_dead(elf, text, isa, slot_lo, slot_hi, addr, end, reserved, &reachable)
-            .is_ok()
+        if check_placement_dead(
+            elf, text, isa, slot_lo, slot_hi, addr, end, reserved, &reachable,
+        )
+        .is_ok()
         {
             let jump_len = isa.encode_jump(slot_lo, addr)?.len() as u64;
             return Ok(Placement {
@@ -418,8 +422,9 @@ mod tests {
             off: 0,
             size: bytes.len() as u64,
         };
-        let tr = build_hot_patch_trampoline(&text, &RV64_ISA, 0x100000, 0x10000c, 0x100100, 0x100140)
-            .unwrap();
+        let tr =
+            build_hot_patch_trampoline(&text, &RV64_ISA, 0x100000, 0x10000c, 0x100100, 0x100140)
+                .unwrap();
         assert_eq!(tr.displaced_len, 4);
         assert_eq!(tr.entry_patch.len(), 4);
         assert_eq!(tr.trampoline_bytes.len(), 8);
@@ -437,8 +442,10 @@ mod tests {
             size: bad.len() as u64,
         };
         assert!(
-            build_hot_patch_trampoline(&bad_text, &RV64_ISA, 0x100000, 0x100008, 0x100100, 0x100140)
-                .is_err()
+            build_hot_patch_trampoline(
+                &bad_text, &RV64_ISA, 0x100000, 0x100008, 0x100100, 0x100140
+            )
+            .is_err()
         );
 
         // AArch64: `add x0, x0, #1` (0x9100_0400), `ret` (0xd65f_03c0)
@@ -452,10 +459,9 @@ mod tests {
             off: 0,
             size: a64.len() as u64,
         };
-        let tr_a = build_hot_patch_trampoline(
-            &a64_text, &A64_ISA, 0x100000, 0x100008, 0x100100, 0x100140,
-        )
-        .unwrap();
+        let tr_a =
+            build_hot_patch_trampoline(&a64_text, &A64_ISA, 0x100000, 0x100008, 0x100100, 0x100140)
+                .unwrap();
         assert_eq!(tr_a.displaced_len, 4);
         assert_eq!(&tr_a.trampoline_bytes[..4], &0x9100_0400u32.to_le_bytes());
 
@@ -558,7 +564,7 @@ mod tests {
             )
             .unwrap_err();
             assert!(
-                err_full.contains("no unused .text space"),
+                err_full.contains("no unused text space"),
                 "{rel_path}: unexpected error {err_full}"
             );
         }

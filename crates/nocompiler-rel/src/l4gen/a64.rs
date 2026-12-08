@@ -869,7 +869,11 @@ rcases hm with {rcases_d} <;> decide) (fun j hj => by\n\
                         problems.push(format!("{}: static jump/call into placement", hex(pc)));
                     }
                 }
-                Flow::IndirectBranch | Flow::IndirectCall | Flow::Return | Flow::Trap | Flow::Syscall => {}
+                Flow::IndirectBranch
+                | Flow::IndirectCall
+                | Flow::Return
+                | Flow::Trap
+                | Flow::Syscall => {}
             }
             if !addr_ok_a64(text, place_lo, pc) {
                 problems.push(format!(

@@ -704,7 +704,9 @@ impl L4Args {
         let wrapper = keep.join("ld-at.sh");
         let pdir = keep.join("prove");
         let hand = self.region_proof.clone();
-        let run_prove = |right_va: u64, use_dead: bool| -> Result<(serde_json::Value, String, Option<String>), String> {
+        let run_prove = |right_va: u64,
+                         use_dead: bool|
+         -> Result<(serde_json::Value, String, Option<String>), String> {
             write_ld_wrapper(&wrapper, &ld, lo, right_va)?;
             if right_va == lo {
                 eprintln!("l4: proving the region pair ({} bytes at {})", len, hex(lo));
@@ -724,11 +726,7 @@ impl L4Args {
                     "--target",
                     isa.target_name(),
                     "--outs",
-                    if use_dead {
-                        &abi_outs
-                    } else {
-                        isa.all_outs()
-                    },
+                    if use_dead { &abi_outs } else { isa.all_outs() },
                     "--zone",
                     &self.stack_zone.to_string(),
                     "--infer",
@@ -817,7 +815,8 @@ impl L4Args {
             entry_patch: Vec<u8>,
             trampoline: Option<place::HotPatchTrampoline>,
         }
-        let oop: Option<OopInfo> = if cand_len != len || explicit_place.is_some() || self.hot_patch {
+        let oop: Option<OopInfo> = if cand_len != len || explicit_place.is_some() || self.hot_patch
+        {
             if !hand_route && self.stack_zone > 0 {
                 return Err(
                     "--stack-zone with out-of-place placement currently requires --region-proof"
@@ -848,7 +847,10 @@ impl L4Args {
                 hex(placement.start),
                 hex(placement.end),
                 need,
-                placement.source_symbol.as_deref().unwrap_or("padding/explicit")
+                placement
+                    .source_symbol
+                    .as_deref()
+                    .unwrap_or("padding/explicit")
             );
             if pass1_right_va != placement.start || (dead.is_some() && !hand_route) {
                 dead = None;

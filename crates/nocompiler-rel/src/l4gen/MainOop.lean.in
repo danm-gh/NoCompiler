@@ -41,8 +41,8 @@ theorem l4_contracts (E : SysEnv) {inL inR : Linux.Input} {chL chR : @CHOICETYPE
     cfiHyp_of_scan @OOP_CFIFROMSCAN@ atEntry0_D hdyn
   have hinv := fun {l} (reach : ReachedM E imgL fullDom (@INITL@) l) =>
     @OOP_INV_TERM@
-  have hno : ∀ l, ReachedM E imgL fullDom (@INITL@) l → @LIVE_PRED@ l → D.mem (@PC_OF@ l) →
-      @NOSYSNAME@ imgL.fetch (@PC_OF@ l) = true := by
+  have hno : ∀ l, ReachedM E imgL fullDom (@INITL@) l → @LIVE_PRED@ l → D.mem (@PC_OF@) →
+      @NOSYSNAME@ imgL.fetch (@PC_OF@) = true := by
     intro l reach hl hD
     rw [← dom_eq, NoCompiler.Rel.ReplaceMixedOutOfPlace.dom_mem_append] at hD
     rcases hD with hL | hR

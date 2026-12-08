@@ -14,6 +14,8 @@ open NoCompiler NoCompiler.Shared NoCompiler.Rel NoCompiler.Rel.Replace
 open NoCompiler.Rel.ReplaceMixedGeneric
 open NoCompiler.Rel.ReplaceMixedOutOfPlace
 
+local instance {w : Nat} {L : IsaLowering w} : DecidableEq L.R := L.decR
+
 /-- Non-contiguous domain membership splits cleanly across slot and placement. -/
 theorem dom_pair_test (pc : Word) :
     Shared.Dom.mem ([(0x100080#64, 12), (0x100200#64, 64)] : Shared.Dom 64) pc ↔
@@ -53,10 +55,10 @@ theorem suffix_done_rv64 (E : NoCompiler.Rel.ReplaceCtxRV64.SysEnv)
     (ag : AgM ReplaceMixed.rv64Mach.L Z l r) :
     ∃ r', Core.Run (ReplaceMixed.rv64Mach.step E imgR) (inP ReplaceMixed.rv64Mach D) r r' ∧
       AgM ReplaceMixed.rv64Mach.L Z l r' :=
-  run_congr_suffix ReplaceMixed.rv64Mach (.done hout)
-    (fun _ _ hu => absurd hu hout)
-    (fun _ _ hu => absurd hu hout)
-    (fun _ _ hu => absurd hu hout)
+  run_congr_suffix ReplaceMixed.rv64Mach (imgL := imgL) (.done hout)
+    (fun _ st hu => by cases st with | refl => exact absurd hu hout | step hin _ _ => exact absurd hin hout)
+    (fun _ st hu => by cases st with | refl => exact absurd hu hout | step hin _ _ => exact absurd hin hout)
+    (fun _ st hu => by cases st with | refl => exact absurd hu hout | step hin _ _ => exact absurd hin hout)
     ag
 
 #print axioms dom_pair_test

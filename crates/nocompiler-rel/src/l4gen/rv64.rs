@@ -1025,8 +1025,7 @@ sysHyp_of_local hloc hmiss noEcall_ok hfetch",
                     }
                 }
                 Some((2, h)) => {
-                    if cjump(h, pc).is_some()
-                        || (h & 3 == 2 && h >> 13 == 4 && (h >> 2) & 31 == 0)
+                    if cjump(h, pc).is_some() || (h & 3 == 2 && h >> 13 == 4 && (h >> 2) & 31 == 0)
                     {
                         return Err(format!(
                             "{}: displaced compressed prologue instruction is control-flow",

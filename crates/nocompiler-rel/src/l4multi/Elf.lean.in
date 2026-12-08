@@ -63,7 +63,7 @@ abbrev D : Dom := @DDEF@
 theorem unionD_eq (E : SysEnv) (T : Typed.TokEnv) : unionD (gs E T) = D := by
   simp only [unionD, gs, @SEGNAMES@, @SEGUNF@, List.flatMap_cons, List.flatMap_nil,
     List.append_nil, List.cons_append, List.nil_append, @REGEQS@]
-  rfl
+  try rfl
 
 theorem mem_D (pc : Word) : D.mem pc ↔ @MEMD@ := by
   simp [D, Shared.Dom.mem]
@@ -76,9 +76,7 @@ theorem disjoint (E : SysEnv) (T : Typed.TokEnv) : Disjoint E imgL imgR Z (gs E 
     | exact .inl rfl
     | refine .inr fun pc h1 h2 => ?_
       simp only [@SEGNAMES@, @SEGUNF@, @REGMEMS@] at h1 h2
-      try rcases h1 with h1 | h1
-      try rcases h2 with h2 | h2
-      bv_omega
+      (try rcases h1 with h1 | h1) <;> (try rcases h2 with h2 | h2) <;> bv_omega
 
 /-! ## Equal fetches outside the regions -/
 

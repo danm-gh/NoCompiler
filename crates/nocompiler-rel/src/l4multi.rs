@@ -443,11 +443,8 @@ impl MultiSpec {
                 let cfi_term_k = format!(
                     "(cfiHyp_of_scan {cfi_scan_k} (atEntry_of_out (s := {init_l}) {q}.Elf.entry_out_D) hdyn{k})"
                 );
-                let pre_arg_k = isa.oop_pre_arg(
-                    free_k,
-                    &format!("{q}.Elf.free_ok"),
-                    &format!("hpre{k}"),
-                );
+                let pre_arg_k =
+                    isa.oop_pre_arg(free_k, &format!("{q}.Elf.free_ok"), &format!("hpre{k}"));
                 let _ = writeln!(cfis, "      · exact {cfi_term_k}");
                 let entry_term_k = isa.oop_entry_term(
                     &format!("{q}.Elf.disj_LR"),
@@ -541,7 +538,11 @@ impl MultiSpec {
                 let t = hex(t0);
                 format!(
                     "{}if {f} ≤ {t} + j ∧ {t} + j < {f} + {l} then {}[{t} + j - {f}]?",
-                    if idx + 1 == nwins { "    (" } else { "     else " },
+                    if idx + 1 == nwins {
+                        "    ("
+                    } else {
+                        "     else "
+                    },
                     w.bytes_expr
                 )
             })
@@ -620,7 +621,11 @@ impl MultiSpec {
             lean.multi_elf_imports.to_owned()
         };
         let mut segunf = Vec::new();
-        if rs.iter().enumerate().any(|(i, r)| r.proof.is_none() && oop_places[i].is_none()) {
+        if rs
+            .iter()
+            .enumerate()
+            .any(|(i, r)| r.proof.is_none() && oop_places[i].is_none())
+        {
             segunf.push("typedSeg".to_owned());
         }
         if any_oop {
@@ -646,6 +651,8 @@ impl MultiSpec {
                 let q = pk(k);
                 if oop_places[k - 1].is_some() {
                     vec![format!("{q}.Elf.regionL_eq"), format!("{q}.Elf.regionR_eq")]
+                } else if any_oop {
+                    vec![format!("{q}.Elf.region_eq")]
                 } else {
                     vec![format!("{q}.Elf.region_mem")]
                 }
@@ -653,11 +660,13 @@ impl MultiSpec {
             .collect();
         if any_oop {
             regmems.extend([
-                "NoCompiler.Rel.ReplaceMixedOutOfPlace.dom_mem_append".into(),
+                "List.cons_append".into(),
+                "List.nil_append".into(),
                 "Shared.Dom.mem".into(),
                 "List.any_cons".into(),
                 "List.any_nil".into(),
                 "Bool.or_false".into(),
+                "Bool.or_eq_true".into(),
                 "decide_eq_true_eq".into(),
             ]);
         }
@@ -714,7 +723,13 @@ impl MultiSpec {
             (
                 "ZDEF",
                 wins.iter()
-                    .map(|w| format!("inRegion {} {} x.toNat = true", hex(w.va), hex(w.va + w.len)))
+                    .map(|w| {
+                        format!(
+                            "inRegion {} {} x.toNat = true",
+                            hex(w.va),
+                            hex(w.va + w.len)
+                        )
+                    })
                     .collect::<Vec<_>>()
                     .join(" ∨\n    "),
             ),

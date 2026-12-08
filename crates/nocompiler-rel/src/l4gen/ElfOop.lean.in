@@ -86,7 +86,7 @@ theorem imgL_get : (fun j => imgL.bytes[j]?) = getL :=
 
 theorem imgR_get : (fun j => imgR.bytes[j]?) = getR := by
   funext j
-  simp only [imgR, textImage_get, elfR, get2, get1, elfL, bytesL, treeBytes_get, origSize_eq, getR]
+  simp only [imgR, textImage_get, get2, get1, elfL, bytesL, treeBytes_get, origSize_eq, getR]
 
 theorem fetchL : imgL.fetch = fetchG getL @BASE@ :=
   fetch_textImage_tree @D@ origSize origTree @BASE@ @T0@ @TS@
