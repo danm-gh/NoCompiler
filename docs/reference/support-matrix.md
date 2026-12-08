@@ -21,4 +21,12 @@ What each ISA supports and by whom it is established. **Rust**: the Rust checker
 | two functions (Lean) | ✓ | ✓ | ✓ (finished runs only) |
 | program / deployment scope (replacement) | ✓ | ✓ | ✓ |
 
+## Compilation (`nocompiler compile`)
+
+| | RV64 | AArch64 | Thumb-2 |
+| --- | --- | --- | --- |
+| from C/C++ (clang) | ✓ | ✓ | ✓ |
+| from Rust | ✓ | ✓ | ✓ |
+| `--prove` | ✓ | ✓ | ✓ |
+
 What each kind of result states: [specification/memory-safety.md](../specification/memory-safety.md), [specification/equivalence.md](../specification/equivalence.md), [specification/replacement.md](../specification/replacement.md).
