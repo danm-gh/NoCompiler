@@ -20,7 +20,7 @@ from the corpus manifests. Output binders are existential. It preserves the
 L4 generator's full-register observation and zero unobserved stack zone, so a
 C1 equivalence label under the manifest's ABI observations is insufficient on
 its own. The generated `l4_contracts` theorem retains the input contracts
-described in [replacement §6](../../../docs/specification/replacement.md#6-cli).
+described in [cli.md](../../../docs/reference/cli.md).
 
 Run from the repository root with Clang, LLD and LLVM binutils on `PATH`:
 
