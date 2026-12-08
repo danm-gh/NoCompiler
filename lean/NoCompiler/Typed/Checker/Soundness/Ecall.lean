@@ -33,9 +33,12 @@ theorem Inv.writeInside {S : STy} {s : State} {ι : Val} {F : TokFp} (hI : Inv f
     (hex : c.cap.exclusive = true) {m' : Word → Byte}
     (hm : ∀ x, ¬ c.cap.fp ι F x → m' x = s.mem x) :
     Inv f T P s0 ι0 (S.dropFields c.id) (s.setMem m') ι F := by
-  have hout : ∀ d ∈ S.caps, d.id ≠ c.id → ∀ x, d.cap.fp ι F x → m' x = s.mem x :=
-    fun d hd hne x hx => hm x (fun hcx => hI.sep c hc d hd (Ne.symm hne) hex x hcx hx)
-  refine ⟨hI.facts, hI.regs, hI.prot, ?_, ?_, ?_, ?_, ?_, hI.sp,
+  have hother := hI.valid.store_apart (m' := m') hI.sep hc hex hm
+  have hr : Generic.Typed.FpRefines F ι ι S.caps (S.caps.map (HCap.dropFields c.id)) :=
+    Generic.Typed.FpRefines.map fun d _ =>
+      let ⟨h1, _, h3, h4⟩ := HCap.dropFields_same c.id d; ⟨h1, h3, fun x hx => (h4 ι F x).1 hx⟩
+  refine ⟨hI.facts, hI.regs, hI.prot, ?_, hI.sep.refine hr, hI.stack.refine hr, hI.perm.refine hr,
+    Generic.Typed.nodup_map_ids (fun d _ => (HCap.dropFields_same c.id d).1) hI.ids, hI.sp,
     hI.live, hI.depth, ?_, hI.stackW, hI.spAl, hI.stackLe⟩
   · intro d' hd'
     obtain ⟨d, hd, rfl⟩ := List.mem_map.1 hd'
@@ -57,25 +60,7 @@ theorem Inv.writeInside {S : STy} {s : State} {ι : Val} {F : TokFp} (hI : Inv f
       · rename_i t ht; rw [hk0] at ht; cases ht
     · unfold HCap.dropFields
       simp only [beq_iff_eq, hdc, ite_false]
-      exact Cap.valid_congr (hI.valid d hd) (fun x hx => (hout d hd hdc x hx).symm)
-  · intro c1 hc1 d1 hd1 hne hex1 x hx hy
-    obtain ⟨c0, hc0, rfl⟩ := List.mem_map.1 hc1
-    obtain ⟨d0, hd0, rfl⟩ := List.mem_map.1 hd1
-    obtain ⟨i1, -, e1, f1⟩ := HCap.dropFields_same c.id c0
-    obtain ⟨i2, -, -, f2⟩ := HCap.dropFields_same c.id d0
-    exact hI.sep c0 hc0 d0 hd0 (by rw [← i1, ← i2]; exact hne) (e1 ▸ hex1) x ((f1 ι F x).1 hx)
-      ((f2 ι F x).1 hy)
-  · intro c1 hc1 x hx
-    obtain ⟨c0, hc0, rfl⟩ := List.mem_map.1 hc1
-    exact hI.stack c0 hc0 x (((HCap.dropFields_same c.id c0).2.2.2 ι F x).1 hx)
-  · intro c1 hc1 x hx
-    obtain ⟨c0, hc0, rfl⟩ := List.mem_map.1 hc1
-    obtain ⟨-, -, e1, f1⟩ := HCap.dropFields_same c.id c0
-    obtain ⟨r1, r2⟩ := hI.perm c0 hc0 x ((f1 ι F x).1 hx)
-    exact ⟨r1, fun h => r2 (e1 ▸ h)⟩
-  · have : (S.caps.map (HCap.dropFields c.id)).map (·.id) = S.caps.map (·.id) := by
-      rw [List.map_map]; exact List.map_congr_left (fun d _ => (HCap.dropFields_same c.id d).1)
-    simp only [STy.dropFields]; rw [this]; exact hI.ids
+      exact hother d hd hdc
   · intro p hp
     obtain ⟨h1, hb, h2⟩ := hI.slots p hp
     refine ⟨h1, hb, ?_⟩

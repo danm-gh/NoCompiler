@@ -658,8 +658,8 @@ theorem sub_sound {f : Fn} {E : Env32} {S S' : Ty} {θ : Subst} {s : State} {ι 
     | some e =>
       rw [hlook] at hs
       obtain ⟨h1, h2, h3, h4⟩ := h.slots4 (c, e) (lookup_mem hlook)
-      have h4' := hasInt32_of_eqMod32 h4 (ent_sound hs ι hH)
-      refine ⟨h1, h2, h3, ?_⟩
+      have h4' := hasInt32_of_eqMod32 (h4.hasIntW (by decide)) (ent_sound hs ι hH)
+      refine ⟨h1, h2, h3, Generic.Typed.SlotVal.of_hasIntW (by decide) ?_⟩
       unfold HasInt32 at h4'
       unfold Shared.HasIntW
       simpa [IExpr.eval_subst] using h4'
